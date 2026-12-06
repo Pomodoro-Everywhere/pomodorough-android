@@ -103,7 +103,7 @@ class EmulatorStartupConfigurationTests(unittest.TestCase):
         for api, scale, locale, test_class, shard_count, shard_indices in cells:
             if locale == "en-US":
                 self.assertEqual(test_class, '""')
-                self.assertEqual(shard_count, "16")
+                self.assertEqual(shard_count, "32")
                 en_shards.setdefault((api, scale), []).extend(int(x) for x in shard_indices.split())
             else:
                 self.assertEqual(locale, "ar-XB")
@@ -115,9 +115,9 @@ class EmulatorStartupConfigurationTests(unittest.TestCase):
             [("35", "1.0"), ("35", "2.0"), ("36", "1.0"), ("36", "2.0")],
         )
         for key, indices in en_shards.items():
-            self.assertEqual(sorted(indices), list(range(16)), f"shard coverage mismatch for {key}")
+            self.assertEqual(sorted(indices), list(range(32)), f"shard coverage mismatch for {key}")
         self.assertEqual(rtl_cells, [("35", "1.0"), ("35", "2.0"), ("36", "1.0"), ("36", "2.0")])
-        self.assertEqual(matrix.count("          - api-level:"), 36)
+        self.assertEqual(matrix.count("          - api-level:"), 48)
         self.assertIn("      fail-fast: false\n", matrix)
 
     def test_all_four_release_abis_and_guest_images_remain_unchanged(self) -> None:

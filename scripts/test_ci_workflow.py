@@ -100,7 +100,7 @@ class CIWorkflowTests(unittest.TestCase):
             "\n  release-smoke:", 1
         )[0]
 
-        self.assertEqual(connected_job.count('locale: "en-US"'), 32)
+        self.assertEqual(connected_job.count('locale: "en-US"'), 44)
         self.assertEqual(connected_job.count('locale: "ar-XB"'), 4)
         self.assertIn('test-class: ""', connected_job)
         self.assertEqual(
@@ -213,8 +213,8 @@ class CIWorkflowTests(unittest.TestCase):
         self.assertIn(":app:lint${{ matrix.variant }}", verify_lint)
         self.assertNotIn(":app:assembleDebug", verify_lint)
         self.assertIn("variant: [Debug, Release]", verify_unit)
-        self.assertIn("shard: [1, 2, 3, 4, 5]", verify_unit)
-        self.assertIn("-PunitTestShard=${{ matrix.shard }}/5", verify_unit)
+        self.assertIn("shard: [1, 2, 3, 4, 5, 6]", verify_unit)
+        self.assertIn("-PunitTestShard=${{ matrix.shard }}/6", verify_unit)
         self.assertIn("path: pomodorough-core-source", verify_unit)
         self.assertIn(":app:test${{ matrix.variant }}UnitTest", verify_unit)
         self.assertEqual(assembly.count("./gradlew --no-daemon --stacktrace"), 1)

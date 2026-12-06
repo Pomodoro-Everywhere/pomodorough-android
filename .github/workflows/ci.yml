@@ -269,7 +269,7 @@ jobs:
             font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "16"
+            shard-count: "32"
             shard-indices: "9"
             shard-slug: "-group-1"
             shard-label: " · group 1"
@@ -277,279 +277,375 @@ jobs:
             font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "16"
-            shard-indices: "14"
+            shard-count: "32"
+            shard-indices: "25"
             shard-slug: "-group-2"
             shard-label: " · group 2"
           - api-level: 35
             font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "16"
-            shard-indices: "13 15"
-            shard-slug: "-group-3"
-            shard-label: " · group 3"
-          - api-level: 35
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "5 10"
-            shard-slug: "-group-4"
-            shard-label: " · group 4"
-          - api-level: 35
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "2 12"
-            shard-slug: "-group-5"
-            shard-label: " · group 5"
-          - api-level: 35
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "1 6 8"
-            shard-slug: "-group-6"
-            shard-label: " · group 6"
-          - api-level: 35
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "3 4"
-            shard-slug: "-group-7"
-            shard-label: " · group 7"
-          - api-level: 35
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "7 11 0"
-            shard-slug: "-group-8"
-            shard-label: " · group 8"
-          - api-level: 35
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "9"
-            shard-slug: "-group-1"
-            shard-label: " · group 1"
-          - api-level: 35
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
+            shard-count: "32"
             shard-indices: "14"
-            shard-slug: "-group-2"
-            shard-label: " · group 2"
-          - api-level: 35
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "13 15"
             shard-slug: "-group-3"
             shard-label: " · group 3"
           - api-level: 35
-            font-scale: "2.0"
+            font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "16"
-            shard-indices: "5 10"
+            shard-count: "32"
+            shard-indices: "30"
             shard-slug: "-group-4"
             shard-label: " · group 4"
           - api-level: 35
-            font-scale: "2.0"
+            font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "16"
-            shard-indices: "2 12"
+            shard-count: "32"
+            shard-indices: "0 16"
             shard-slug: "-group-5"
             shard-label: " · group 5"
           - api-level: 35
-            font-scale: "2.0"
+            font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "16"
-            shard-indices: "1 6 8"
+            shard-count: "32"
+            shard-indices: "11 27 7 23"
             shard-slug: "-group-6"
             shard-label: " · group 6"
           - api-level: 35
-            font-scale: "2.0"
+            font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "16"
-            shard-indices: "3 4"
+            shard-count: "32"
+            shard-indices: "13 29"
             shard-slug: "-group-7"
             shard-label: " · group 7"
           - api-level: 35
-            font-scale: "2.0"
+            font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "16"
-            shard-indices: "7 11 0"
+            shard-count: "32"
+            shard-indices: "5 21 10 26"
             shard-slug: "-group-8"
             shard-label: " · group 8"
-          - api-level: 36
+          - api-level: 35
             font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "16"
-            shard-indices: "9"
-            shard-slug: "-group-1"
-            shard-label: " · group 1"
-          - api-level: 36
+            shard-count: "32"
+            shard-indices: "2 18 12 28"
+            shard-slug: "-group-9"
+            shard-label: " · group 9"
+          - api-level: 35
             font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "16"
-            shard-indices: "14"
-            shard-slug: "-group-2"
-            shard-label: " · group 2"
-          - api-level: 36
+            shard-count: "32"
+            shard-indices: "1 17 6 22 8 24"
+            shard-slug: "-group-10"
+            shard-label: " · group 10"
+          - api-level: 35
             font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "16"
-            shard-indices: "13 15"
-            shard-slug: "-group-3"
-            shard-label: " · group 3"
-          - api-level: 36
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "5 10"
-            shard-slug: "-group-4"
-            shard-label: " · group 4"
-          - api-level: 36
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "2 12"
-            shard-slug: "-group-5"
-            shard-label: " · group 5"
-          - api-level: 36
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "1 6 8"
-            shard-slug: "-group-6"
-            shard-label: " · group 6"
-          - api-level: 36
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "3 4"
-            shard-slug: "-group-7"
-            shard-label: " · group 7"
-          - api-level: 36
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "7 11 0"
-            shard-slug: "-group-8"
-            shard-label: " · group 8"
-          - api-level: 36
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "9"
-            shard-slug: "-group-1"
-            shard-label: " · group 1"
-          - api-level: 36
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "14"
-            shard-slug: "-group-2"
-            shard-label: " · group 2"
-          - api-level: 36
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "13 15"
-            shard-slug: "-group-3"
-            shard-label: " · group 3"
-          - api-level: 36
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "5 10"
-            shard-slug: "-group-4"
-            shard-label: " · group 4"
-          - api-level: 36
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "2 12"
-            shard-slug: "-group-5"
-            shard-label: " · group 5"
-          - api-level: 36
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "1 6 8"
-            shard-slug: "-group-6"
-            shard-label: " · group 6"
-          - api-level: 36
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "3 4"
-            shard-slug: "-group-7"
-            shard-label: " · group 7"
-          - api-level: 36
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "16"
-            shard-indices: "7 11 0"
-            shard-slug: "-group-8"
-            shard-label: " · group 8"
+            shard-count: "32"
+            shard-indices: "3 19 4 20 15 31"
+            shard-slug: "-group-11"
+            shard-label: " · group 11"
           - api-level: 35
             font-scale: "1.0"
             locale: "ar-XB"
             test-class: me.egigoka.pomodorough.ui.PomodoroughRtlAccessibilityTest
-            shard-count: "8"
+            shard-count: "1"
             shard-indices: ""
             shard-slug: ""
             shard-label: ""
           - api-level: 35
             font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "9"
+            shard-slug: "-group-1"
+            shard-label: " · group 1"
+          - api-level: 35
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "25"
+            shard-slug: "-group-2"
+            shard-label: " · group 2"
+          - api-level: 35
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "14"
+            shard-slug: "-group-3"
+            shard-label: " · group 3"
+          - api-level: 35
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "30"
+            shard-slug: "-group-4"
+            shard-label: " · group 4"
+          - api-level: 35
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "0 16"
+            shard-slug: "-group-5"
+            shard-label: " · group 5"
+          - api-level: 35
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "11 27 7 23"
+            shard-slug: "-group-6"
+            shard-label: " · group 6"
+          - api-level: 35
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "13 29"
+            shard-slug: "-group-7"
+            shard-label: " · group 7"
+          - api-level: 35
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "5 21 10 26"
+            shard-slug: "-group-8"
+            shard-label: " · group 8"
+          - api-level: 35
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "2 18 12 28"
+            shard-slug: "-group-9"
+            shard-label: " · group 9"
+          - api-level: 35
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "1 17 6 22 8 24"
+            shard-slug: "-group-10"
+            shard-label: " · group 10"
+          - api-level: 35
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "3 19 4 20 15 31"
+            shard-slug: "-group-11"
+            shard-label: " · group 11"
+          - api-level: 35
+            font-scale: "2.0"
             locale: "ar-XB"
             test-class: me.egigoka.pomodorough.ui.PomodoroughRtlAccessibilityTest
-            shard-count: "8"
+            shard-count: "1"
             shard-indices: ""
             shard-slug: ""
             shard-label: ""
           - api-level: 36
             font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "9"
+            shard-slug: "-group-1"
+            shard-label: " · group 1"
+          - api-level: 36
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "25"
+            shard-slug: "-group-2"
+            shard-label: " · group 2"
+          - api-level: 36
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "14"
+            shard-slug: "-group-3"
+            shard-label: " · group 3"
+          - api-level: 36
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "30"
+            shard-slug: "-group-4"
+            shard-label: " · group 4"
+          - api-level: 36
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "0 16"
+            shard-slug: "-group-5"
+            shard-label: " · group 5"
+          - api-level: 36
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "11 27 7 23"
+            shard-slug: "-group-6"
+            shard-label: " · group 6"
+          - api-level: 36
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "13 29"
+            shard-slug: "-group-7"
+            shard-label: " · group 7"
+          - api-level: 36
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "5 21 10 26"
+            shard-slug: "-group-8"
+            shard-label: " · group 8"
+          - api-level: 36
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "2 18 12 28"
+            shard-slug: "-group-9"
+            shard-label: " · group 9"
+          - api-level: 36
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "1 17 6 22 8 24"
+            shard-slug: "-group-10"
+            shard-label: " · group 10"
+          - api-level: 36
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "3 19 4 20 15 31"
+            shard-slug: "-group-11"
+            shard-label: " · group 11"
+          - api-level: 36
+            font-scale: "1.0"
             locale: "ar-XB"
             test-class: me.egigoka.pomodorough.ui.PomodoroughRtlAccessibilityTest
-            shard-count: "8"
+            shard-count: "1"
             shard-indices: ""
             shard-slug: ""
             shard-label: ""
           - api-level: 36
             font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "9"
+            shard-slug: "-group-1"
+            shard-label: " · group 1"
+          - api-level: 36
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "25"
+            shard-slug: "-group-2"
+            shard-label: " · group 2"
+          - api-level: 36
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "14"
+            shard-slug: "-group-3"
+            shard-label: " · group 3"
+          - api-level: 36
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "30"
+            shard-slug: "-group-4"
+            shard-label: " · group 4"
+          - api-level: 36
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "0 16"
+            shard-slug: "-group-5"
+            shard-label: " · group 5"
+          - api-level: 36
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "11 27 7 23"
+            shard-slug: "-group-6"
+            shard-label: " · group 6"
+          - api-level: 36
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "13 29"
+            shard-slug: "-group-7"
+            shard-label: " · group 7"
+          - api-level: 36
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "5 21 10 26"
+            shard-slug: "-group-8"
+            shard-label: " · group 8"
+          - api-level: 36
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "2 18 12 28"
+            shard-slug: "-group-9"
+            shard-label: " · group 9"
+          - api-level: 36
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "1 17 6 22 8 24"
+            shard-slug: "-group-10"
+            shard-label: " · group 10"
+          - api-level: 36
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "32"
+            shard-indices: "3 19 4 20 15 31"
+            shard-slug: "-group-11"
+            shard-label: " · group 11"
+          - api-level: 36
+            font-scale: "2.0"
             locale: "ar-XB"
             test-class: me.egigoka.pomodorough.ui.PomodoroughRtlAccessibilityTest
-            shard-count: "8"
+            shard-count: "1"
             shard-indices: ""
             shard-slug: ""
             shard-label: ""
@@ -804,14 +900,14 @@ jobs:
 
   verify-unit:
     needs: candidate-source
-    name: Unit tests (${{ matrix.variant }}, shard ${{ matrix.shard }}/5)
+    name: Unit tests (${{ matrix.variant }}, shard ${{ matrix.shard }}/6)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         variant: [Debug, Release]
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -862,12 +958,12 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
-      - name: Run unit tests (${{ matrix.variant }}, shard ${{ matrix.shard }}/5)
+      - name: Run unit tests (${{ matrix.variant }}, shard ${{ matrix.shard }}/6)
         run: >-
           ./gradlew --no-daemon --stacktrace
           -Probolectric.offline=true
           "-Probolectric.dependency.dir=$HOME/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-12650502-i7"
-          -PunitTestShard=${{ matrix.shard }}/5
+          -PunitTestShard=${{ matrix.shard }}/6
           :app:test${{ matrix.variant }}UnitTest
 
   package-release:
@@ -1016,14 +1112,14 @@ jobs:
           from pathlib import Path
 
           expected_total = 465
-          expected_shards = set(range(16))
+          expected_shards = set(range(32))
           root = Path("connected-shards")
           for api in ("35", "36"):
               for scale in ("1.0", "2.0"):
                   seen_shards = []
                   announced = 0
                   completed = 0
-                  for group in range(1, 9):
+                  for group in range(1, 12):
                       artifact = root / f"connected-api-{api}-font-{scale}-locale-en-US-group-{group}"
                       summaries = list(artifact.rglob("shard-summary.env"))
                       assert len(summaries) == 1, f"missing shard-summary.env in {artifact}"
@@ -1032,7 +1128,7 @@ jobs:
                           for line in summaries[0].read_text(encoding="utf-8").splitlines()
                           if "=" in line
                       )
-                      assert int(fields["SHARD_COUNT"]) == 16, fields
+                      assert int(fields["SHARD_COUNT"]) == 32, fields
                       indices = [int(x) for x in fields["SHARD_INDICES"].split()]
                       seen_shards.extend(indices)
                       announced += int(fields["ANNOUNCED_TESTS"])
@@ -1043,5 +1139,5 @@ jobs:
                   assert announced == expected_total and completed == expected_total, (
                       f"API {api} {scale}x count mismatch: completed={completed} announced={announced} expected={expected_total}"
                   )
-                  print(f"API {api} {scale}x en-US verified: {completed}/{announced} tests across 16 shards")
+                  print(f"API {api} {scale}x en-US verified: {completed}/{announced} tests across 32 shards")
           PY
