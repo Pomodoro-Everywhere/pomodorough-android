@@ -108,6 +108,7 @@ android {
     // runs without Maven access forward gradle.properties overrides
     // (robolectric.offline + robolectric.dependency.dir) to the test JVM.
     tasks.withType<Test> {
+        maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
         systemProperty(
             "robolectric.offline",
             providers.gradleProperty("robolectric.offline").getOrElse("false"),
