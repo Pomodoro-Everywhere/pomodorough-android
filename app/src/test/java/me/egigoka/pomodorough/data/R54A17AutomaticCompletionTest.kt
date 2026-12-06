@@ -256,6 +256,9 @@ class R54A17AutomaticCompletionTest {
             runMainLooperFor(TickWaitMs)
             val runtimeField = TimerRepository::class.java.getDeclaredField("centralizedSyncRuntime").apply { isAccessible = true }
             (runtimeField.get(repo) as CentralizedSyncRuntime).updateOnlineState(true)
+            // Drain any in-flight foreground tick on the workspace dispatcher before advancing the
+            // volatile clocks, so an earlier tick cannot observe the advanced time before the alarm.
+            assertEquals(TimerAlarmDeliveryResult.NotExpired, deliverAlarmWhileMainRuns(repo, started.id) { true })
             advance(started.plannedDurationMs + PastEndMs)
             val notifier = TimerCompletionNotifying { alerts.add("alarm:${started.id}"); true }
             if (alarmWins) {

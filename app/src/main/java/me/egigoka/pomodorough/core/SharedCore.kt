@@ -282,6 +282,8 @@ class SharedCore internal constructor(
         private const val HEX = "0123456789abcdef"
         private val assetCoreLock = Any()
         @Volatile private var assetCore: SharedCore? = null
+        private val parsedModuleLock = Any()
+        @Volatile private var parsedModule: com.dylibso.chicory.wasm.WasmModule? = null
 
         /** Opens pinned module from Android assets. */
         fun fromAssets(assets: AssetManager): SharedCore =
@@ -299,7 +301,10 @@ class SharedCore internal constructor(
                 )
             }
             return try {
-                SharedCore(Instance.builder(Parser.parse(bytes)).build())
+                val module = parsedModule ?: synchronized(parsedModuleLock) {
+                    parsedModule ?: Parser.parse(bytes).also { parsedModule = it }
+                }
+                SharedCore(Instance.builder(module).build())
             } catch (cause: SharedCoreException) {
                 throw cause
             } catch (cause: RuntimeException) {
