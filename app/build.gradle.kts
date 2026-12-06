@@ -120,6 +120,27 @@ android {
         if (robolectricDepDir.isPresent) {
             systemProperty("robolectric.dependency.dir", robolectricDepDir.get())
         }
+        val unitTestShard = providers.gradleProperty("unitTestShard").orNull?.trim().orEmpty()
+        inputs.property("unitTestShard", unitTestShard)
+        if (unitTestShard.isNotEmpty()) {
+            val parts = unitTestShard.split("/")
+            require(parts.size == 2 && parts.all { it.toIntOrNull() != null }) {
+                "Invalid unitTestShard=$unitTestShard; expected i/n"
+            }
+            val shardIndex = parts[0].toInt()
+            val shardTotal = parts[1].toInt()
+            require(shardIndex in 1..shardTotal) {
+                "unitTestShard=$unitTestShard out of range"
+            }
+            include { element ->
+                if (element.isDirectory) {
+                    true
+                } else {
+                    val outer = element.path.removeSuffix(".class").substringBefore('$')
+                    Math.floorMod(outer.hashCode(), shardTotal) == shardIndex - 1
+                }
+            }
+        }
     }
 
     packaging {

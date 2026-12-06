@@ -202,19 +202,20 @@ class CIWorkflowTests(unittest.TestCase):
     def test_verify_assembly_uses_fresh_gradle_process(self) -> None:
         workflow = CI_WORKFLOW.read_text(encoding="utf-8")
         verify = workflow.split("  verify:", 1)[1].split("\n  connected:", 1)[0]
+        verify_lint = workflow.split("  verify-lint:", 1)[1].split("\n  verify-unit:", 1)[0]
         verify_unit = workflow.split("  verify-unit:", 1)[1].split("\n  package-release:", 1)[0]
-        lint = verify.split("- name: Run lint checks", 1)[1].split(
-            "- name: Assemble debug and test APKs", 1
-        )[0]
         assembly = verify.split("- name: Assemble debug and test APKs", 1)[1].split(
             "- name: Assemble unsigned release APK", 1
         )[0]
 
-        self.assertEqual(lint.count("./gradlew --no-daemon --stacktrace"), 1)
-        self.assertIn(":app:lintDebug", lint)
-        self.assertIn(":app:lintRelease", lint)
-        self.assertNotIn(":app:assembleDebug", lint)
+        self.assertEqual(verify_lint.count("./gradlew --no-daemon --stacktrace"), 1)
+        self.assertIn("variant: [Debug, Release]", verify_lint)
+        self.assertIn(":app:lint${{ matrix.variant }}", verify_lint)
+        self.assertNotIn(":app:assembleDebug", verify_lint)
         self.assertIn("variant: [Debug, Release]", verify_unit)
+        self.assertIn("shard: [1, 2, 3]", verify_unit)
+        self.assertIn("-PunitTestShard=${{ matrix.shard }}/3", verify_unit)
+        self.assertIn("path: pomodorough-core-source", verify_unit)
         self.assertIn(":app:test${{ matrix.variant }}UnitTest", verify_unit)
         self.assertEqual(assembly.count("./gradlew --no-daemon --stacktrace"), 1)
         self.assertIn(":app:assembleDebug :app:assembleDebugAndroidTest", assembly)
@@ -489,7 +490,7 @@ class CIWorkflowTests(unittest.TestCase):
         # All Gradle/emulator jobs pin cmdline-tools and packages so refreshed
         # runner images never fail installing an obsolete default tools package.
         sdk_setup_count = workflow.count("          cmdline-tools-version: '14742923'")
-        self.assertEqual(emulator_runner_count + 3, sdk_setup_count)
+        self.assertEqual(emulator_runner_count + 4, sdk_setup_count)
         self.assertEqual(sdk_setup_count, workflow.count("          packages: platform-tools"))
 
         script = SMOKE_SCRIPT.read_text(encoding="utf-8")
