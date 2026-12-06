@@ -893,96 +893,116 @@ class TimerRepositoryPositiveTest {
     }
 
     @Test
-    fun taskOperationQueueCoversProtocolBatchPartitions() = runBlocking {
-        val cases = linkedMapOf(
-            1 to listOf(1),
-            255 to listOf(255),
-            256 to listOf(256),
-            257 to listOf(256, 1),
-            513 to listOf(256, 256, 1),
-        )
-        cases.forEach { (operationCount, expectedBatchSizes) ->
-            val caseDatabase = Room.inMemoryDatabaseBuilder(
-                context,
-                PomodoroughDatabase::class.java,
-            ).build()
-            var caseRepository: TimerRepository? = null
-            try {
-                val profile = testUser("batch-user-$operationCount")
-                val operations = (1..operationCount).map { index ->
-                    val task = requireNotNull(
-                        TaskReducer.taskFromTitle("Batched task $operationCount-$index"),
-                    )
-                    TaskOperation(
-                        id = "task-operation-$operationCount-$index",
-                        taskId = task.id,
-                        type = TaskOperationType.Upsert,
-                        title = task.title,
-                        occurredAt = "2026-01-01T00:00:00Z",
-                        hlcWallMs = 1_767_225_600_000 + index,
-                        hlcCounter = 0,
-                    )
-                }
-                caseDatabase.timerDao().insertState(testState(user = profile))
-                operations.forEach {
-                    caseDatabase.timerDao().insertTaskOperation(PendingTaskOperationEntity.from(it))
-                }
-                val canonicalTasks = linkedMapOf<String, FocusTask>()
-                var revision = 0L
-                val service = TestRepositoryService(profile).apply {
-                    syncHandler = { request ->
-                        request.taskOperations.forEach { operation ->
-                            val task = requireNotNull(operation.title?.let(TaskReducer::taskFromTitle))
-                            canonicalTasks[task.id] = task
-                        }
-                        revision += 1
-                        SyncResponse(
-                            acknowledgements = emptyList(),
-                            revision = revision,
-                            canonicalTimer = null,
-                            history = emptyList(),
-                            durationAcknowledgements = emptyList(),
-                            durationsMs = DurationsMs(),
-                            taskAcknowledgements = request.taskOperations.map {
-                                TaskAcknowledgement(it.id, "applied", "")
-                            },
-                            tasks = canonicalTasks.values.toList(),
-                            serverTime = "2026-01-01T00:00:00Z",
-                            serverHlcWallMs = 1_767_225_600_000 + revision,
-                            serverHlcCounter = 0,
-                        )
-                    }
-                }
-                val repository = testRepository(
-                    context,
-                    caseDatabase.timerDao(),
-                    service,
-                    TestAuthSession(tokensAvailable = true),
-                )
-                caseRepository = repository
+    fun taskOperationQueueCoversSingleItemBatchPartition() = runBlocking {
+        verifyTaskOperationBatchPartition(1, listOf(1))
+    }
 
-                repository.initialize()
-                // A full connected run leaves the API 35 emulator under sustained GC pressure;
-                // preserve the exact convergence assertion while allowing the 513-item partition
-                // to complete through the interpreted SharedCore boundary. Core 0.57.0 roughly
-                // doubled projection.apply.v2 and reconcile.rebase.v2 time for hundreds of tasks,
-                // and the slowest hosted API 36 emulator then missed a 180 s wait.
-                awaitState(timeoutMs = 420_000) {
-                    service.syncCalls == expectedBatchSizes.size &&
-                        repository.state.value.pendingCount == 0
-                }
+    @Test
+    fun taskOperationQueueCoversMaxMinusOneBatchPartition() = runBlocking {
+        verifyTaskOperationBatchPartition(255, listOf(255))
+    }
 
-                assertEquals(
-                    "operation count $operationCount",
-                    expectedBatchSizes,
-                    service.syncRequests.map { it.taskOperations.size },
+    @Test
+    fun taskOperationQueueCoversExactBatchLimitPartition() = runBlocking {
+        verifyTaskOperationBatchPartition(256, listOf(256))
+    }
+
+    @Test
+    fun taskOperationQueueCoversTwoBatchBoundaryPartition() = runBlocking {
+        verifyTaskOperationBatchPartition(257, listOf(256, 1))
+    }
+
+    @Test
+    fun taskOperationQueueCoversThreeBatchBoundaryPartition() = runBlocking {
+        verifyTaskOperationBatchPartition(513, listOf(256, 256, 1))
+    }
+
+    // size-exception: batch-partition integration scenario keeps database setup, fake sync
+    // handler, convergence wait, and final state assertions in one coherent helper.
+    private suspend fun verifyTaskOperationBatchPartition(
+        operationCount: Int,
+        expectedBatchSizes: List<Int>,
+    ) {
+        val caseDatabase = Room.inMemoryDatabaseBuilder(
+            context,
+            PomodoroughDatabase::class.java,
+        ).build()
+        var caseRepository: TimerRepository? = null
+        try {
+            val profile = testUser("batch-user-$operationCount")
+            val operations = (1..operationCount).map { index ->
+                val task = requireNotNull(
+                    TaskReducer.taskFromTitle("Batched task $operationCount-$index"),
                 )
-                assertTrue(caseDatabase.timerDao().pendingTaskOperations().isEmpty())
-                assertEquals(operationCount, repository.state.value.tasks.size)
-            } finally {
-                caseRepository?.shutdownForTest()
-                caseDatabase.close()
+                TaskOperation(
+                    id = "task-operation-$operationCount-$index",
+                    taskId = task.id,
+                    type = TaskOperationType.Upsert,
+                    title = task.title,
+                    occurredAt = "2026-01-01T00:00:00Z",
+                    hlcWallMs = 1_767_225_600_000 + index,
+                    hlcCounter = 0,
+                )
             }
+            caseDatabase.timerDao().insertState(testState(user = profile))
+            operations.forEach {
+                caseDatabase.timerDao().insertTaskOperation(PendingTaskOperationEntity.from(it))
+            }
+            val canonicalTasks = linkedMapOf<String, FocusTask>()
+            var revision = 0L
+            val service = TestRepositoryService(profile).apply {
+                syncHandler = { request ->
+                    request.taskOperations.forEach { operation ->
+                        val task = requireNotNull(operation.title?.let(TaskReducer::taskFromTitle))
+                        canonicalTasks[task.id] = task
+                    }
+                    revision += 1
+                    SyncResponse(
+                        acknowledgements = emptyList(),
+                        revision = revision,
+                        canonicalTimer = null,
+                        history = emptyList(),
+                        durationAcknowledgements = emptyList(),
+                        durationsMs = DurationsMs(),
+                        taskAcknowledgements = request.taskOperations.map {
+                            TaskAcknowledgement(it.id, "applied", "")
+                        },
+                        tasks = canonicalTasks.values.toList(),
+                        serverTime = "2026-01-01T00:00:00Z",
+                        serverHlcWallMs = 1_767_225_600_000 + revision,
+                        serverHlcCounter = 0,
+                    )
+                }
+            }
+            val repository = testRepository(
+                context,
+                caseDatabase.timerDao(),
+                service,
+                TestAuthSession(tokensAvailable = true),
+            )
+            caseRepository = repository
+
+            repository.initialize()
+            // A full connected run leaves the API 35 emulator under sustained GC pressure;
+            // preserve the exact convergence assertion while allowing the 513-item partition
+            // to complete through the interpreted SharedCore boundary. Core 0.57.0 roughly
+            // doubled projection.apply.v2 and reconcile.rebase.v2 time for hundreds of tasks,
+            // and the slowest hosted API 36 emulator then missed a 180 s wait.
+            awaitState(timeoutMs = 420_000) {
+                service.syncCalls == expectedBatchSizes.size &&
+                    repository.state.value.pendingCount == 0
+            }
+
+            assertEquals(
+                "operation count $operationCount",
+                expectedBatchSizes,
+                service.syncRequests.map { it.taskOperations.size },
+            )
+            assertTrue(caseDatabase.timerDao().pendingTaskOperations().isEmpty())
+            assertEquals(operationCount, repository.state.value.tasks.size)
+        } finally {
+            caseRepository?.shutdownForTest()
+            caseDatabase.close()
         }
     }
 

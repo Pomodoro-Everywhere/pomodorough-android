@@ -270,7 +270,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "6"
+            shard-indices: "9"
             shard-slug: "-group-1"
             shard-label: " · group 1"
           - api-level: 35
@@ -286,7 +286,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "2"
+            shard-indices: "13 15"
             shard-slug: "-group-3"
             shard-label: " · group 3"
           - api-level: 35
@@ -294,7 +294,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "10"
+            shard-indices: "5 10"
             shard-slug: "-group-4"
             shard-label: " · group 4"
           - api-level: 35
@@ -302,7 +302,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "0 5 13"
+            shard-indices: "2 12"
             shard-slug: "-group-5"
             shard-label: " · group 5"
           - api-level: 35
@@ -310,7 +310,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "8 1 9"
+            shard-indices: "1 6 8"
             shard-slug: "-group-6"
             shard-label: " · group 6"
           - api-level: 35
@@ -318,7 +318,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "3 11 7"
+            shard-indices: "3 4"
             shard-slug: "-group-7"
             shard-label: " · group 7"
           - api-level: 35
@@ -326,7 +326,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "4 12 15"
+            shard-indices: "7 11 0"
             shard-slug: "-group-8"
             shard-label: " · group 8"
           - api-level: 35
@@ -334,7 +334,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "6"
+            shard-indices: "9"
             shard-slug: "-group-1"
             shard-label: " · group 1"
           - api-level: 35
@@ -350,7 +350,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "2"
+            shard-indices: "13 15"
             shard-slug: "-group-3"
             shard-label: " · group 3"
           - api-level: 35
@@ -358,7 +358,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "10"
+            shard-indices: "5 10"
             shard-slug: "-group-4"
             shard-label: " · group 4"
           - api-level: 35
@@ -366,7 +366,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "0 5 13"
+            shard-indices: "2 12"
             shard-slug: "-group-5"
             shard-label: " · group 5"
           - api-level: 35
@@ -374,7 +374,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "8 1 9"
+            shard-indices: "1 6 8"
             shard-slug: "-group-6"
             shard-label: " · group 6"
           - api-level: 35
@@ -382,7 +382,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "3 11 7"
+            shard-indices: "3 4"
             shard-slug: "-group-7"
             shard-label: " · group 7"
           - api-level: 35
@@ -390,7 +390,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "4 12 15"
+            shard-indices: "7 11 0"
             shard-slug: "-group-8"
             shard-label: " · group 8"
           - api-level: 36
@@ -398,7 +398,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "6"
+            shard-indices: "9"
             shard-slug: "-group-1"
             shard-label: " · group 1"
           - api-level: 36
@@ -414,7 +414,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "2"
+            shard-indices: "13 15"
             shard-slug: "-group-3"
             shard-label: " · group 3"
           - api-level: 36
@@ -422,7 +422,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "10"
+            shard-indices: "5 10"
             shard-slug: "-group-4"
             shard-label: " · group 4"
           - api-level: 36
@@ -430,7 +430,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "0 5 13"
+            shard-indices: "2 12"
             shard-slug: "-group-5"
             shard-label: " · group 5"
           - api-level: 36
@@ -438,7 +438,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "8 1 9"
+            shard-indices: "1 6 8"
             shard-slug: "-group-6"
             shard-label: " · group 6"
           - api-level: 36
@@ -446,7 +446,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "3 11 7"
+            shard-indices: "3 4"
             shard-slug: "-group-7"
             shard-label: " · group 7"
           - api-level: 36
@@ -454,7 +454,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "4 12 15"
+            shard-indices: "7 11 0"
             shard-slug: "-group-8"
             shard-label: " · group 8"
           - api-level: 36
@@ -462,7 +462,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "6"
+            shard-indices: "9"
             shard-slug: "-group-1"
             shard-label: " · group 1"
           - api-level: 36
@@ -478,7 +478,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "2"
+            shard-indices: "13 15"
             shard-slug: "-group-3"
             shard-label: " · group 3"
           - api-level: 36
@@ -486,7 +486,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "10"
+            shard-indices: "5 10"
             shard-slug: "-group-4"
             shard-label: " · group 4"
           - api-level: 36
@@ -494,7 +494,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "0 5 13"
+            shard-indices: "2 12"
             shard-slug: "-group-5"
             shard-label: " · group 5"
           - api-level: 36
@@ -502,7 +502,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "8 1 9"
+            shard-indices: "1 6 8"
             shard-slug: "-group-6"
             shard-label: " · group 6"
           - api-level: 36
@@ -510,7 +510,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "3 11 7"
+            shard-indices: "3 4"
             shard-slug: "-group-7"
             shard-label: " · group 7"
           - api-level: 36
@@ -518,7 +518,7 @@ jobs:
             locale: "en-US"
             test-class: ""
             shard-count: "16"
-            shard-indices: "4 12 15"
+            shard-indices: "7 11 0"
             shard-slug: "-group-8"
             shard-label: " · group 8"
           - api-level: 35
@@ -804,14 +804,14 @@ jobs:
 
   verify-unit:
     needs: candidate-source
-    name: Unit tests (${{ matrix.variant }}, shard ${{ matrix.shard }}/3)
+    name: Unit tests (${{ matrix.variant }}, shard ${{ matrix.shard }}/5)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         variant: [Debug, Release]
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -862,12 +862,12 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
-      - name: Run unit tests (${{ matrix.variant }}, shard ${{ matrix.shard }}/3)
+      - name: Run unit tests (${{ matrix.variant }}, shard ${{ matrix.shard }}/5)
         run: >-
           ./gradlew --no-daemon --stacktrace
           -Probolectric.offline=true
           "-Probolectric.dependency.dir=$HOME/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-12650502-i7"
-          -PunitTestShard=${{ matrix.shard }}/3
+          -PunitTestShard=${{ matrix.shard }}/5
           :app:test${{ matrix.variant }}UnitTest
 
   package-release:
@@ -1015,7 +1015,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
 
-          expected_total = 456
+          expected_total = 465
           expected_shards = set(range(16))
           root = Path("connected-shards")
           for api in ("35", "36"):

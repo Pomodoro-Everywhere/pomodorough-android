@@ -120,7 +120,7 @@ class CIWorkflowTests(unittest.TestCase):
         )
         self.assertIn("locale-${{ matrix.locale }}", connected_job)
         self.assertIn("  verify-connected-inventory:\n", workflow)
-        self.assertIn("expected_total = 456", workflow)
+        self.assertIn("expected_total = 465", workflow)
 
     def test_instrumented_runner_applies_and_verifies_requested_app_locale(self) -> None:
         script = INSTRUMENTED_SCRIPT.read_text(encoding="utf-8")
@@ -213,8 +213,8 @@ class CIWorkflowTests(unittest.TestCase):
         self.assertIn(":app:lint${{ matrix.variant }}", verify_lint)
         self.assertNotIn(":app:assembleDebug", verify_lint)
         self.assertIn("variant: [Debug, Release]", verify_unit)
-        self.assertIn("shard: [1, 2, 3]", verify_unit)
-        self.assertIn("-PunitTestShard=${{ matrix.shard }}/3", verify_unit)
+        self.assertIn("shard: [1, 2, 3, 4, 5]", verify_unit)
+        self.assertIn("-PunitTestShard=${{ matrix.shard }}/5", verify_unit)
         self.assertIn("path: pomodorough-core-source", verify_unit)
         self.assertIn(":app:test${{ matrix.variant }}UnitTest", verify_unit)
         self.assertEqual(assembly.count("./gradlew --no-daemon --stacktrace"), 1)
@@ -269,13 +269,13 @@ class CIWorkflowTests(unittest.TestCase):
                 inventory.extend((path.relative_to(ROOT), method) for method in methods)
         self.assertTrue(inventory)
         self.assertEqual(len(inventory), len(set(inventory)))
-        self.assertEqual(397, len(inventory), "Source @Test method inventory")
+        self.assertEqual(406, len(inventory), "Source @Test method inventory")
         # Execution count, not source count: PortraitTimerScrollRegressionTest
         # contributes 3 methods x 6 params = 18 executions (+15 beyond source);
         # R49 parameterized suites contribute 2 x 12 + 1 x 12 + 1 x 12 = 48
         # executions (+44 beyond source).
         execution_count = len(inventory) + 15 + 44
-        self.assertEqual(456, execution_count, "Update exact instrumentation inventory contract")
+        self.assertEqual(465, execution_count, "Update exact instrumentation inventory contract")
         self.assertEqual(int(default[1]), execution_count, "Update runner's explicit inventory guard")
 
     def test_instrumentation_count_guard_fails_closed(self) -> None:

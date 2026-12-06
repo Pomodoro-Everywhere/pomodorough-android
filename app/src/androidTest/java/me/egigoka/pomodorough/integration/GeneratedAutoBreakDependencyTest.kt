@@ -426,27 +426,53 @@ class GeneratedAutoBreakDependencyTest {
         assertEquals(TimerPhase.LongBreak, repository.state.value.settings.selectedPhase)
     }
 
-    // size-exception: one exhaustive 144-case matrix keeps queue construction, restart,
-    // response-loss, and convergence assertions visible as a single lifecycle specification.
     @Test
-    fun provisionalChainCoversEveryOutcomePhaseRestartAndResponseLoss() = runBlocking {
-        val chains = listOf(
-            listOf(CommandType.Start),
-            listOf(CommandType.Start, CommandType.Pause),
+    fun provisionalStartChainCoversEveryOutcomePhaseRestartAndResponseLoss() = runBlocking {
+        verifyProvisionalChainMatrix(listOf(CommandType.Start), chainIndex = 0)
+    }
+
+    @Test
+    fun provisionalStartPauseChainCoversEveryOutcomePhaseRestartAndResponseLoss() = runBlocking {
+        verifyProvisionalChainMatrix(listOf(CommandType.Start, CommandType.Pause), chainIndex = 1)
+    }
+
+    @Test
+    fun provisionalStartPauseResumeChainCoversEveryOutcomePhaseRestartAndResponseLoss() = runBlocking {
+        verifyProvisionalChainMatrix(
             listOf(CommandType.Start, CommandType.Pause, CommandType.Resume),
-            listOf(CommandType.Start, CommandType.Finish),
-            listOf(CommandType.Start, CommandType.Cancel),
-            listOf(CommandType.Start, CommandType.Finish, CommandType.Clear),
+            chainIndex = 2,
         )
-        var caseIndex = 0
-        for (chain in chains) {
-            for (outcome in listOf("applied", "ignored", "rejected")) {
-                for (correctsToLong in listOf(false, true)) {
-                    for (restartsBeforeHttp in listOf(false, true)) {
-                        for (losesResponse in listOf(false, true)) {
-                            caseIndex += 1
-                            val caseRepositories = mutableListOf<TimerRepository>()
-                            try {
+    }
+
+    @Test
+    fun provisionalStartFinishChainCoversEveryOutcomePhaseRestartAndResponseLoss() = runBlocking {
+        verifyProvisionalChainMatrix(listOf(CommandType.Start, CommandType.Finish), chainIndex = 3)
+    }
+
+    @Test
+    fun provisionalStartCancelChainCoversEveryOutcomePhaseRestartAndResponseLoss() = runBlocking {
+        verifyProvisionalChainMatrix(listOf(CommandType.Start, CommandType.Cancel), chainIndex = 4)
+    }
+
+    @Test
+    fun provisionalStartFinishClearChainCoversEveryOutcomePhaseRestartAndResponseLoss() = runBlocking {
+        verifyProvisionalChainMatrix(
+            listOf(CommandType.Start, CommandType.Finish, CommandType.Clear),
+            chainIndex = 5,
+        )
+    }
+
+    // size-exception: one exhaustive 24-case matrix per chain keeps queue construction, restart,
+    // response-loss, and convergence assertions visible as a single lifecycle specification.
+    private suspend fun verifyProvisionalChainMatrix(chain: List<String>, chainIndex: Int) {
+        var caseIndex = chainIndex * 24
+        for (outcome in listOf("applied", "ignored", "rejected")) {
+            for (correctsToLong in listOf(false, true)) {
+                for (restartsBeforeHttp in listOf(false, true)) {
+                    for (losesResponse in listOf(false, true)) {
+                        caseIndex += 1
+                        val caseRepositories = mutableListOf<TimerRepository>()
+                        try {
                             database.clearAllTables()
                             val profile = testUser("matrix-owner-$caseIndex")
                             val focus = expiredFocus().copy(id = "matrix-focus-$caseIndex")
@@ -540,7 +566,7 @@ class GeneratedAutoBreakDependencyTest {
                             val expectedCalls = (if (losesResponse) 1 else 0) +
                                 1 +
                                 (if (releases) 1 else 0)
-                            // This 144-case restart/response-loss matrix runs late in the full
+                            // This 24-case restart/response-loss matrix runs per chain in the
                             // connected suite; retain exact convergence checks while tolerating
                             // sustained emulator GC and interpreted SharedCore execution.
                             awaitState(
@@ -589,10 +615,9 @@ class GeneratedAutoBreakDependencyTest {
                                 .also(caseRepositories::add)
                             reopened.initialize()
                             assertTrue(database.timerDao().pendingCommands().isEmpty())
-                            } finally {
-                                caseRepositories.asReversed().forEach {
-                                    shutdownTrackedTestRepository(it)
-                                }
+                        } finally {
+                            caseRepositories.asReversed().forEach {
+                                shutdownTrackedTestRepository(it)
                             }
                         }
                     }

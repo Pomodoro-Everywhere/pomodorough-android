@@ -7,8 +7,10 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
@@ -189,17 +191,17 @@ class R50A04MutationPersistenceTest {
         awaitSignedIn(repository)
         val before = snapshot(dao.delegate)
         dao.fail = "task-first"
-        var callback: Boolean? = null
-        viewModel(repository).addTask("Failing task") { callback = it }
+        val callback = CompletableDeferred<Boolean>()
+        viewModel(repository).addTask("Failing task") { callback.complete(it) }
         awaitNotice(repository)
-        assertEquals(false, callback)
+        assertEquals(false, withTimeout(10_000) { callback.await() })
         assertDurableUnchanged(before, snapshot(dao.delegate))
         assertEquals(storageNotice(), repository.state.value.notice)
         dao.fail = null
-        var retry: Boolean? = null
-        viewModel(repository).addTask("Failing task") { retry = it }
+        val retry = CompletableDeferred<Boolean>()
+        viewModel(repository).addTask("Failing task") { retry.complete(it) }
         awaitTask(repository, "Failing task")
-        assertEquals(true, retry)
+        assertEquals(true, withTimeout(10_000) { retry.await() })
     }
 
     @Test

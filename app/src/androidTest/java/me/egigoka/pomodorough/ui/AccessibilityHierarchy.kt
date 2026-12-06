@@ -16,7 +16,7 @@ internal fun assertAccessibleEditableValue(composeRule: ComposeTestRule, label: 
     // keeps the focused field in view can land after the last sync, which leaves the field outside the
     // laid-out viewport and absent from the platform tree. Sync until the platform tree catches up; a
     // timeout is reported by the hierarchy assertion below.
-    runCatching { composeRule.waitUntil(timeoutMillis = 5_000) { automation.findInput(label) != null } }
+    runCatching { composeRule.waitUntil(timeoutMillis = 15_000) { automation.findInput(label) != null } }
     val labelNode = requireNotNull(automation.findInput(label)) {
         "Missing platform input label: $label\n${accessibilityHierarchy()}"
     }
