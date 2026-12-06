@@ -20,9 +20,11 @@ ARTIFACT_DIR = (
     / "15-robolectric-12650502-i7"
 )
 JAR_NAME = "android-all-instrumented-15-robolectric-12650502-i7.jar"
-URL = (
+URLS = (
+    "https://maven-central.storage-download.googleapis.com/maven2/org/robolectric/"
+    f"android-all-instrumented/15-robolectric-12650502-i7/{JAR_NAME}",
     "https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/"
-    f"15-robolectric-12650502-i7/{JAR_NAME}"
+    f"15-robolectric-12650502-i7/{JAR_NAME}",
 )
 EXPECTED_SHA512 = (
     "87bdd0341838f5f630e1ff412ab29cb2f06e0f8cb7751f14679d11b4ee608487"
@@ -43,13 +45,14 @@ def download_verified(target: Path, attempts: int = 6) -> None:
     staging = target.with_suffix(".jar.tmp")
     last_error: Exception | None = None
     for attempt in range(1, attempts + 1):
+        url = URLS[(attempt - 1) % len(URLS)]
         try:
-            with urllib.request.urlopen(URL, timeout=120) as response, staging.open("wb") as out:
+            with urllib.request.urlopen(url, timeout=120) as response, staging.open("wb") as out:
                 while chunk := response.read(1 << 20):
                     out.write(chunk)
             actual = sha512_file(staging)
             if actual != EXPECTED_SHA512:
-                raise RuntimeError(f"SHA-512 mismatch: got {actual}, want {EXPECTED_SHA512}")
+                raise RuntimeError(f"SHA-512 mismatch from {url}: got {actual}, want {EXPECTED_SHA512}")
             os.replace(staging, target)
             return
         except (urllib.error.URLError, TimeoutError, RuntimeError) as error:
