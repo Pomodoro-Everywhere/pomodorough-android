@@ -272,6 +272,7 @@ if [[ -n "$test_class" ]]; then
     || runner_status=$?
 else
   shard_count="${TEST_SHARD_COUNT:-8}"
+  shard_indices_raw="${TEST_SHARD_INDICES:-}"
   # Execution count, not source count: 397 @Test methods plus 15 extra
   # executions from PortraitTimerScrollRegressionTest (3 methods x 6 params = 18)
   # plus 44 extra from R49 parameterized suites (2 x 12 + 1 x 12 + 1 x 12 = 48).
@@ -284,7 +285,31 @@ else
     echo "EXPECTED_TEST_COUNT must be a positive integer" >&2
     exit 1
   fi
-  for ((shard_index = 0; shard_index < shard_count; shard_index++)); do
+  selected_shards=()
+  if [[ -n "$shard_indices_raw" ]]; then
+    declare -A seen_shards=()
+    for shard_index in $shard_indices_raw; do
+      if [[ ! "$shard_index" =~ ^[0-9]+$ ]] || (( shard_index >= shard_count )); then
+        echo "Invalid shard index '$shard_index' for TEST_SHARD_COUNT=$shard_count" >&2
+        exit 1
+      fi
+      if [[ -n "${seen_shards[$shard_index]:-}" ]]; then
+        echo "Duplicate shard index '$shard_index' in TEST_SHARD_INDICES" >&2
+        exit 1
+      fi
+      seen_shards[$shard_index]=1
+      selected_shards+=("$shard_index")
+    done
+    if [[ ${#selected_shards[@]} -eq 0 ]]; then
+      echo "TEST_SHARD_INDICES must name at least one shard index" >&2
+      exit 1
+    fi
+  else
+    for ((shard_index = 0; shard_index < shard_count; shard_index++)); do
+      selected_shards+=("$shard_index")
+    done
+  fi
+  for shard_index in "${selected_shards[@]}"; do
     shard_status=0
     run_instrumentation "$results_dir/instrumentation-shard-$shard_index.txt" \
       -e numShards "$shard_count" -e shardIndex "$shard_index" \
@@ -293,6 +318,12 @@ else
       runner_status=$shard_status
     fi
   done
+  cat > "$results_dir/shard-summary.env" <<EOF
+ANNOUNCED_TESTS=$announced_tests
+COMPLETED_TESTS=$completed_tests
+SHARD_COUNT=$shard_count
+SHARD_INDICES=${selected_shards[*]}
+EOF
 fi
 device_command after-tests-screenshot exec-out screencap -p > "$screenshots_dir/after-tests.png" || true
 
@@ -304,9 +335,16 @@ fi
 if [[ "$completed_tests" -ne "$announced_tests" ]]; then
   exit 1
 fi
-if [[ -z "$test_class" && "$announced_tests" -ne "$expected_test_count" ]]; then
-  echo "Expected $expected_test_count instrumentation tests, discovered $announced_tests" >&2
-  exit 1
+if [[ -z "$test_class" ]]; then
+  if [[ -n "${TEST_SHARD_INDICES:-}" ]]; then
+    if [[ "$announced_tests" -le 0 ]]; then
+      echo "Expected positive instrumentation test count for shard subset '${TEST_SHARD_INDICES}', discovered $announced_tests" >&2
+      exit 1
+    fi
+  elif [[ "$announced_tests" -ne "$expected_test_count" ]]; then
+    echo "Expected $expected_test_count instrumentation tests, discovered $announced_tests" >&2
+    exit 1
+  fi
 fi
 
 echo "Instrumentation passed $completed_tests/$announced_tests tests"

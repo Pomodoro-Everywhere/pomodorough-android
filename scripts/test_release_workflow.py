@@ -423,7 +423,7 @@ class ReleaseSecretPassingTests(unittest.TestCase):
         self.assertIn(
             "          POMODOROUGH_SENTRY_DSN: ${{ startsWith(github.ref, 'refs/tags/v')"
             " && secrets.SENTRY_DSN || '' }}\n",
-            job_blocks(ci)["verify"],
+            job_blocks(ci)["package-release"],
         )
 
     def test_every_called_workflow_secret_is_declared_and_passed(self) -> None:

@@ -92,18 +92,32 @@ class EmulatorStartupConfigurationTests(unittest.TestCase):
             r'^          - api-level: (\d+)\n'
             r'            font-scale: "([^"]+)"\n'
             r'            locale: "([^"]+)"\n'
-            r'            test-class: ([^\n]+)$',
+            r'            test-class: ([^\n]+)\n'
+            r'            shard-count: "(\d+)"\n'
+            r'            shard-indices: "([^"]*)"$',
             matrix, re.MULTILINE,
         )
         rtl_class = "me.egigoka.pomodorough.ui.PomodoroughRtlAccessibilityTest"
-        expected = [
-            (api, scale, locale, '""' if locale == "en-US" else rtl_class)
-            for locale in ("en-US", "ar-XB")
-            for api in ("35", "36")
-            for scale in ("1.0", "2.0")
-        ]
-        self.assertEqual(cells, expected)
-        self.assertEqual(matrix.count("          - api-level:"), 8)
+        en_shards: dict[tuple[str, str], list[int]] = {}
+        rtl_cells = []
+        for api, scale, locale, test_class, shard_count, shard_indices in cells:
+            if locale == "en-US":
+                self.assertEqual(test_class, '""')
+                self.assertEqual(shard_count, "16")
+                en_shards.setdefault((api, scale), []).extend(int(x) for x in shard_indices.split())
+            else:
+                self.assertEqual(locale, "ar-XB")
+                self.assertEqual(test_class, rtl_class)
+                self.assertEqual(shard_indices, "")
+                rtl_cells.append((api, scale))
+        self.assertEqual(
+            sorted(en_shards),
+            [("35", "1.0"), ("35", "2.0"), ("36", "1.0"), ("36", "2.0")],
+        )
+        for key, indices in en_shards.items():
+            self.assertEqual(sorted(indices), list(range(16)), f"shard coverage mismatch for {key}")
+        self.assertEqual(rtl_cells, [("35", "1.0"), ("35", "2.0"), ("36", "1.0"), ("36", "2.0")])
+        self.assertEqual(matrix.count("          - api-level:"), 36)
         self.assertIn("      fail-fast: false\n", matrix)
 
     def test_all_four_release_abis_and_guest_images_remain_unchanged(self) -> None:
@@ -123,8 +137,9 @@ class EmulatorStartupConfigurationTests(unittest.TestCase):
 
     def test_checked_in_strict_runners_are_invoked_once_without_overrides(self) -> None:
         connected_command = (
-            "FONT_SCALE=${{ matrix.font-scale }} TEST_LOCALE=${{ matrix.locale }} "
-            "TEST_CLASS=${{ matrix.test-class }} .github/scripts/run-instrumented-tests.sh"
+            'FONT_SCALE=${{ matrix.font-scale }} TEST_LOCALE=${{ matrix.locale }} '
+            'TEST_CLASS=${{ matrix.test-class }} TEST_SHARD_COUNT=${{ matrix.shard-count }} '
+            'TEST_SHARD_INDICES="${{ matrix.shard-indices }}" .github/scripts/run-instrumented-tests.sh'
         )
         release_command = "RUNTIME_ABI=${{ matrix.runtime-abi }} bash .github/scripts/smoke-packaged-release.sh"
         self.assertIn(f"            -- env {connected_command}\n", self.emulator("connected"))
@@ -135,7 +150,7 @@ class EmulatorStartupConfigurationTests(unittest.TestCase):
         self.assertNotIn("ReactiveCircus/android-emulator-runner@", self.workflow)
         self.assertNotRegex(self.workflow, r"(?i)continue-on-error|\bretr(?:y|ies)\b|\|\|\s*(?:true|:)")
         self.assertNotRegex(self.workflow, r"adb (?:kill-server|reconnect)|logcat[^\n]* -c\b")
-        self.assertNotRegex(self.workflow, r"EXPECTED_TEST_COUNT|TEST_SHARD_COUNT|INSTRUMENTATION_TIMEOUT_SECONDS")
+        self.assertNotRegex(self.workflow, r"EXPECTED_TEST_COUNT|INSTRUMENTATION_TIMEOUT_SECONDS")
 
     def test_lifecycle_command_blocks_have_no_additional_commands_or_options(self) -> None:
         expected = {
@@ -143,9 +158,9 @@ class EmulatorStartupConfigurationTests(unittest.TestCase):
                 "        run: |",
                 f"          {EMULATOR_COMMAND} \\",
                 "            --api-level ${{ matrix.api-level }} --architecture x86_64 \\",
-                "            --output app/build/reports/androidTests/emulator-api-${{ matrix.api-level }}-font-${{ matrix.font-scale }}-locale-${{ matrix.locale }} \\",
+                "            --output app/build/reports/androidTests/emulator-api-${{ matrix.api-level }}-font-${{ matrix.font-scale }}-locale-${{ matrix.locale }}${{ matrix.shard-slug }} \\",
                 '            --startup-diagnostics "$STARTUP_DIAGNOSTICS" \\',
-                "            -- env FONT_SCALE=${{ matrix.font-scale }} TEST_LOCALE=${{ matrix.locale }} TEST_CLASS=${{ matrix.test-class }} .github/scripts/run-instrumented-tests.sh",
+                '            -- env FONT_SCALE=${{ matrix.font-scale }} TEST_LOCALE=${{ matrix.locale }} TEST_CLASS=${{ matrix.test-class }} TEST_SHARD_COUNT=${{ matrix.shard-count }} TEST_SHARD_INDICES="${{ matrix.shard-indices }}" .github/scripts/run-instrumented-tests.sh',
             ],
             "release-smoke": [
                 "        run: |",
@@ -163,11 +178,11 @@ class EmulatorStartupConfigurationTests(unittest.TestCase):
         connected = self.job("connected")
         verify = self.job("verify")
         # Build-once: connected reuses verify's APKs, so it waits on verify
-        # (which itself waits on candidate-source). Release-smoke still only
-        # waits on verify to preserve overlap; never add connected there.
+        # (which itself waits on candidate-source). Release-smoke waits on
+        # package-release to preserve overlap; never add connected there.
         self.assertIn("    needs: verify\n", connected)
         self.assertIn("    needs: candidate-source\n", verify)
-        self.assertIn("    timeout-minutes: 60\n", connected)
+        self.assertIn("    timeout-minutes: 20\n", connected)
         for gate in (
             "python3 -m unittest scripts/test_android_readiness.py -v",
             "python3 -m unittest discover -s scripts -p test_android_startup_phase.py -v",
@@ -178,10 +193,10 @@ class EmulatorStartupConfigurationTests(unittest.TestCase):
             self.assertNotIn(gate, connected)
         self.assertIn('assert os.environ["GITHUB_RUN_ATTEMPT"] == "1"', self.job("candidate-source"))
         release = self.job("release-smoke")
-        self.assertIn("    needs: verify\n", release)
+        self.assertIn("    needs: package-release\n", release)
         self.assertNotIn("connected", release.split("needs:", 1)[1].split("\n", 1)[0])
         self.assertIn("    if: inputs.upload-release-bundle\n", release)
-        self.assertIn("    timeout-minutes: 30\n", release)
+        self.assertIn("    timeout-minutes: 20\n", release)
         # Build-once: connected must download verify's APKs before booting.
         self.assertIn("- name: Download debug test APKs", connected)
         self.assertIn("name: debug-test-apks", connected)

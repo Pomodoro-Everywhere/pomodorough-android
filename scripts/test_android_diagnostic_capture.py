@@ -93,8 +93,8 @@ class StartupWorkflowTests(unittest.TestCase):
     def test_observation_keeps_emulator_and_native_selection_unchanged(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         connected = workflow.split("  connected:\n", 1)[1].split("  release-smoke:\n", 1)[0]
-        self.assertEqual(connected.count("- api-level:"), 8)
-        self.assertEqual(connected.count('test-class: ""'), 4)
+        self.assertEqual(connected.count("- api-level:"), 36)
+        self.assertEqual(connected.count('test-class: ""'), 32)
         self.assertEqual(connected.count("test-class: me.egigoka.pomodorough.ui.PomodoroughRtlAccessibilityTest"), 4)
         self.assertIn("--api-level ${{ matrix.api-level }} --architecture x86_64", connected)
         self.assertIn("python3 .github/scripts/run-android-emulator.py", connected)
@@ -102,8 +102,9 @@ class StartupWorkflowTests(unittest.TestCase):
                           "--cores", "--ram-size", "--target", "--profile",
                           "continue-on-error:", "retry", "kill-server", "reconnect"):
             self.assertNotIn(forbidden, connected)
-        self.assertIn("FONT_SCALE=${{ matrix.font-scale }} TEST_LOCALE=${{ matrix.locale }} "
-                      "TEST_CLASS=${{ matrix.test-class }} .github/scripts/run-instrumented-tests.sh", connected)
+        self.assertIn('FONT_SCALE=${{ matrix.font-scale }} TEST_LOCALE=${{ matrix.locale }} '
+                      'TEST_CLASS=${{ matrix.test-class }} TEST_SHARD_COUNT=${{ matrix.shard-count }} '
+                      'TEST_SHARD_INDICES="${{ matrix.shard-indices }}" .github/scripts/run-instrumented-tests.sh', connected)
 
 
 if __name__ == "__main__":

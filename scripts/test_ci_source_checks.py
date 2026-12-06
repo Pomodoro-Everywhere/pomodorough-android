@@ -54,7 +54,7 @@ class SourceCheckTests(unittest.TestCase):
             self.assertNotRegex(step, r"(?m)^        (?:if|continue-on-error):")
             commands.extend(re.findall(r"(?:run: |^          )python3 ([^\n]+)", step, re.M))
         self.assertEqual(commands, list(COMMANDS))
-        self.assertLess(verify.index(STEPS[-1]), verify.index("Run unit tests and lint"))
+        self.assertLess(verify.index(STEPS[-1]), verify.index("Run lint checks"))
         self.assertNotIn("continue-on-error:", verify)
         self.assertNotIn("continue-on-error:", connected)
         release = (ROOT / ".github/workflows/release.yml").read_text()

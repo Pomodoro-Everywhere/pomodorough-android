@@ -107,11 +107,9 @@ jobs:
 
   verify:
     needs: candidate-source
-    name: Unit tests, lint, and builds
+    name: Lint, source checks, and debug APKs
     runs-on: ubuntu-24.04
-    # A release run adds two reproducible release builds after the unit
-    # tests; v0.58.0 hit 45 minutes while packaging the second release AAB.
-    timeout-minutes: 75
+    timeout-minutes: 15
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -129,7 +127,8 @@ jobs:
           python3 -m unittest scripts/test_verify_release_sentry_dsn.py -v
 
       # These fixtures test source, not a device or matrix configuration.
-      # Run once here; publication requires verify plus every connected cell.
+      # Run once here; publication requires verify, verify-unit, package-release,
+      # every connected shard, verify-connected-inventory, and release-smoke.
       - name: Check Android readiness adapter
         run: |
           python3 -m unittest scripts/test_android_readiness.py -v
@@ -227,11 +226,9 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
-      - name: Run unit tests and lint
+      - name: Run lint checks
         run: >-
           ./gradlew --no-daemon --stacktrace
-          :app:testDebugUnitTest
-          :app:testReleaseUnitTest
           :app:lintDebug
           :app:lintRelease
 
@@ -263,104 +260,13 @@ jobs:
           packaged_core_sha=$(unzip -p "$release_apk" assets/pomodorough_core.wasm | sha256sum | awk '{print $1}')
           test "$packaged_core_sha" = "$CORE_SHA256"
 
-      - name: Build, verify, and package unsigned release artifacts
-        if: inputs.upload-release-bundle
-        env:
-          POMODOROUGH_SENTRY_DSN: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.SENTRY_DSN || '' }}
-        run: |
-          set -euo pipefail
-          source_date_epoch="$(git log -1 --format=%ct)"
-          export SOURCE_DATE_EPOCH="$source_date_epoch"
-          first_apk="$RUNNER_TEMP/pomodorough-release-first.apk"
-          first_aab="$RUNNER_TEMP/pomodorough-release-first.aab"
-          rm -rf app/build
-          ./gradlew --no-daemon --stacktrace :app:assembleRelease :app:bundleRelease
-          python3 scripts/normalize_release_aab.py app/build/outputs/bundle/release/app-release.aab
-          cp app/build/outputs/apk/release/app-release-unsigned.apk "$first_apk"
-          cp app/build/outputs/bundle/release/app-release.aab "$first_aab"
-          rm -rf app/build
-          ./gradlew --no-daemon --stacktrace -Ppomodorough.testBuildType=release \
-            :app:assembleRelease :app:bundleRelease :app:assembleReleaseAndroidTest
-          python3 scripts/normalize_release_aab.py app/build/outputs/bundle/release/app-release.aab
-          cmp "$first_apk" app/build/outputs/apk/release/app-release-unsigned.apk
-          cmp "$first_aab" app/build/outputs/bundle/release/app-release.aab
-          release_apk="app/build/outputs/apk/release/app-release-unsigned.apk"
-          release_aab="app/build/outputs/bundle/release/app-release.aab"
-          release_test_apk="app/build/outputs/apk/androidTest/release/app-release-androidTest.apk"
-          test -f "$release_apk"
-          test -f "$release_aab"
-          test -f "$release_test_apk"
-          target_classes="$RUNNER_TEMP/release-target-classes.txt"
-          test_classes="$RUNNER_TEMP/release-test-classes.txt"
-          apkanalyzer dex packages --defined-only "$release_apk" > "$target_classes"
-          apkanalyzer dex packages --defined-only "$release_test_apk" > "$test_classes"
-          for source_class in \
-            me.egigoka.pomodorough.data.iroh.IrohReplicationService \
-            me.egigoka.pomodorough.data.iroh.IrohEndpointLifecycle \
-            computer.iroh.EndpointBuilder \
-            computer.iroh.Endpoint \
-            computer.iroh.EndpointAddr \
-            computer.iroh.Incoming \
-            computer.iroh.Accepting \
-            computer.iroh.Connection; do
-            mapping_line="$(grep -F "$source_class -> " app/build/outputs/mapping/release/mapping.txt)"
-            test -n "$mapping_line"
-            obfuscated_class="${mapping_line#* -> }"
-            obfuscated_class="${obfuscated_class%:}"
-            test "$obfuscated_class" != "$source_class"
-            grep -E "^C[[:space:]].*[[:space:]]${obfuscated_class}$" "$target_classes"
-            if grep -E "^C[[:space:]].*[[:space:]]${obfuscated_class}$" "$test_classes"; then
-              echo "Release test APK defines production class $obfuscated_class" >&2
-              exit 1
-            fi
-          done
-          packaged_core_sha=$(unzip -p "$release_apk" assets/pomodorough_core.wasm | sha256sum | awk '{print $1}')
-          test "$packaged_core_sha" = "$CORE_SHA256"
-          packaged_core_sha=$(unzip -p "$release_aab" base/assets/pomodorough_core.wasm | sha256sum | awk '{print $1}')
-          test "$packaged_core_sha" = "$CORE_SHA256"
-          if "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION/apksigner" verify "$release_apk" >/dev/null 2>&1; then
-            echo "Release APK unexpectedly contains a production signature" >&2
-            exit 1
-          fi
-          jarsigner -verify -verbose -certs "$release_aab" > "$RUNNER_TEMP/aab-verification.txt" 2>&1
-          if ! grep -Fq 'jar is unsigned.' "$RUNNER_TEMP/aab-verification.txt"; then
-            echo "Release AAB unexpectedly contains a production signature" >&2
-            exit 1
-          fi
-          mkdir -p dist release-test
-          cp "$release_apk" "dist/pomodorough-${GITHUB_REF_NAME}-release-unsigned.apk"
-          cp "$release_aab" "dist/pomodorough-${GITHUB_REF_NAME}-release-unsigned.aab"
-          cp "$release_test_apk" "release-test/pomodorough-${GITHUB_REF_NAME}-release-androidTest.apk"
-          cd dist
-          sha256sum -- *.apk *.aab > SHA256SUMS.txt
-
-      - name: Upload release bundle
-        if: inputs.upload-release-bundle
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: pomodorough-android-${{ github.ref_name }}
-          path: dist/
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 7
-
-      - name: Upload release instrumentation payload
-        if: inputs.upload-release-bundle
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: pomodorough-android-release-test-${{ github.ref_name }}
-          path: release-test/
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 1
-
   connected:
     needs: verify
-    name: Connected API ${{ matrix.api-level }} · ${{ matrix.font-scale }}x font · ${{ matrix.locale }}
+    name: Connected API ${{ matrix.api-level }} · ${{ matrix.font-scale }}x font · ${{ matrix.locale }}${{ matrix.shard-label }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 20
     env:
-      STARTUP_DIAGNOSTICS: app/build/reports/androidTests/startup-api-${{ matrix.api-level }}-font-${{ matrix.font-scale }}-locale-${{ matrix.locale }}
+      STARTUP_DIAGNOSTICS: app/build/reports/androidTests/startup-api-${{ matrix.api-level }}-font-${{ matrix.font-scale }}-locale-${{ matrix.locale }}${{ matrix.shard-slug }}
     strategy:
       fail-fast: false
       matrix:
@@ -369,34 +275,290 @@ jobs:
             font-scale: "1.0"
             locale: "en-US"
             test-class: ""
+            shard-count: "16"
+            shard-indices: "6"
+            shard-slug: "-group-1"
+            shard-label: " · group 1"
+          - api-level: 35
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "14"
+            shard-slug: "-group-2"
+            shard-label: " · group 2"
+          - api-level: 35
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "2"
+            shard-slug: "-group-3"
+            shard-label: " · group 3"
+          - api-level: 35
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "10"
+            shard-slug: "-group-4"
+            shard-label: " · group 4"
+          - api-level: 35
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "0 5 13"
+            shard-slug: "-group-5"
+            shard-label: " · group 5"
+          - api-level: 35
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "8 1 9"
+            shard-slug: "-group-6"
+            shard-label: " · group 6"
+          - api-level: 35
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "3 11 7"
+            shard-slug: "-group-7"
+            shard-label: " · group 7"
+          - api-level: 35
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "4 12 15"
+            shard-slug: "-group-8"
+            shard-label: " · group 8"
           - api-level: 35
             font-scale: "2.0"
             locale: "en-US"
             test-class: ""
+            shard-count: "16"
+            shard-indices: "6"
+            shard-slug: "-group-1"
+            shard-label: " · group 1"
+          - api-level: 35
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "14"
+            shard-slug: "-group-2"
+            shard-label: " · group 2"
+          - api-level: 35
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "2"
+            shard-slug: "-group-3"
+            shard-label: " · group 3"
+          - api-level: 35
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "10"
+            shard-slug: "-group-4"
+            shard-label: " · group 4"
+          - api-level: 35
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "0 5 13"
+            shard-slug: "-group-5"
+            shard-label: " · group 5"
+          - api-level: 35
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "8 1 9"
+            shard-slug: "-group-6"
+            shard-label: " · group 6"
+          - api-level: 35
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "3 11 7"
+            shard-slug: "-group-7"
+            shard-label: " · group 7"
+          - api-level: 35
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "4 12 15"
+            shard-slug: "-group-8"
+            shard-label: " · group 8"
           - api-level: 36
             font-scale: "1.0"
             locale: "en-US"
             test-class: ""
+            shard-count: "16"
+            shard-indices: "6"
+            shard-slug: "-group-1"
+            shard-label: " · group 1"
+          - api-level: 36
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "14"
+            shard-slug: "-group-2"
+            shard-label: " · group 2"
+          - api-level: 36
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "2"
+            shard-slug: "-group-3"
+            shard-label: " · group 3"
+          - api-level: 36
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "10"
+            shard-slug: "-group-4"
+            shard-label: " · group 4"
+          - api-level: 36
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "0 5 13"
+            shard-slug: "-group-5"
+            shard-label: " · group 5"
+          - api-level: 36
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "8 1 9"
+            shard-slug: "-group-6"
+            shard-label: " · group 6"
+          - api-level: 36
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "3 11 7"
+            shard-slug: "-group-7"
+            shard-label: " · group 7"
+          - api-level: 36
+            font-scale: "1.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "4 12 15"
+            shard-slug: "-group-8"
+            shard-label: " · group 8"
           - api-level: 36
             font-scale: "2.0"
             locale: "en-US"
             test-class: ""
+            shard-count: "16"
+            shard-indices: "6"
+            shard-slug: "-group-1"
+            shard-label: " · group 1"
+          - api-level: 36
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "14"
+            shard-slug: "-group-2"
+            shard-label: " · group 2"
+          - api-level: 36
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "2"
+            shard-slug: "-group-3"
+            shard-label: " · group 3"
+          - api-level: 36
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "10"
+            shard-slug: "-group-4"
+            shard-label: " · group 4"
+          - api-level: 36
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "0 5 13"
+            shard-slug: "-group-5"
+            shard-label: " · group 5"
+          - api-level: 36
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "8 1 9"
+            shard-slug: "-group-6"
+            shard-label: " · group 6"
+          - api-level: 36
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "3 11 7"
+            shard-slug: "-group-7"
+            shard-label: " · group 7"
+          - api-level: 36
+            font-scale: "2.0"
+            locale: "en-US"
+            test-class: ""
+            shard-count: "16"
+            shard-indices: "4 12 15"
+            shard-slug: "-group-8"
+            shard-label: " · group 8"
           - api-level: 35
             font-scale: "1.0"
             locale: "ar-XB"
             test-class: me.egigoka.pomodorough.ui.PomodoroughRtlAccessibilityTest
+            shard-count: "8"
+            shard-indices: ""
+            shard-slug: ""
+            shard-label: ""
           - api-level: 35
             font-scale: "2.0"
             locale: "ar-XB"
             test-class: me.egigoka.pomodorough.ui.PomodoroughRtlAccessibilityTest
+            shard-count: "8"
+            shard-indices: ""
+            shard-slug: ""
+            shard-label: ""
           - api-level: 36
             font-scale: "1.0"
             locale: "ar-XB"
             test-class: me.egigoka.pomodorough.ui.PomodoroughRtlAccessibilityTest
+            shard-count: "8"
+            shard-indices: ""
+            shard-slug: ""
+            shard-label: ""
           - api-level: 36
             font-scale: "2.0"
             locale: "ar-XB"
             test-class: me.egigoka.pomodorough.ui.PomodoroughRtlAccessibilityTest
+            shard-count: "8"
+            shard-indices: ""
+            shard-slug: ""
+            shard-label: ""
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -411,7 +573,7 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
 
       # Build-once: verify assembles and uploads the debug APKs; connected
-      # downloads them instead of rebuilding per cell (saves ~4.3m x8).
+      # downloads them instead of rebuilding per cell (saves ~4.3m x36).
       - name: Download debug test APKs
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -459,9 +621,9 @@ jobs:
         run: |
           python3 .github/scripts/run-android-emulator.py \
             --api-level ${{ matrix.api-level }} --architecture x86_64 \
-            --output app/build/reports/androidTests/emulator-api-${{ matrix.api-level }}-font-${{ matrix.font-scale }}-locale-${{ matrix.locale }} \
+            --output app/build/reports/androidTests/emulator-api-${{ matrix.api-level }}-font-${{ matrix.font-scale }}-locale-${{ matrix.locale }}${{ matrix.shard-slug }} \
             --startup-diagnostics "$STARTUP_DIAGNOSTICS" \
-            -- env FONT_SCALE=${{ matrix.font-scale }} TEST_LOCALE=${{ matrix.locale }} TEST_CLASS=${{ matrix.test-class }} .github/scripts/run-instrumented-tests.sh
+            -- env FONT_SCALE=${{ matrix.font-scale }} TEST_LOCALE=${{ matrix.locale }} TEST_CLASS=${{ matrix.test-class }} TEST_SHARD_COUNT=${{ matrix.shard-count }} TEST_SHARD_INDICES="${{ matrix.shard-indices }}" .github/scripts/run-instrumented-tests.sh
 
       - name: Finish Android startup diagnostics
         if: always()
@@ -472,7 +634,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: connected-api-${{ matrix.api-level }}-font-${{ matrix.font-scale }}-locale-${{ matrix.locale }}
+          name: connected-api-${{ matrix.api-level }}-font-${{ matrix.font-scale }}-locale-${{ matrix.locale }}${{ matrix.shard-slug }}
           path: |
             app/build/outputs/androidTest-results/
             app/build/reports/androidTests/
@@ -482,15 +644,15 @@ jobs:
   release-smoke:
     name: Clean-install packaged release payload (API ${{ matrix.api-level }}, ${{ matrix.runtime-abi }})
     if: inputs.upload-release-bundle
-    # Release smoke overlaps debug connected tests: it only needs verify's
+    # Release smoke overlaps debug connected tests: it only needs package-release's
     # bundle, and final publishing stays gated on the full ci result.
     # Accepted cost: a commit whose connected tests fail still burns
     # release-smoke emulator minutes. Kept intentionally so release packaging
-    # feedback never waits on the 8-cell connected matrix; do not add
+    # feedback never waits on the connected matrix; do not add
     # connected to needs without a release-latency justification.
-    needs: verify
+    needs: package-release
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -600,3 +762,237 @@ jobs:
           persist-credentials: false
       - name: Review dependency changes
         uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4
+
+  verify-unit:
+    needs: candidate-source
+    name: Unit tests (${{ matrix.variant }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [Debug, Release]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Verify checked out source
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Set up JDK
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Cache Android SDK packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-${{ env.ANDROID_API_LEVEL }}
+            /usr/local/lib/android/sdk/build-tools/${{ env.ANDROID_BUILD_TOOLS_VERSION }}
+          key: android-sdk-verify-${{ runner.os }}-img${{ env.ANDROID_CACHE_REVISION }}-api${{ env.ANDROID_API_LEVEL }}-tools${{ env.ANDROID_BUILD_TOOLS_VERSION }}
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          cmdline-tools-version: '14742923'
+          packages: platform-tools
+
+      - name: Install Android platform and build tools
+        run: sdkmanager "platforms;android-${ANDROID_API_LEVEL}" "build-tools;${ANDROID_BUILD_TOOLS_VERSION}"
+
+      - name: Cache Robolectric runtime jar
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-12650502-i7
+          key: robolectric-15-12650502-i7-v1
+
+      - name: Ensure verified Robolectric runtime jar
+        run: python3 scripts/ensure_robolectric_jar.py
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Run unit tests (${{ matrix.variant }})
+        run: >-
+          ./gradlew --no-daemon --stacktrace
+          -Probolectric.offline=true
+          "-Probolectric.dependency.dir=$HOME/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-12650502-i7"
+          :app:test${{ matrix.variant }}UnitTest
+
+  package-release:
+    needs: candidate-source
+    name: Package unsigned release artifacts
+    if: inputs.upload-release-bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Verify checked out source
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Set up JDK
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Cache Android SDK packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-${{ env.ANDROID_API_LEVEL }}
+            /usr/local/lib/android/sdk/build-tools/${{ env.ANDROID_BUILD_TOOLS_VERSION }}
+          key: android-sdk-verify-${{ runner.os }}-img${{ env.ANDROID_CACHE_REVISION }}-api${{ env.ANDROID_API_LEVEL }}-tools${{ env.ANDROID_BUILD_TOOLS_VERSION }}
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          cmdline-tools-version: '14742923'
+          packages: platform-tools
+
+      - name: Install Android platform and build tools
+        run: sdkmanager "platforms;android-${ANDROID_API_LEVEL}" "build-tools;${ANDROID_BUILD_TOOLS_VERSION}"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Build, verify, and package unsigned release artifacts
+        env:
+          POMODOROUGH_SENTRY_DSN: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.SENTRY_DSN || '' }}
+        run: |
+          set -euo pipefail
+          source_date_epoch="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH="$source_date_epoch"
+          first_apk="$RUNNER_TEMP/pomodorough-release-first.apk"
+          first_aab="$RUNNER_TEMP/pomodorough-release-first.aab"
+          rm -rf app/build
+          ./gradlew --no-daemon --stacktrace :app:assembleRelease :app:bundleRelease
+          python3 scripts/normalize_release_aab.py app/build/outputs/bundle/release/app-release.aab
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "$first_apk"
+          cp app/build/outputs/bundle/release/app-release.aab "$first_aab"
+          rm -rf app/build
+          ./gradlew --no-daemon --stacktrace -Ppomodorough.testBuildType=release \
+            :app:assembleRelease :app:bundleRelease :app:assembleReleaseAndroidTest
+          python3 scripts/normalize_release_aab.py app/build/outputs/bundle/release/app-release.aab
+          cmp "$first_apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          cmp "$first_aab" app/build/outputs/bundle/release/app-release.aab
+          release_apk="app/build/outputs/apk/release/app-release-unsigned.apk"
+          release_aab="app/build/outputs/bundle/release/app-release.aab"
+          release_test_apk="app/build/outputs/apk/androidTest/release/app-release-androidTest.apk"
+          test -f "$release_apk"
+          test -f "$release_aab"
+          test -f "$release_test_apk"
+          target_classes="$RUNNER_TEMP/release-target-classes.txt"
+          test_classes="$RUNNER_TEMP/release-test-classes.txt"
+          apkanalyzer dex packages --defined-only "$release_apk" > "$target_classes"
+          apkanalyzer dex packages --defined-only "$release_test_apk" > "$test_classes"
+          for source_class in \
+            me.egigoka.pomodorough.data.iroh.IrohReplicationService \
+            me.egigoka.pomodorough.data.iroh.IrohEndpointLifecycle \
+            computer.iroh.EndpointBuilder \
+            computer.iroh.Endpoint \
+            computer.iroh.EndpointAddr \
+            computer.iroh.Incoming \
+            computer.iroh.Accepting \
+            computer.iroh.Connection; do
+            mapping_line="$(grep -F "$source_class -> " app/build/outputs/mapping/release/mapping.txt)"
+            test -n "$mapping_line"
+            obfuscated_class="${mapping_line#* -> }"
+            obfuscated_class="${obfuscated_class%:}"
+            test "$obfuscated_class" != "$source_class"
+            grep -E "^C[[:space:]].*[[:space:]]${obfuscated_class}$" "$target_classes"
+            if grep -E "^C[[:space:]].*[[:space:]]${obfuscated_class}$" "$test_classes"; then
+              echo "Release test APK defines production class $obfuscated_class" >&2
+              exit 1
+            fi
+          done
+          packaged_core_sha=$(unzip -p "$release_apk" assets/pomodorough_core.wasm | sha256sum | awk '{print $1}')
+          test "$packaged_core_sha" = "$CORE_SHA256"
+          packaged_core_sha=$(unzip -p "$release_aab" base/assets/pomodorough_core.wasm | sha256sum | awk '{print $1}')
+          test "$packaged_core_sha" = "$CORE_SHA256"
+          if "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION/apksigner" verify "$release_apk" >/dev/null 2>&1; then
+            echo "Release APK unexpectedly contains a production signature" >&2
+            exit 1
+          fi
+          jarsigner -verify -verbose -certs "$release_aab" > "$RUNNER_TEMP/aab-verification.txt" 2>&1
+          if ! grep -Fq 'jar is unsigned.' "$RUNNER_TEMP/aab-verification.txt"; then
+            echo "Release AAB unexpectedly contains a production signature" >&2
+            exit 1
+          fi
+          mkdir -p dist release-test
+          cp "$release_apk" "dist/pomodorough-${GITHUB_REF_NAME}-release-unsigned.apk"
+          cp "$release_aab" "dist/pomodorough-${GITHUB_REF_NAME}-release-unsigned.aab"
+          cp "$release_test_apk" "release-test/pomodorough-${GITHUB_REF_NAME}-release-androidTest.apk"
+          cd dist
+          sha256sum -- *.apk *.aab > SHA256SUMS.txt
+
+      - name: Upload release bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pomodorough-android-${{ github.ref_name }}
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+      - name: Upload release instrumentation payload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pomodorough-android-release-test-${{ github.ref_name }}
+          path: release-test/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  verify-connected-inventory:
+    needs: connected
+    name: Verify connected shard inventory
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Download connected shard summaries
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: connected-api-*-locale-en-US-group-*
+          path: connected-shards
+
+      - name: Verify exact sharded instrumentation count
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          expected_total = 456
+          expected_shards = set(range(16))
+          root = Path("connected-shards")
+          for api in ("35", "36"):
+              for scale in ("1.0", "2.0"):
+                  seen_shards = []
+                  announced = 0
+                  completed = 0
+                  for group in range(1, 9):
+                      artifact = root / f"connected-api-{api}-font-{scale}-locale-en-US-group-{group}"
+                      summaries = list(artifact.rglob("shard-summary.env"))
+                      assert len(summaries) == 1, f"missing shard-summary.env in {artifact}"
+                      fields = dict(
+                          line.split("=", 1)
+                          for line in summaries[0].read_text(encoding="utf-8").splitlines()
+                          if "=" in line
+                      )
+                      assert int(fields["SHARD_COUNT"]) == 16, fields
+                      indices = [int(x) for x in fields["SHARD_INDICES"].split()]
+                      seen_shards.extend(indices)
+                      announced += int(fields["ANNOUNCED_TESTS"])
+                      completed += int(fields["COMPLETED_TESTS"])
+                  assert len(seen_shards) == len(expected_shards) and set(seen_shards) == expected_shards, (
+                      f"API {api} {scale}x shard mismatch: {sorted(seen_shards)}"
+                  )
+                  assert announced == expected_total and completed == expected_total, (
+                      f"API {api} {scale}x count mismatch: completed={completed} announced={announced} expected={expected_total}"
+                  )
+                  print(f"API {api} {scale}x en-US verified: {completed}/{announced} tests across 16 shards")
+          PY

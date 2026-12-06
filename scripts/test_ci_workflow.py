@@ -100,7 +100,7 @@ class CIWorkflowTests(unittest.TestCase):
             "\n  release-smoke:", 1
         )[0]
 
-        self.assertEqual(connected_job.count('locale: "en-US"'), 4)
+        self.assertEqual(connected_job.count('locale: "en-US"'), 32)
         self.assertEqual(connected_job.count('locale: "ar-XB"'), 4)
         self.assertIn('test-class: ""', connected_job)
         self.assertEqual(
@@ -113,11 +113,14 @@ class CIWorkflowTests(unittest.TestCase):
         self.assertIn("TEST_LOCALE=${{ matrix.locale }}", connected_job)
         self.assertIn("TEST_CLASS=${{ matrix.test-class }}", connected_job)
         self.assertIn(
-            "TEST_LOCALE=${{ matrix.locale }} TEST_CLASS=${{ matrix.test-class }} "
-            ".github/scripts/run-instrumented-tests.sh",
+            'TEST_LOCALE=${{ matrix.locale }} TEST_CLASS=${{ matrix.test-class }} '
+            'TEST_SHARD_COUNT=${{ matrix.shard-count }} TEST_SHARD_INDICES="${{ matrix.shard-indices }}" '
+            '.github/scripts/run-instrumented-tests.sh',
             connected_job,
         )
         self.assertIn("locale-${{ matrix.locale }}", connected_job)
+        self.assertIn("  verify-connected-inventory:\n", workflow)
+        self.assertIn("expected_total = 456", workflow)
 
     def test_instrumented_runner_applies_and_verifies_requested_app_locale(self) -> None:
         script = INSTRUMENTED_SCRIPT.read_text(encoding="utf-8")
@@ -199,19 +202,20 @@ class CIWorkflowTests(unittest.TestCase):
     def test_verify_assembly_uses_fresh_gradle_process(self) -> None:
         workflow = CI_WORKFLOW.read_text(encoding="utf-8")
         verify = workflow.split("  verify:", 1)[1].split("\n  connected:", 1)[0]
-        tests = verify.split("- name: Run unit tests and lint", 1)[1].split(
+        verify_unit = workflow.split("  verify-unit:", 1)[1].split("\n  package-release:", 1)[0]
+        lint = verify.split("- name: Run lint checks", 1)[1].split(
             "- name: Assemble debug and test APKs", 1
         )[0]
         assembly = verify.split("- name: Assemble debug and test APKs", 1)[1].split(
             "- name: Assemble unsigned release APK", 1
         )[0]
 
-        self.assertEqual(tests.count("./gradlew --no-daemon --stacktrace"), 1)
-        self.assertIn(":app:testDebugUnitTest", tests)
-        self.assertIn(":app:testReleaseUnitTest", tests)
-        self.assertIn(":app:lintDebug", tests)
-        self.assertIn(":app:lintRelease", tests)
-        self.assertNotIn(":app:assembleDebug", tests)
+        self.assertEqual(lint.count("./gradlew --no-daemon --stacktrace"), 1)
+        self.assertIn(":app:lintDebug", lint)
+        self.assertIn(":app:lintRelease", lint)
+        self.assertNotIn(":app:assembleDebug", lint)
+        self.assertIn("variant: [Debug, Release]", verify_unit)
+        self.assertIn(":app:test${{ matrix.variant }}UnitTest", verify_unit)
         self.assertEqual(assembly.count("./gradlew --no-daemon --stacktrace"), 1)
         self.assertIn(":app:assembleDebug :app:assembleDebugAndroidTest", assembly)
         self.assertNotIn(":app:lint", assembly)
@@ -307,14 +311,15 @@ class CIWorkflowTests(unittest.TestCase):
             "\n  dependency-review:", 1
         )[0]
 
-        self.assertIn("\n    needs: verify\n", release_job)
+        self.assertIn("\n    needs: package-release\n", release_job)
         self.assertNotIn("needs: [verify, connected]", release_job)
+        self.assertNotIn("needs: [package-release, connected]", release_job)
         # Overlap is intentional: release feedback must not wait on the
         # connected matrix, at the accepted cost of burning smoke minutes
         # when connected fails. Assert the rationale so nobody reverts.
         self.assertIn("Accepted cost:", release_job)
         self.assertIn("release-smoke emulator minutes", release_job)
-        self.assertIn("never waits on the 8-cell connected matrix", release_job)
+        self.assertIn("never waits on the connected matrix", release_job)
         self.assertIn("do not add", release_job.lower())
         release_workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("\n    needs: ci\n", release_workflow)
@@ -481,11 +486,10 @@ class CIWorkflowTests(unittest.TestCase):
         emulator_runner_count = workflow.count("python3 .github/scripts/run-android-emulator.py")
         self.assertEqual(2, emulator_runner_count)
         self.assertNotIn("ReactiveCircus/android-emulator-runner@", workflow)
-        # The verify job carries the same SDK pin: setup-android defaults
-        # install an obsolete `tools` package that refreshed runner images
-        # reject, so all three invocations pin cmdline-tools and packages.
+        # All Gradle/emulator jobs pin cmdline-tools and packages so refreshed
+        # runner images never fail installing an obsolete default tools package.
         sdk_setup_count = workflow.count("          cmdline-tools-version: '14742923'")
-        self.assertEqual(emulator_runner_count + 1, sdk_setup_count)
+        self.assertEqual(emulator_runner_count + 3, sdk_setup_count)
         self.assertEqual(sdk_setup_count, workflow.count("          packages: platform-tools"))
 
         script = SMOKE_SCRIPT.read_text(encoding="utf-8")
