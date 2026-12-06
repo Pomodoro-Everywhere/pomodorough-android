@@ -52,7 +52,12 @@ class LocalWorkspaceCoordinatorTest {
         val caller = Thread.currentThread()
         val actionThread = runBlocking { coordinator.withLock { Thread.currentThread() } }
         assertNotSame("the action must leave the caller's thread", caller, actionThread)
-        assertEquals("workspace-test", actionThread.name)
+        val name = actionThread.name
+        // Coroutine debug mode can still append " @coroutine#..." until the worker restores its name.
+        assertTrue(
+            "the action must run on workspace-test, got $name",
+            name == "workspace-test" || name.startsWith("workspace-test ")
+        )
     }
 
     @Test
