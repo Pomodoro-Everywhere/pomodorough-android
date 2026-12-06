@@ -318,12 +318,11 @@ else
       runner_status=$shard_status
     fi
   done
-  cat > "$results_dir/shard-summary.env" <<EOF
-ANNOUNCED_TESTS=$announced_tests
-COMPLETED_TESTS=$completed_tests
-SHARD_COUNT=$shard_count
-SHARD_INDICES=${selected_shards[*]}
-EOF
+  if [[ -d "$results_dir" ]]; then
+    printf 'ANNOUNCED_TESTS=%s\nCOMPLETED_TESTS=%s\nSHARD_COUNT=%s\nSHARD_INDICES=%s\n' \
+      "${announced_tests:-0}" "${completed_tests:-0}" "$shard_count" "${selected_shards[*]}" \
+      > "$results_dir/shard-summary.env"
+  fi
 fi
 device_command after-tests-screenshot exec-out screencap -p > "$screenshots_dir/after-tests.png" || true
 
