@@ -194,7 +194,7 @@ class R52A05TaskContentHeightsTest {
         compose.setContent {
             withScaledDensity(fontScale, rtl) {
                 Column(Modifier.width(widthDp.dp).verticalScroll(rememberScrollState())) {
-                    LandscapeTaskSelector(TaskSelectorState(emptyList(), null, true), {})
+                    LandscapeTaskSelector(TaskSelectorState(emptyList(), null, true), LandscapeTimerSpacing(10.dp), {})
                 }
             }
         }

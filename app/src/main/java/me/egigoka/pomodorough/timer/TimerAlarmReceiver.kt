@@ -28,6 +28,7 @@ import me.egigoka.pomodorough.crash.CrashReporter
 import me.egigoka.pomodorough.data.CanonicalTimer
 import me.egigoka.pomodorough.data.TimerRepository
 import me.egigoka.pomodorough.data.TimerStatus
+import me.egigoka.pomodorough.ui.handleEndAnnouncementFailure
 
 internal fun interface ExpiredTimerCompleting {
     suspend fun finishExpiredTimer(): Boolean
@@ -35,10 +36,18 @@ internal fun interface ExpiredTimerCompleting {
 
 internal fun interface TimerCompletionNotifying {
     suspend fun show(): Boolean
+
+    /**
+     * R55-A02: announces a planned end that Core could not judge yet because
+     * trusted time is missing. The timer is not completed, so there are no
+     * next-phase actions. Returns whether a notification was posted.
+     */
+    suspend fun showEndAwaitingTrustedTime(): Boolean = false
 }
 
 internal enum class TimerAlarmDeliveryResult {
     NotExpired,
+    EndedAwaitingTrustedTime,
     CompletedAndNotified,
     CompletedWithActiveReplacement,
     CompletedWithoutNotification,
@@ -48,9 +57,10 @@ internal class TimerAlarmDeliveryPolicy(
     private val completion: ExpiredTimerCompleting,
     private val notification: TimerCompletionNotifying,
     private val shouldNotify: () -> Boolean = { true },
+    private val endAwaitingTrustedTime: TimerCompletionNotifying = TimerCompletionNotifying { false },
 ) {
     suspend fun deliver(): TimerAlarmDeliveryResult {
-        if (!completion.finishExpiredTimer()) return TimerAlarmDeliveryResult.NotExpired
+        if (!completion.finishExpiredTimer()) return announceEndAwaitingTrustedTime()
         return try {
             if (!shouldNotify()) {
                 TimerAlarmDeliveryResult.CompletedWithActiveReplacement
@@ -65,6 +75,23 @@ internal class TimerAlarmDeliveryPolicy(
             CrashReporter.report(error)
             TimerAlarmDeliveryResult.CompletedWithoutNotification
         }
+    }
+
+    // R55-A02: the timer stays running; only the person is told about its end.
+    // A failed post is classified and reported with a fixed message only
+    // (R55-L02 rules); the exception and its text never leave the device.
+    private suspend fun announceEndAwaitingTrustedTime(): TimerAlarmDeliveryResult = try {
+        if (endAwaitingTrustedTime.show()) {
+            TimerAlarmDeliveryResult.EndedAwaitingTrustedTime
+        } else {
+            TimerAlarmDeliveryResult.NotExpired
+        }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        // CrashReporter via CompletionAlertReporter (bounded, no payload).
+        handleEndAnnouncementFailure(error)
+        TimerAlarmDeliveryResult.NotExpired
     }
 }
 
@@ -91,7 +118,17 @@ internal class SystemTimerCompletionNotifier(
 ) : TimerCompletionNotifying {
     private val appContext = context.applicationContext
 
-    override suspend fun show(): Boolean {
+    override suspend fun show(): Boolean = post { chime ->
+        completionNotification(appContext, timerId, chime, nextPhases())
+    }
+
+    // R55-A02: same id, so the completion notification replaces this one
+    // once trusted time arrives and Core completes the timer.
+    override suspend fun showEndAwaitingTrustedTime(): Boolean = post { chime ->
+        endAwaitingTrustedTimeNotification(appContext, chime)
+    }
+
+    private fun post(notification: (chime: Uri) -> Notification): Boolean {
         PhaseEndHaptics(appContext).play()
         if (!canPostNotification(
                 sdkInt = Build.VERSION.SDK_INT,
@@ -105,7 +142,7 @@ internal class SystemTimerCompletionNotifier(
         val manager = appContext.getSystemService(NotificationManager::class.java)
         val chime = completionChimeUri(appContext)
         ensureCompletionChannel(manager, appContext, chime)
-        manager.notify(NotificationId, completionNotification(appContext, timerId, chime, nextPhases()))
+        manager.notify(NotificationId, notification(chime))
         return true
     }
 
@@ -148,6 +185,22 @@ internal class SystemTimerCompletionNotifier(
         }
 
         /**
+         * R55-A02: the end of a timer that Core has not completed yet. It
+         * chimes once and opens the app; Stop sound and next-phase buttons
+         * wait for the completion notification.
+         */
+        internal fun endAwaitingTrustedTimeNotification(context: Context, chime: Uri): Notification =
+            NotificationCompat.Builder(context, ChannelId)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setContentTitle(context.getString(R.string.timer_complete_title))
+                .setContentText(context.getString(R.string.timer_end_awaiting_trusted_time))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setSound(chime)
+                .setAutoCancel(true)
+                .setContentIntent(openAppIntent(context))
+                .build()
+
+        /**
          * AND-24: the notification uses the timer screen's words. Its buttons name the
          * phase they start or skip to, and each carries that phase so a tap on a stale
          * notification cannot act on a phase it did not name. Every button broadcasts
@@ -159,19 +212,13 @@ internal class SystemTimerCompletionNotifier(
             chime: Uri,
             next: CompletionNextPhases,
         ): Notification {
-            val contentIntent = PendingIntent.getActivity(
-                context,
-                0,
-                Intent(context, MainActivity::class.java),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
             val builder = NotificationCompat.Builder(context, ChannelId)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setContentTitle(context.getString(R.string.timer_complete_title))
                 .setContentText(context.getString(R.string.timer_complete_next, phaseName(context, next.start)))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setSound(chime)
-                .setContentIntent(contentIntent)
+                .setContentIntent(openAppIntent(context))
                 .addAction(
                     0,
                     context.getString(R.string.stop_sound),
@@ -191,6 +238,13 @@ internal class SystemTimerCompletionNotifier(
             }
             return builder.build().apply { flags = flags or Notification.FLAG_INSISTENT }
         }
+
+        private fun openAppIntent(context: Context): PendingIntent = PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
 
         private fun receiverIntent(
             context: Context,
@@ -230,6 +284,9 @@ internal suspend fun deliverTimerAlarm(
         repository.showCompletionAlert(timerId) { notifier.show() }
     },
     shouldNotify = { shouldPostCompletionAlert(repository.state.value.timer) },
+    endAwaitingTrustedTime = TimerCompletionNotifying {
+        repository.showEndAwaitingTrustedTimeAlert(timerId) { notifier.showEndAwaitingTrustedTime() }
+    },
 ).deliver()
 
 class TimerAlarmReceiver : BroadcastReceiver() {
@@ -273,8 +330,12 @@ class TimerAlarmReceiver : BroadcastReceiver() {
                 CompletionNextPhases.from(application.timerRepository.state.value)
             },
         )
-        if (result == TimerAlarmDeliveryResult.CompletedWithoutNotification) {
-            Log.w(Tag, "Timer completed without posting a notification")
+        when (result) {
+            TimerAlarmDeliveryResult.CompletedWithoutNotification ->
+                Log.w(Tag, "Timer completed without posting a notification")
+            TimerAlarmDeliveryResult.EndedAwaitingTrustedTime ->
+                Log.i(Tag, "Timer end announced; completion waits for trusted time")
+            else -> Unit
         }
     }
 

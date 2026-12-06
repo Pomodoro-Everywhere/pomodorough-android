@@ -16,10 +16,12 @@ import me.egigoka.pomodorough.data.TimerCommand
 import me.egigoka.pomodorough.data.TimerSettings
 import me.egigoka.pomodorough.data.local.IrohOperationEntity
 import me.egigoka.pomodorough.data.local.IrohRecordsDao
+import me.egigoka.pomodorough.data.local.IrohRoomCheckpointsDao
 import me.egigoka.pomodorough.data.local.IrohRoomEntity
 import me.egigoka.pomodorough.data.local.IrohRoomMetadataDao
 import me.egigoka.pomodorough.data.local.LocalStateEntity
 import me.egigoka.pomodorough.data.local.LocalWorkspaceSnapshot
+import me.egigoka.pomodorough.data.local.PendingCommandEntity
 import me.egigoka.pomodorough.data.local.WorkspaceLoadBounds
 import me.egigoka.pomodorough.data.local.loadOperationsBounded
 
@@ -28,34 +30,231 @@ internal class IrohRoomProjectionPersistence(
     private val records: IrohRecordsDao,
     sharedCoreDispatch: (String, String) -> JsonElement,
     private val currentTimeMillis: () -> Long,
+    private val checkpoints: IrohRoomCheckpointsDao? = null,
 ) {
     private val coreProjection = CoreProjectionDispatcher(sharedCoreDispatch)
+    private val checkpointFolder = checkpoints?.let { IrohRoomCheckpointFolder(records, it, coreProjection) }
 
     suspend fun project(
         roomId: String,
         records: List<IrohOperationEntity>? = null,
         baseSnapshot: LocalWorkspaceSnapshot? = null,
     ): IrohRoomProjection {
-        val input = loadProjectionInput(roomId, records, baseSnapshot)
-        val selectedTaskId = if (baseSnapshot != null || input.room.activated) {
-            input.base.local.selectedTaskId
-        } else {
-            input.genesis.selectedTaskId
+        if (records == null && checkpoints != null) {
+            return projectWithPending(roomId, emptyList(), baseSnapshot)
         }
+        val input = loadProjectionInput(roomId, records, baseSnapshot)
+        val selectedTaskId = effectiveSelectedTaskId(input.room, input.genesis, input.base, baseSnapshot)
         val timerOperations = timerOperations(input.operations)
         val projection = projectOperations(input, selectedTaskId, timerOperations)
         val retainedCommands = retainedCommands(input.base, input.operations, projection)
-        val local = projectedLocalState(input, projection)
-        val snapshot = input.base.copy(
-            local = local,
-            commands = retainedCommands,
-            taskOperations = emptyList(),
-            durationOperations = emptyList(),
-            autoStartOperations = emptyList(),
-            selectedTaskOperations = emptyList(),
-            bootstrapResolution = null,
+        val local = projectedLocalState(
+            base = input.base,
+            projection = projection,
+            maximumClock = maximumClock(input),
+            maximumDeviceSequence = maximumDeviceSequence(input),
+            knownTasks = knownTasks(input),
         )
-        return IrohRoomProjection(snapshot, input.storedRecords.size)
+        return IrohRoomProjection(buildProjectedSnapshot(input.base, local, retainedCommands), input.storedRecords.size)
+    }
+
+    suspend fun projectWithPending(
+        roomId: String,
+        pendingEntities: List<IrohOperationEntity>,
+        baseSnapshot: LocalWorkspaceSnapshot? = null,
+    ): IrohRoomProjection {
+        val cpDao = checkpoints ?: return project(
+            roomId, records.loadOperationsBounded(roomId) + pendingEntities, baseSnapshot,
+        )
+        val folder = checkNotNull(checkpointFolder)
+        val room = checkNotNull(rooms.irohRoom(roomId)) { "Iroh room is missing" }
+        val (genesisRecord, genesis) = loadGenesis(roomId)
+        val pendingRecords = validatePendingEntities(roomId, pendingEntities, cpDao)
+        val base = baseSnapshot ?: WorkspaceCodec.decode(room.roomStateJson)
+        val selected = effectiveSelectedTaskId(room, genesis, base, baseSnapshot)
+        val now = Instant.ofEpochMilli(currentTimeMillis())
+        val outcome = tryProjectFromCheckpoint(folder, roomId, selected, pendingRecords, now)
+            ?: folder.rebuildAndProject(
+                roomId = roomId,
+                genesisRecord = genesisRecord,
+                genesis = genesis,
+                effectiveSourceSelectedTaskId = selected,
+                pendingRecords = pendingRecords,
+                now = now,
+                persistCheckpoint = pendingEntities.isEmpty(),
+            )
+        val retained = retainedCommandsBounded(roomId, base, pendingRecords, outcome.projection)
+        val local = projectedLocalState(
+            base = base,
+            projection = outcome.projection,
+            maximumClock = maximumClockBounded(roomId, genesis, base, pendingEntities, cpDao),
+            maximumDeviceSequence = maximumDeviceSequenceBounded(roomId, base, pendingEntities, cpDao),
+            knownTasks = outcome.knownTasks,
+        )
+        val totalCount = records.irohOperationCount(roomId) + pendingEntities.size
+        return IrohRoomProjection(buildProjectedSnapshot(base, local, retained), totalCount)
+    }
+
+    suspend fun maybeFoldCheckpoint(
+        roomId: String,
+        baseSnapshot: LocalWorkspaceSnapshot? = null,
+    ) {
+        val folder = checkpointFolder ?: return
+        val room = rooms.irohRoom(roomId) ?: return
+        if (records.hasIrohGenesis(roomId) != 1) return
+        val (genesisRecord, genesis) = loadGenesis(roomId)
+        val base = baseSnapshot ?: WorkspaceCodec.decode(room.roomStateJson)
+        val selected = effectiveSelectedTaskId(room, genesis, base, baseSnapshot)
+        folder.maybeFoldTail(roomId, genesisRecord, genesis, selected, Instant.ofEpochMilli(currentTimeMillis()))
+    }
+
+    private suspend fun loadGenesis(roomId: String): Pair<IrohOperationRecord, IrohGenesis> {
+        require(records.hasIrohGenesis(roomId) == 1) { "Iroh room genesis is missing or conflicting" }
+        val entity = checkNotNull(records.irohOperation(roomId, IrohDomain.genesis.name, "genesis")) {
+            "Iroh room genesis is missing or conflicting"
+        }
+        val record = entity.toIrohRecord().also(IrohOperationRecord::validate)
+        return record to record.decodeOperation()
+    }
+
+    private suspend fun validatePendingEntities(
+        roomId: String,
+        pendingEntities: List<IrohOperationEntity>,
+        cpDao: IrohRoomCheckpointsDao,
+    ): List<IrohOperationRecord> {
+        if (pendingEntities.isEmpty()) return emptyList()
+        require(pendingEntities.none { it.domain == IrohDomain.genesis.name }) {
+            "Iroh room genesis is missing or conflicting"
+        }
+        val keys = pendingEntities.map { it.domain to it.operationId }
+        require(keys.toSet().size == pendingEntities.size) { "Duplicate pending Iroh operation key" }
+        val timerSeqs = HashSet<Pair<String, Long>>()
+        val parsed = ArrayList<IrohOperationRecord>(pendingEntities.size)
+        for (entity in pendingEntities) {
+            require(records.irohOperation(roomId, entity.domain, entity.operationId) == null) {
+                "Duplicate Iroh operation key"
+            }
+            val record = entity.toIrohRecord().also(IrohOperationRecord::validate)
+            if (entity.domain == IrohDomain.timer.name) {
+                val seq = entity.deviceSequence
+                if (seq != null) {
+                    require(timerSeqs.add(entity.originDeviceId to seq) &&
+                        cpDao.hasIrohDeviceSequence(roomId, entity.originDeviceId, seq) == 0
+                    ) { "Iroh device sequence is reused" }
+                }
+            }
+            parsed.add(record)
+        }
+        return parsed.sortedWith(IrohOperationRecord.canonicalComparator)
+    }
+
+    private suspend fun tryProjectFromCheckpoint(
+        folder: IrohRoomCheckpointFolder,
+        roomId: String,
+        effectiveSelectedTaskId: String?,
+        pendingRecords: List<IrohOperationRecord>,
+        now: Instant,
+    ): RoomProjectionOutcome? {
+        val checkpoint = folder.loadVerifiedCheckpoint(roomId) ?: return null
+        if (pendingRecords.any { checkpoint.frontier.compareRecord(it) <= 0 }) return null
+        val kept = folder.loadKeptRecords(roomId, checkpoint.keptKeys) ?: return null
+        val persistedTail = folder.loadTailRecordsBounded(roomId, checkpoint.frontier) ?: return null
+        val combinedTail = (persistedTail + pendingRecords).sortedWith(IrohOperationRecord.canonicalComparator)
+        if (!folder.canApplyTail(checkpoint, kept, combinedTail, effectiveSelectedTaskId)) return null
+        val operations = (kept + combinedTail).sortedWith(IrohOperationRecord.canonicalComparator)
+        val pending = IrohRoomCheckpointCodec.pendingFromRecords(operations)
+        val raw = coreProjection.apply(checkpoint.base, pending, now)
+        val provenanced = raw.copy(
+            canonicalTimer = IrohRoomCheckpointCodec.applyTimerProvenance(
+                timer = raw.canonicalTimer,
+                previousTimer = checkpoint.base.canonicalTimer,
+                genesisDeviceId = null,
+                genesisHistory = emptyList(),
+                commands = pending.commands,
+            ),
+        )
+        val knownTasks = IrohRoomCheckpointCodec.updateKnownTasks(checkpoint.knownTasks, operations)
+        return RoomProjectionOutcome(provenanced, knownTasks)
+    }
+
+    private fun effectiveSelectedTaskId(
+        room: IrohRoomEntity,
+        genesis: IrohGenesis,
+        base: LocalWorkspaceSnapshot,
+        baseSnapshot: LocalWorkspaceSnapshot?,
+    ): String? {
+        val raw = if (baseSnapshot != null || room.activated) base.local.selectedTaskId else genesis.selectedTaskId
+        return raw?.takeIf { id -> genesis.tasks.any { it.id == id } }
+    }
+
+    private fun buildProjectedSnapshot(
+        base: LocalWorkspaceSnapshot,
+        local: LocalStateEntity,
+        retainedCommands: List<PendingCommandEntity>,
+    ) = base.copy(
+        local = local,
+        commands = retainedCommands,
+        taskOperations = emptyList(),
+        durationOperations = emptyList(),
+        autoStartOperations = emptyList(),
+        selectedTaskOperations = emptyList(),
+        bootstrapResolution = null,
+    )
+
+    private suspend fun retainedCommandsBounded(
+        roomId: String,
+        base: LocalWorkspaceSnapshot,
+        pendingRecords: List<IrohOperationRecord>,
+        projection: CoreProjectionResult,
+    ): List<PendingCommandEntity> {
+        if (base.commands.isEmpty()) return emptyList()
+        val pendingTimerIds = pendingRecords.asSequence()
+            .filter { it.domain == IrohDomain.timer }.map { it.id }.toSet()
+        val completedCommandIds = projection.history.asSequence()
+            .filter {
+                it.status == me.egigoka.pomodorough.data.TimerStatus.Completed &&
+                    it.phase == me.egigoka.pomodorough.data.TimerPhase.Focus
+            }
+            .mapNotNull { it.commandId }.toSet()
+        val retained = ArrayList<PendingCommandEntity>(base.commands.size)
+        for (command in base.commands) {
+            val dependency = command.generatedByFinishCommandId
+            val exists = dependency != null && (dependency in pendingTimerIds ||
+                records.irohOperation(roomId, IrohDomain.timer.name, dependency) != null)
+            if (dependency == null || !exists || dependency in completedCommandIds) {
+                retained.add(command)
+            }
+        }
+        return retained
+    }
+
+    private suspend fun maximumClockBounded(
+        roomId: String,
+        genesis: IrohGenesis,
+        base: LocalWorkspaceSnapshot,
+        pendingEntities: List<IrohOperationEntity>,
+        cpDao: IrohRoomCheckpointsDao,
+    ): Pair<Long, Long> {
+        val candidates = ArrayList<Pair<Long, Long>>(pendingEntities.size + 3)
+        candidates += genesis.hlcWallMs to genesis.hlcCounter
+        candidates += base.local.hlcWallMs to base.local.hlcCounter
+        cpDao.irohMaxClock(roomId)?.let { candidates += it.hlcWallMs to it.hlcCounter }
+        pendingEntities.forEach { candidates += it.hlcWallMs to it.hlcCounter }
+        return candidates.maxWith(compareBy<Pair<Long, Long>>({ it.first }, { it.second }))
+    }
+
+    private suspend fun maximumDeviceSequenceBounded(
+        roomId: String,
+        base: LocalWorkspaceSnapshot,
+        pendingEntities: List<IrohOperationEntity>,
+        cpDao: IrohRoomCheckpointsDao,
+    ): Long {
+        val dbMax = cpDao.irohMaxDeviceSequence(roomId, base.local.deviceId) ?: 0L
+        val pendingMax = pendingEntities
+            .filter { it.originDeviceId == base.local.deviceId }
+            .mapNotNull { it.deviceSequence }
+            .maxOrNull() ?: 0L
+        return maxOf(base.local.deviceSequence, dbMax, pendingMax)
     }
 
     private data class RoomProjectionInput(
@@ -166,14 +365,16 @@ internal class IrohRoomProjectionPersistence(
     }
 
     private fun projectedLocalState(
-        input: RoomProjectionInput,
+        base: LocalWorkspaceSnapshot,
         projection: CoreProjectionResult,
+        maximumClock: Pair<Long, Long>,
+        maximumDeviceSequence: Long,
+        knownTasks: List<FocusTask>,
     ): LocalStateEntity {
-        val maximumClock = maximumClock(input)
-        val settings = IrohJson.strict.decodeFromString<TimerSettings>(input.base.local.settingsJson)
+        val settings = IrohJson.strict.decodeFromString<TimerSettings>(base.local.settingsJson)
             .withDurations(projection.durationsMs).copy(autoStartBreaks = projection.autoStartBreaks)
-        return input.base.local.copy(
-            deviceSequence = maximumDeviceSequence(input),
+        return base.local.copy(
+            deviceSequence = maximumDeviceSequence,
             hlcWallMs = maximumClock.first,
             hlcCounter = maximumClock.second,
             revision = 0,
@@ -181,7 +382,7 @@ internal class IrohRoomProjectionPersistence(
             historyJson = IrohJson.strict.encodeToString(canonicalRoomHistory(projection.history)),
             settingsJson = IrohJson.strict.encodeToString(settings),
             tasksJson = IrohJson.strict.encodeToString(projection.tasks),
-            knownTasksJson = IrohJson.strict.encodeToString(knownTasks(input)),
+            knownTasksJson = IrohJson.strict.encodeToString(knownTasks),
             selectedTaskId = projection.selectedTaskId,
             canonicalAutoStartBreaks = projection.autoStartBreaks,
             serverClockOffsetMs = null,

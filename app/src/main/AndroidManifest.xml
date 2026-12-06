@@ -53,6 +53,16 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/pomodorough_widget_info" />
         </receiver>
+        <!-- R55-AV11 LV1, R55-AV25: planned-end alarm, language and clock changes; reaches a stopped or cached app. -->
+        <receiver
+            android:name=".widget.WidgetRedrawReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.LOCALE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".tile.PomodoroughTileService"
             android:exported="true"

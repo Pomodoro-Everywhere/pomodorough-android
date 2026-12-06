@@ -10,7 +10,6 @@ import me.egigoka.pomodorough.data.local.IrohWorkspaceTransactionsDao
 import me.egigoka.pomodorough.data.local.LocalWorkspaceCoordinator
 import me.egigoka.pomodorough.data.local.LocalWorkspaceSnapshot
 import me.egigoka.pomodorough.data.local.ReplicationSettingsEntity
-import me.egigoka.pomodorough.data.local.loadOperationsBounded
 
 internal class IrohCanonicalRecordPersistence(
     private val dao: IrohWorkspaceTransactionsDao,
@@ -40,10 +39,9 @@ internal class IrohCanonicalRecordPersistence(
             bootstrapResolution = null,
         )
         val newEntities = newRoomEntities(room.roomId, records)
-        val projected = projection.project(
-            room.roomId, dao.loadOperationsBounded(room.roomId) + newEntities, cleared,
-        )
+        val projected = projection.projectWithPending(room.roomId, newEntities, cleared)
         persistCapturedProjection(room, records.isNotEmpty(), newEntities, projected)
+        projection.maybeFoldCheckpoint(room.roomId, projected.snapshot)
         return if (projection.eligibleRoomCommands(projected.snapshot).isNotEmpty()) {
             captureLocalOperationsLocked()
         } else {
@@ -126,9 +124,9 @@ internal class IrohCanonicalRecordPersistence(
             val active = settings.mode == ReplicationMode.IROH.name && settings.activeRoomId == roomId
             val base = if (active) captureLocalOperationsLocked().snapshot else null
             room = checkNotNull(dao.irohRoom(roomId)) { "Iroh room is missing" }
-            val projected = projection.project(
+            val projected = projection.projectWithPending(
                 roomId = roomId,
-                records = dao.loadOperationsBounded(roomId) + newEntities,
+                pendingEntities = newEntities,
                 baseSnapshot = base,
             )
             val updated = room.copy(roomStateJson = WorkspaceCodec.encodeRoomState(projected.snapshot))
@@ -141,6 +139,7 @@ internal class IrohCanonicalRecordPersistence(
             } catch (error: SQLiteConstraintException) {
                 throw IllegalArgumentException("Iroh device sequence is reused", error)
             }
+            projection.maybeFoldCheckpoint(roomId, projected.snapshot)
         }
 
     suspend fun refreshProjection(roomId: String): IrohRoomProjection =
@@ -152,6 +151,7 @@ internal class IrohCanonicalRecordPersistence(
             val room = checkNotNull(dao.irohRoom(roomId)) { "Iroh room is missing" }
             val updated = room.copy(roomStateJson = WorkspaceCodec.encodeRoomState(projected.snapshot))
             dao.updateIrohRoom(updated)
+            projection.maybeFoldCheckpoint(roomId, projected.snapshot)
             projected
         }
 

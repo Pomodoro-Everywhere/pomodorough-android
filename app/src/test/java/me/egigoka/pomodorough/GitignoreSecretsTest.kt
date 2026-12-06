@@ -50,6 +50,19 @@ class GitignoreSecretsTest {
     }
 
     @Test
+    fun agentWorkspacesAreIgnored() {
+        val lines = gitignoreLines()
+        assertTrue("expected `.claude/` rule", lines.contains(".claude/"))
+        assertTrue("expected `.opencode/` rule", lines.contains(".opencode/"))
+        val root = requireNotNull(gitignoreFile().parentFile) { "gitignore parent" }
+        listOf(".claude/settings.local.json", ".opencode/throughput.md").forEach { sample ->
+            assertTrue("$sample must be ignored", isIgnoredByGit(root, sample))
+        }
+        val tracked = gitLsFiles(root).filter { it.startsWith(".claude/") || it.startsWith(".opencode/") }
+        assertTrue("tracked agent workspaces would leak: $tracked", tracked.isEmpty())
+    }
+
+    @Test
     fun mobileSecretsAreIgnored() {
         val lines = gitignoreLines()
         assertTrue("expected `google-services.json` rule", lines.contains("google-services.json"))

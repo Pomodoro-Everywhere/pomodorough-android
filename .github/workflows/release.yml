@@ -114,6 +114,10 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       upload-release-bundle: true
+    # ci.yml receives only the secrets named here; without this block the
+    # release build gets an empty DSN and the app never starts Sentry.
+    secrets:
+      SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
     permissions:
       contents: read
 
@@ -137,6 +141,19 @@ jobs:
         with:
           name: pomodorough-android-${{ github.ref_name }}
           path: dist
+
+      # This job reads the secret's presence itself, so the check still fails
+      # when the ci job stops passing SENTRY_DSN. Only the boolean reaches the
+      # step; the DSN is never in this job's environment.
+      - name: Verify Sentry DSN in release artifacts
+        env:
+          SENTRY_DSN_CONFIGURED: ${{ secrets.SENTRY_DSN != '' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/verify_release_sentry_dsn.py \
+            --sentry-dsn-configured "$SENTRY_DSN_CONFIGURED" \
+            "dist/pomodorough-${GITHUB_REF_NAME}-release-unsigned.apk" \
+            "dist/pomodorough-${GITHUB_REF_NAME}-release-unsigned.aab"
 
       - name: Export SPDX SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0

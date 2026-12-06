@@ -24,6 +24,7 @@ import me.egigoka.pomodorough.data.local.PendingCommandEntity
 import me.egigoka.pomodorough.data.local.PendingDurationOperationEntity
 import me.egigoka.pomodorough.data.local.PendingSelectedTaskOperationEntity
 import me.egigoka.pomodorough.data.local.PendingTaskOperationEntity
+import me.egigoka.pomodorough.data.local.ProjectionCheckpointEntity
 import me.egigoka.pomodorough.data.local.loadAutoStartOperationsBounded
 import me.egigoka.pomodorough.data.local.loadCommandsBounded
 import me.egigoka.pomodorough.data.local.loadDurationOperationsBounded
@@ -43,6 +44,8 @@ internal data class StoredTimerWorkspace(
     val canonicalAutoStartBreaks: Boolean,
     val knownTasks: Map<String, FocusTask>,
     val user: User?,
+    // R55-AV18: the stored projection checkpoint row, still unchecked.
+    val projectionCheckpoint: ProjectionCheckpointEntity? = null,
 )
 
 internal data class BootstrapPreparationStorageUpdate(
@@ -107,6 +110,7 @@ internal class TimerStore(
             selectedTaskOperations = selectedEntities.filter { it.neverSent }.map { it.id },
         )
         val bootstrapResolution = dao.pendingBootstrapResolution()
+        val projectionCheckpoint = dao.projectionCheckpoint()
         val settings: TimerSettings = strictJson.decodeFromString(local.settingsJson)
         val canonicalTimer: CanonicalTimer? = local.canonicalTimerJson?.let(strictJson::decodeFromString)
         val canonicalHistory: List<HistoryItem> = strictJson.decodeFromString(local.historyJson)
@@ -128,6 +132,7 @@ internal class TimerStore(
             canonicalAutoStartBreaks = local.canonicalAutoStartBreaks,
             knownTasks = knownTasks,
             user = user,
+            projectionCheckpoint = projectionCheckpoint,
         )
     }
 

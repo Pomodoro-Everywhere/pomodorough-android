@@ -122,16 +122,18 @@ class CoreHistoryElapsedTest {
 
     private fun withHistoryElapsed(output: JsonElement, elapsed: Long): JsonElement {
         val root = output.jsonObject
-        val history = root.getValue("history").jsonArray.map { row ->
+        val key = if ("historyDelta" in root) "historyDelta" else "history"
+        val history = root.getValue(key).jsonArray.map { row ->
             JsonObject(row.jsonObject + ("elapsedMs" to JsonPrimitive(elapsed)))
         }
-        return JsonObject(root + ("history" to JsonArray(history)))
+        return JsonObject(root + (key to JsonArray(history)))
     }
 
     private fun withoutHistoryElapsed(output: JsonElement): JsonElement {
         val root = output.jsonObject
-        val history = root.getValue("history").jsonArray.map { row -> JsonObject(row.jsonObject - "elapsedMs") }
-        return JsonObject(root + ("history" to JsonArray(history)))
+        val key = if ("historyDelta" in root) "historyDelta" else "history"
+        val history = root.getValue(key).jsonArray.map { row -> JsonObject(row.jsonObject - "elapsedMs") }
+        return JsonObject(root + (key to JsonArray(history)))
     }
 
     private companion object {

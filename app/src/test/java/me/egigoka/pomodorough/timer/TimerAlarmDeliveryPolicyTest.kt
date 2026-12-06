@@ -12,10 +12,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
 import me.egigoka.pomodorough.crash.CrashReporter
+import me.egigoka.pomodorough.crash.CrashReportingRuntime
 import me.egigoka.pomodorough.data.CanonicalTimer
 import me.egigoka.pomodorough.data.TimerStatus
+import me.egigoka.pomodorough.ui.CompletionAlertFailure
+import me.egigoka.pomodorough.ui.CompletionAlertReporter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -59,6 +63,66 @@ class TimerAlarmDeliveryPolicyTest {
         assertEquals(TimerAlarmDeliveryResult.NotExpired, policy.deliver())
         assertEquals(1, notificationCalls)
     }
+
+    // R55-A02: a refused finish may still announce the end; the completion
+    // notifier is never used for it.
+    @Test
+    fun refusedFinishAnnouncesEndAwaitingTrustedTime() = runTest {
+        var completionNotifications = 0
+        val announced = ArrayDeque(listOf(true, false))
+        val policy = TimerAlarmDeliveryPolicy(
+            completion = ExpiredTimerCompleting { false },
+            notification = TimerCompletionNotifying { completionNotifications += 1; true },
+            endAwaitingTrustedTime = TimerCompletionNotifying { announced.removeFirst() },
+        )
+
+        assertEquals(TimerAlarmDeliveryResult.EndedAwaitingTrustedTime, policy.deliver())
+        assertEquals(TimerAlarmDeliveryResult.NotExpired, policy.deliver())
+        assertEquals(0, completionNotifications)
+    }
+
+    // R55-L02A02 L3: a failed background announcement is classified like the
+    // foreground completion alert. A refused post stays unreported; any other
+    // failure sends one fixed-message report per process, with no cause and
+    // no exception text. Cancellation propagates.
+    @Test
+    fun endAnnouncementFailureIsReportedClassifiedAndCancellationPropagates() = runTest {
+        val reports = mutableListOf<Throwable>()
+        val previous = CrashReporter.delegate
+        val previousEnabled = CrashReportingRuntime.reportingEnabled
+        CompletionAlertReporter.resetForTest()
+        CrashReporter.delegate = { reports += it }
+        CrashReportingRuntime.reportingEnabled = true
+        try {
+            val refused = failingAnnouncement(SecurityException("uid 10123 denied"))
+            assertEquals(TimerAlarmDeliveryResult.NotExpired, refused.deliver())
+            assertTrue("a refused post is expected and stays unreported", reports.isEmpty())
+
+            repeat(2) {
+                assertEquals(
+                    TimerAlarmDeliveryResult.NotExpired,
+                    failingAnnouncement(IOException("notification service gone for timer-1")).deliver(),
+                )
+            }
+            val report = reports.single()
+            assertEquals(CompletionAlertFailure.EndAnnouncementUnexpected.reportMessage, report.message)
+            assertNull("the original failure never leaves the device", report.cause)
+
+            val cancellation = CancellationException("alarm cancelled")
+            assertSame(cancellation, runCatching { failingAnnouncement(cancellation).deliver() }.exceptionOrNull())
+            assertEquals(1, reports.size)
+        } finally {
+            CrashReporter.delegate = previous
+            CrashReportingRuntime.reportingEnabled = previousEnabled
+            CompletionAlertReporter.resetForTest()
+        }
+    }
+
+    private fun failingAnnouncement(failure: Exception) = TimerAlarmDeliveryPolicy(
+        completion = ExpiredTimerCompleting { false },
+        notification = TimerCompletionNotifying { true },
+        endAwaitingTrustedTime = TimerCompletionNotifying { throw failure },
+    )
 
     @Test
     fun completionFailurePropagatesWithoutNotification() = runTest {

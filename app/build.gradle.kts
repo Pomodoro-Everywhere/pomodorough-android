@@ -1,6 +1,8 @@
+import org.jetbrains.kotlin.compose.compiler.gradle.ComposeFeatureFlag
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
     id("com.google.devtools.ksp")
@@ -44,8 +46,8 @@ android {
         applicationId = "me.egigoka.pomodorough"
         minSdk = 26
         targetSdk = 36
-        versionCode = 73
-        versionName = "0.57.2"
+        versionCode = 74
+        versionName = "0.58.0"
 
         testInstrumentationRunner = if (requestedTestBuildType == "release") {
             "me.egigoka.pomodorough.releaseiroh.ReleaseIrohSmokeInstrumentation"
@@ -91,10 +93,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
     }
 
-    kotlinOptions {
-        jvmTarget = "21"
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
@@ -126,10 +124,12 @@ android {
 
     sourceSets {
         val sharedTestSources = "src/sharedTest/java"
-        getByName("test").java.srcDir(sharedTestSources)
-        getByName("androidTest").java.srcDir(sharedTestSources)
-        getByName("androidTest").assets.srcDir("$projectDir/schemas")
-        getByName("test").resources.srcDir("src/main/assets")
+        // sharedTest holds only Kotlin files. AGP 9 built-in Kotlin does not
+        // compile Kotlin files from an extra java source directory.
+        getByName("test").kotlin.directories += sharedTestSources
+        getByName("androidTest").kotlin.directories += sharedTestSources
+        getByName("androidTest").assets.directories += "$projectDir/schemas"
+        getByName("test").resources.directories += "src/main/assets"
     }
 }
 
@@ -195,6 +195,22 @@ dependencies {
     // releaseUnitTest fails 12/12 with "Unable to resolve activity
     // ComponentActivity". Mirrors debug; same empty test activity.
     releaseImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = JvmTarget.JVM_21
+    }
+}
+
+composeCompiler {
+    // Kotlin 2.2 turned these two Compose compiler flags on by default. Keep
+    // the Kotlin 2.1 code generation so the toolchain upgrade does not change
+    // recomposition behavior; adopt them in a separate, tested change.
+    featureFlags = setOf(
+        ComposeFeatureFlag.OptimizeNonSkippingGroups.disabled(),
+        ComposeFeatureFlag.PausableComposition.disabled(),
+    )
 }
 
 ksp {

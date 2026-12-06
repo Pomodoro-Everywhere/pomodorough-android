@@ -27,6 +27,8 @@ import okhttp3.OkHttpClient
 class PomodoroughApplication : Application() {
     lateinit var timerRepository: TimerRepository
         private set
+    internal lateinit var widgetRefresh: WidgetRefresh
+        private set
     private val widgetRefreshScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
@@ -34,7 +36,9 @@ class PomodoroughApplication : Application() {
         startCrashReporting()
         IrohAndroid.installAndroidContext(applicationContext)
         timerRepository = ApplicationDependencyGraph(this).createTimerRepository()
-        WidgetRefresh(this).start(widgetRefreshScope, timerRepository.state)
+        widgetRefresh = WidgetRefresh(this)
+        widgetRefresh.start(widgetRefreshScope, timerRepository.state)
+        widgetRefresh.redrawOnMeasurementChange(widgetRefreshScope)
     }
 
     private fun startCrashReporting() {

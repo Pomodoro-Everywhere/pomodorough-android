@@ -26,6 +26,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -69,6 +70,7 @@ import me.egigoka.pomodorough.data.iroh.protocol.ReplicationMode
 import me.egigoka.pomodorough.domain.SettingsReducer
 import me.egigoka.pomodorough.domain.TaskReducer
 import me.egigoka.pomodorough.domain.TimerPresentation
+import me.egigoka.pomodorough.locale.CatalogLocale
 import me.egigoka.pomodorough.timer.TimerAlarmScheduler
 import me.egigoka.pomodorough.timer.SystemTimerCompletionNotifier
 
@@ -119,6 +121,14 @@ private data class LocalInitializationRepair(
     val shouldPersistMutationState: Boolean,
     val invalidDependentEntities: List<PendingCommandEntity>,
 )
+
+// Outcome of a task add decided under the workspace lock: whether the title was accepted, and
+// whether a change was saved that needs the follow-up sync or replication.
+private data class TaskEdit(val accepted: Boolean, val saved: Boolean) {
+    companion object {
+        val Refused = TaskEdit(accepted = false, saved = false)
+    }
+}
 
 private data class TimedBootstrap(
     val response: SyncResponse,
@@ -178,12 +188,11 @@ class TimerRepository(
     )
     private val accountWorkspaceController: AccountWorkspaceController
         get() = centralizedAccountSync.workspace
+    private val completionAlertPreferences =
+        appContext.getSharedPreferences(CompletionAlertPreferences, Context.MODE_PRIVATE)
     private val alarmCoordinator = AlarmCoordinator(
         scheduler = TimerAlarmSchedulerPort(TimerAlarmScheduler(appContext)),
-        alertStore = SharedPreferencesCompletionAlertStore(
-            appContext.getSharedPreferences(CompletionAlertPreferences, Context.MODE_PRIVATE),
-            CompletionAlertTimerId,
-        ),
+        alertStore = SharedPreferencesCompletionAlertStore(completionAlertPreferences, CompletionAlertTimerId),
         notificationCanceller = CompletionNotificationCanceller {
             SystemTimerCompletionNotifier.cancel(appContext)
         },
@@ -194,6 +203,10 @@ class TimerRepository(
             )
         },
         eventSink = AlarmCoordinatorEventSink(::acceptAlarmCoordinatorEvent),
+        endAnnouncementStore = SharedPreferencesCompletionAlertStore(
+            completionAlertPreferences,
+            EndAnnouncementTimerId,
+        ),
     )
     private val sharedCore by lazy { SharedCore.fromAssets(appContext.assets) }
     private val coreDispatch: (String, String) -> JsonElement = { operation, input ->
@@ -203,6 +216,11 @@ class TimerRepository(
         CoreProjectionDispatcher(coreDispatch)
     }
     private val coreCompletion by lazy { CoreCompletionDispatcher(coreDispatch) }
+    // R55-AV18: signed-out queues fold into a Core checkpoint so a tap does
+    // not replay every row that never got an acknowledgement.
+    private val projectionCheckpoints by lazy {
+        ProjectionCheckpointFolder(dao, { coreProjection }, actionMutex)
+    }
     private val coreSkipDestination by lazy { CoreSkipDestinationDispatcher(coreDispatch) }
     private val coreHlc by lazy { CoreHlcDispatcher(coreDispatch) }
     private val mutationCoordinator by lazy {
@@ -225,6 +243,9 @@ class TimerRepository(
     private val logoutRevocations = LogoutRevocationRetryController(auth, scope)
     private val initializeMutex = Mutex()
     private val actionMutex = workspaceCoordinator
+    // R55-AV20/AV23: every local mutation commits and installs through this lock. A caller
+    // cancelled after a commit leaves its follow-up to the repository scope.
+    private val mutationLock = LocalMutationLock(actionMutex) { scope.launch { afterLocalMutation() } }
     private val initialized = CompletableDeferred<Unit>()
     private val networkInitializationStarted = AtomicBoolean(false)
     private val accountRestoreRetryInFlight = AtomicBoolean(false)
@@ -356,6 +377,8 @@ class TimerRepository(
     override suspend fun initialize() {
         initializeWorkspace()
         replayLeftoverTaskDeletion()
+        // R55-AV18: also drains a long queue that an older build left behind.
+        requestCheckpointFold()
     }
 
     private suspend fun initializeWorkspace() {
@@ -559,36 +582,54 @@ class TimerRepository(
         }
     }
 
+    /**
+     * R55-AV16: startup loads and projects the workspace inside the workspace lock, so it runs on
+     * the workspace dispatcher instead of the caller's thread, and no workspace action, reload or
+     * Iroh capture projects before the first projection is installed. Until then the published
+     * state is not ready and the screen shows the loading state.
+     *
+     * Lock order: the workspace lock ([actionMutex]) first, then [initializeMutex]. A caller that
+     * already holds the workspace lock re-enters it inline, so it can call this without
+     * deadlocking; nothing waits for the workspace lock while it holds [initializeMutex]. Once
+     * startup has completed, this returns before taking either lock, so later actions enter the
+     * workspace lock exactly as often as before.
+     */
     private suspend fun ensureLocalInitialized() {
         if (initialized.isCompleted) return
-        initializeMutex.withLock {
-            if (initialized.isCompleted) return
-            if (!prepareProjectionRuntime()) return@withLock
-            val loaded = loadLocalInitialization() ?: return@withLock
-            installLocalInitialization(loaded)
-            if (local.accountDeletionState != null) {
-                installQuarantinedAccountView()
-                val quarantinedProjection = mutationProjection(::projectSynchronizedState)
-                if (quarantinedProjection == null) {
-                    finishFailedInitialization()
-                    return@withLock
-                }
-                installCoreProjection(quarantinedProjection)
-                finishLocalInitialization()
-                return@withLock
+        actionMutex.withLock {
+            initializeMutex.withLock {
+                if (!initialized.isCompleted) initializeLocalWorkspaceLocked()
             }
-            if (!adoptLegacyDependencies()) return@withLock
-            val legacyRepaired = validateLoadedMutationState() ?: return@withLock
-            val repair = repairLoadedMutationState(loaded, legacyRepaired)
-            val initialProjection = mutationProjection(::projectSynchronizedState)
-            if (initialProjection == null) {
-                finishFailedInitialization()
-                return@withLock
-            }
-            persistLocalInitializationRepair(repair)
-            installCoreProjection(initialProjection)
-            finishLocalInitialization()
         }
+    }
+
+    // The caller holds the workspace lock and initializeMutex.
+    private suspend fun initializeLocalWorkspaceLocked() {
+        if (!prepareProjectionRuntime()) return
+        val loaded = loadLocalInitialization() ?: return
+        installLocalInitialization(loaded)
+        if (local.accountDeletionState != null) {
+            installQuarantinedAccountView()
+            val quarantinedProjection = mutationProjection(::projectSynchronizedState)
+            if (quarantinedProjection == null) {
+                finishFailedInitialization()
+                return
+            }
+            installCoreProjection(quarantinedProjection)
+            finishLocalInitialization()
+            return
+        }
+        if (!adoptLegacyDependencies()) return
+        val legacyRepaired = validateLoadedMutationState() ?: return
+        val repair = repairLoadedMutationState(loaded, legacyRepaired)
+        val initialProjection = mutationProjection(::projectSynchronizedState)
+        if (initialProjection == null) {
+            finishFailedInitialization()
+            return
+        }
+        persistLocalInitializationRepair(repair)
+        installCoreProjection(initialProjection)
+        finishLocalInitialization()
     }
 
     private fun prepareProjectionRuntime(): Boolean {
@@ -772,6 +813,7 @@ class TimerRepository(
         selectedTaskId = local.selectedTaskId
         knownTasks = (data.decoded.knownTasks + canonicalTasks).associateBy(FocusTask::id)
         user = data.decoded.user
+        projectionCheckpoints.install(data.projectionCheckpoint, fullProjectionRequest().pending)
     }
 
     private suspend fun validateLoadedMutationState(): Boolean? {
@@ -937,17 +979,25 @@ class TimerRepository(
         replayLeftoverTaskDeletion(signedInReplay())
     }
 
+    // R55-A01: MainActivity starts the sign-in in its lifecycleScope, which a configuration change
+    // cancels. The cancelled attempt ends signed out, so it puts back the chosen route as a
+    // failed attempt does, then rethrows the cancellation to the caller.
     private suspend fun signInKeepingChosenRoute(credentialProvider: GoogleCredentialProvider) {
         val chosenRoute = replicationMode()
-        signInInternal(credentialProvider)
+        try {
+            signInInternal(credentialProvider)
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) { restoreRouteAfterFailedSignIn(chosenRoute) }
+            throw cancelled
+        }
         restoreRouteAfterFailedSignIn(chosenRoute)
     }
 
     // AND-18: prepareSignIn moves the route to Cloud before an account exists. A sign-in that
-    // ends signed out puts back the route the user chose, so a failure never selects Cloud.
-    // The restore mirrors that forced move and skips the room-entry gate, because the user was
-    // already on the chosen route. A pending history choice belongs to the account route, so
-    // it keeps Cloud; a cancelled sign-in throws past this and keeps Cloud too.
+    // ends signed out, failed or cancelled, puts back the route the user chose, so it never
+    // selects Cloud. The restore mirrors that forced move and skips the room-entry gate,
+    // because the user was already on the chosen route. A pending history choice belongs to
+    // the account route, so it keeps Cloud.
     // The account-network gate still applies, as it does to every other route change: a
     // credential failure in this sign-in asks for a local reset, the workspace reload is
     // refused until then, and the reset clears the workspace that the stored route holds.
@@ -1067,10 +1117,15 @@ class TimerRepository(
         }
     }
 
+    // R55-A05: a refused clear keeps the attempt's tokens with no account. As in failSignIn and
+    // the R54-A04 account-switch cancel, the attempt still ends signed out and asks for a reset.
     private suspend fun cancelSignInAttempt() = withContext(NonCancellable) {
         actionMutex.withLock {
             if (authStatus != AuthStatus.SigningIn) return@withLock
-            runCatching(auth::clear)
+            if (!retireRejectedCredentials()) {
+                resetSignedOutAuthentication(appContext.getString(R.string.unreadable_credential))
+                return@withLock
+            }
             resetSignedOutAuthentication(notice = heldLegacyDependencyNotice())
         }
     }
@@ -1359,6 +1414,7 @@ class TimerRepository(
         timerStore.clearAccount(nextLocal)
         installClearedCanonical(nextLocal, clearedSettings)
         installClearedPending()
+        projectionCheckpoints.install(null, CoreProjectionPending())
         installClearedSession(clearCorruption, resetSequence, reason)
         accountWorkspaceController.setDeletionAdmissionQuarantined(false)
         replication?.releaseAccountQuarantine()
@@ -1678,18 +1734,27 @@ class TimerRepository(
 
     override suspend fun toggleTimer() {
         initialize()
-        completePendingTaskDeletion()
-        when (projection.timer?.status) {
-            TimerStatus.Running -> issueCommand(CommandType.Pause)
-            TimerStatus.Paused -> issueCommand(CommandType.Resume)
-            else -> issueCommand(CommandType.Start)
+        // R55-AV13: the command is chosen inside the lock that commits it. Workspace actions
+        // run off the caller's thread, so a status read before the lock could still show the
+        // state from before an earlier tap's command, and two quick taps would both Start.
+        val saved = mutationLock.withLock {
+            finishPendingTaskDeletionThen { commitTimerCommand(toggleCommandType(), startingPhase = null) }
         }
+        if (saved) afterLocalMutation()
+    }
+
+    private fun toggleCommandType(): String = when (projection.timer?.status) {
+        TimerStatus.Running -> CommandType.Pause
+        TimerStatus.Paused -> CommandType.Resume
+        else -> CommandType.Start
     }
 
     override suspend fun finishTimer() {
         initialize()
-        completePendingTaskDeletion()
-        finishLocalTimer(onlyIfExpired = false, allowWhileLoading = false)
+        val saved = mutationLock.withLock {
+            finishPendingTaskDeletionThen { finishLocalTimerLocked(onlyIfExpired = false, allowWhileLoading = false) }
+        }
+        if (saved) afterLocalMutation()
     }
 
     suspend fun cancelTimer() {
@@ -1699,9 +1764,10 @@ class TimerRepository(
 
     override suspend fun cancelAndClearTimer() {
         initialize()
-        completePendingTaskDeletion()
+        var deleted = false
         var saved = false
-        actionMutex.withLock {
+        mutationLock.withLock {
+            deleted = finishPendingTaskDeletionLocked()
             if (mutationsBlocked()) return@withLock
             val current = projection.timer ?: return@withLock
             val types = mutationCoordinator.cancelAndClearTypes(current)
@@ -1720,9 +1786,11 @@ class TimerRepository(
                 )
             } ?: return@withLock
             try {
-                val event = transitionCommitter.commit(RepositoryTimerCommandBatchTransition(mutation))
-                clearMutationStorageNotice()
-                installTimerMutation(event.plan)
+                mutationLock.commitAndInstall {
+                    val event = transitionCommitter.commit(RepositoryTimerCommandBatchTransition(mutation))
+                    clearMutationStorageNotice()
+                    installTimerMutation(event.plan)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -1731,13 +1799,15 @@ class TimerRepository(
             }
             saved = true
         }
-        if (saved) afterLocalMutation()
+        if (saved || deleted) afterLocalMutation()
     }
 
     override suspend fun clearTimer() {
         initialize()
-        completePendingTaskDeletion()
-        issueCommand(CommandType.Clear)
+        val saved = mutationLock.withLock {
+            finishPendingTaskDeletionThen { commitTimerCommand(CommandType.Clear, startingPhase = null) }
+        }
+        if (saved) afterLocalMutation()
     }
 
     suspend fun showCompletionAlert(
@@ -1774,11 +1844,37 @@ class TimerRepository(
         notify: suspend (timerId: String) -> Boolean,
     ): Boolean = showCompletionAlert(timerId) { notify(timerId) }
 
+    // R55-A02: after an offline reboot the stored server clock sample
+    // belongs to another boot, so Core cannot judge expiry and the automatic
+    // finish waits for trusted time (R54-A17). The alarm fired and the
+    // presentation clock, the same pre-check the finish uses, places the
+    // owned timer past its planned end. Apple's notification scheduled for
+    // that end fires the same way, so the person hears about the end while
+    // the timer stays running. With trusted time available Core decided the
+    // finish, so a refused finish never reaches the notifier.
+    suspend fun showEndAwaitingTrustedTimeAlert(
+        timerId: String,
+        notifier: suspend () -> Boolean,
+    ): Boolean {
+        ensureLocalInitialized()
+        return actionMutex.withLock {
+            if (localWorkspaceAdmissionBlocked() || replicationMode() == ReplicationMode.IROH) {
+                return@withLock false
+            }
+            val current = expirableTimer()?.takeIf { it.id == timerId } ?: return@withLock false
+            if (!canFinishTimer(current, onlyIfExpired = true)) return@withLock false
+            if (completionTrustedNowMs() != null) return@withLock false
+            if (!alarmCoordinator.markEndAnnouncement(timerId)) return@withLock false
+            notifier()
+        }
+    }
+
     override suspend fun selectPhase(phase: String) {
         initialize()
-        completePendingTaskDeletion()
+        var deleted = false
         var saved = false
-        actionMutex.withLock {
+        mutationLock.withLock {
+            deleted = finishPendingTaskDeletionLocked()
             // R49-A01: TimerPhase.all mirrors Shared Core valid phases.
             // Core owns phase policy; this adapter only persists the choice.
             if (mutationsBlocked() || phase !in TimerPhase.all ||
@@ -1788,7 +1884,16 @@ class TimerRepository(
             val proposedSettings = settings.copy(selectedPhase = phase)
             val proposedLocal = local.copy(settingsJson = json.encodeToString(proposedSettings))
             try {
-                timerStore.saveState(proposedLocal)
+                mutationLock.commitAndInstall {
+                    timerStore.saveState(proposedLocal)
+                    settings = proposedSettings
+                    local = proposedLocal
+                    selectedPhaseGeneration += 1L
+                    if (notice == appContext.getString(R.string.sync_stopped_after_a_local_failure)) {
+                        notice = null
+                    }
+                    publish()
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -1798,23 +1903,16 @@ class TimerRepository(
                 publish()
                 return@withLock
             }
-            settings = proposedSettings
-            local = proposedLocal
-            selectedPhaseGeneration += 1L
-            if (notice == appContext.getString(R.string.sync_stopped_after_a_local_failure)) {
-                notice = null
-            }
-            publish()
             saved = true
         }
-        if (saved) afterLocalMutation()
+        if (saved || deleted) afterLocalMutation()
     }
 
     override suspend fun changeDuration(phase: String, delta: Int) {
         initialize()
         if (phase !in TimerPhase.all) return
         var saved = false
-        actionMutex.withLock {
+        mutationLock.withLock {
             if (mutationsBlocked() || projection.timer?.status in activeStatuses) return@withLock
             val state = timerMutationState()
             if (!mutationCoordinator.acceptsDuration(state, phase, delta)) return@withLock
@@ -1824,9 +1922,11 @@ class TimerRepository(
                 mutationCoordinator.duration(DurationMutationInput(state, phase, delta, reservation))
             } ?: return@withLock
             try {
-                val event = transitionCommitter.commit(RepositoryDurationTransition(mutation))
-                clearMutationStorageNotice()
-                installDurationMutation(event.plan)
+                mutationLock.commitAndInstall {
+                    val event = transitionCommitter.commit(RepositoryDurationTransition(mutation))
+                    clearMutationStorageNotice()
+                    installDurationMutation(event.plan)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -1850,7 +1950,7 @@ class TimerRepository(
     override suspend fun setAutoStart(enabled: Boolean) {
         initialize()
         var saved = false
-        actionMutex.withLock {
+        mutationLock.withLock {
             if (mutationsBlocked() || settings.autoStartBreaks == enabled) return@withLock
             val state = timerMutationState()
             val reservation = reserveMutation(count = 1, withDeviceSequences = false)
@@ -1859,14 +1959,16 @@ class TimerRepository(
                 mutationCoordinator.autoStart(AutoStartMutationInput(state, enabled, reservation))
             } ?: return@withLock
             try {
-                val event = transitionCommitter.commit(RepositoryAutoStartTransition(mutation))
-                clearMutationStorageNotice()
-                local = event.plan.local
-                settings = event.plan.settings
-                pendingAutoStartOperations = event.plan.operations
-                neverSentProof = neverSentProof.copy(autoStartOperations = neverSentProof.autoStartOperations + event.plan.operation.id)
-                installCoreProjection(event.plan.projection)
-                publish()
+                mutationLock.commitAndInstall {
+                    val event = transitionCommitter.commit(RepositoryAutoStartTransition(mutation))
+                    clearMutationStorageNotice()
+                    local = event.plan.local
+                    settings = event.plan.settings
+                    pendingAutoStartOperations = event.plan.operations
+                    neverSentProof = neverSentProof.copy(autoStartOperations = neverSentProof.autoStartOperations + event.plan.operation.id)
+                    installCoreProjection(event.plan.projection)
+                    publish()
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -1880,27 +1982,28 @@ class TimerRepository(
 
     override suspend fun selectTask(taskId: String?) {
         initialize()
-        completePendingTaskDeletion()
-        var saved = false
-        actionMutex.withLock {
-            if (mutationsBlocked()) return@withLock
-            if (taskId != null && tasks.none { it.id == taskId }) return@withLock
-            val runningFocusTimer = projection.timer
-                ?.takeIf { it.status in activeStatuses && it.phase == TimerPhase.Focus }
-            val retargetNeeded = runningFocusTimer != null && runningFocusTimer.taskId != taskId
-            if (taskId == selectedTaskId && !retargetNeeded) return@withLock
-            val selectionNeeded = taskId != selectedTaskId
-            if (selectionNeeded && runningFocusTimer != null && retargetNeeded) {
-                if (!commitSelectedTaskWithRetarget(runningFocusTimer, taskId)) return@withLock
-            } else if (selectionNeeded) {
-                if (!commitSelectedTask(taskId)) return@withLock
-            } else if (runningFocusTimer != null && retargetNeeded) {
-                if (!commitRetarget(runningFocusTimer, taskId)) return@withLock
-            }
-            publish()
-            saved = true
-        }
+        val saved = mutationLock.withLock { finishPendingTaskDeletionThen { selectTaskLocked(taskId) } }
         if (saved) afterLocalMutation()
+    }
+
+    // The caller holds actionMutex. Returns whether a selection or retarget was saved.
+    private suspend fun selectTaskLocked(taskId: String?): Boolean {
+        if (mutationsBlocked()) return false
+        if (taskId != null && tasks.none { it.id == taskId }) return false
+        val runningFocusTimer = projection.timer
+            ?.takeIf { it.status in activeStatuses && it.phase == TimerPhase.Focus }
+        val retargetNeeded = runningFocusTimer != null && runningFocusTimer.taskId != taskId
+        if (taskId == selectedTaskId && !retargetNeeded) return false
+        val selectionNeeded = taskId != selectedTaskId
+        if (selectionNeeded && runningFocusTimer != null && retargetNeeded) {
+            if (!commitSelectedTaskWithRetarget(runningFocusTimer, taskId)) return false
+        } else if (selectionNeeded) {
+            if (!commitSelectedTask(taskId)) return false
+        } else if (runningFocusTimer != null && retargetNeeded) {
+            if (!commitRetarget(runningFocusTimer, taskId)) return false
+        }
+        publish()
+        return true
     }
 
     private suspend fun commitSelectedTask(taskId: String?): Boolean {
@@ -1910,14 +2013,16 @@ class TimerRepository(
             mutationCoordinator.selectedTask(SelectedTaskMutationInput(state, taskId, reservation))
         } ?: return false
         try {
-            val event = transitionCommitter.commit(RepositorySelectedTaskTransition(mutation))
-            clearMutationStorageNotice()
-            local = event.plan.local
-            pendingSelectedTaskOperations = event.plan.operations
-            neverSentProof = neverSentProof.copy(
-                selectedTaskOperations = neverSentProof.selectedTaskOperations + event.plan.operation.id,
-            )
-            installCoreProjection(event.plan.projection)
+            mutationLock.commitAndInstall {
+                val event = transitionCommitter.commit(RepositorySelectedTaskTransition(mutation))
+                clearMutationStorageNotice()
+                local = event.plan.local
+                pendingSelectedTaskOperations = event.plan.operations
+                neverSentProof = neverSentProof.copy(
+                    selectedTaskOperations = neverSentProof.selectedTaskOperations + event.plan.operation.id,
+                )
+                installCoreProjection(event.plan.projection)
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -1934,8 +2039,10 @@ class TimerRepository(
             mutationCoordinator.retarget(TimerRetargetMutationInput(state, current.id, taskId, reservation, currentTimeMillis()))
         } ?: return false
         try {
-            val event = transitionCommitter.commit(RepositoryTimerCommandTransition(mutation))
-            installRetargetMutation(event.plan)
+            mutationLock.commitAndInstall {
+                val event = transitionCommitter.commit(RepositoryTimerCommandTransition(mutation))
+                installRetargetMutation(event.plan)
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -1966,8 +2073,10 @@ class TimerRepository(
             mutationCoordinator.selectedTaskWithRetarget(state, taskId, current.id, reservation, currentTimeMillis())
         } ?: return false
         try {
-            val event = transitionCommitter.commit(RepositorySelectedTaskRetargetTransition(mutation))
-            installSelectedTaskRetargetMutation(event.plan)
+            mutationLock.commitAndInstall {
+                val event = transitionCommitter.commit(RepositorySelectedTaskRetargetTransition(mutation))
+                installSelectedTaskRetargetMutation(event.plan)
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -2024,26 +2133,41 @@ class TimerRepository(
         // R54-A09: without a local workspace the add is refused before the shared core derives
         // the task identity, because a projection runtime that failed at startup throws there.
         if (!::local.isInitialized) return false
-        completePendingTaskDeletion()
-        val task = taskFromSharedCore(title) ?: return false
-        val existing = tasks.firstOrNull { it.id == task.id }
-        if (existing != null) {
-            selectTask(existing.id)
-            return true
+        // R55-AV17: the task identity is derived inside the lock that commits the add, so the Core
+        // call runs on the workspace dispatcher and the add enters the lock as often as before.
+        // R55-AV21: the pending task deletion is finished in that same turn.
+        var deleted = false
+        val edit = mutationLock.withLock {
+            deleted = finishPendingTaskDeletionLocked()
+            addTaskLocked(title)
         }
-        return issueTaskOperation(
+        if (edit.saved || deleted) afterLocalMutation()
+        return edit.accepted
+    }
+
+    // The caller holds actionMutex. A title that names an existing task selects that task.
+    private suspend fun addTaskLocked(title: String): TaskEdit {
+        val task = taskFromSharedCore(title) ?: return TaskEdit.Refused
+        if (tasks.any { it.id == task.id }) return TaskEdit(accepted = true, saved = selectTaskLocked(task.id))
+        val saved = !mutationsBlocked() && commitTaskOperationLocked(
             TaskOperationType.Upsert,
             task,
             select = true,
             identityValidated = true,
         )
+        return TaskEdit(accepted = saved, saved = saved)
     }
 
     override suspend fun deleteTask(taskId: String) {
         initialize()
-        completePendingTaskDeletion()
-        val task = tasks.firstOrNull { it.id == taskId } ?: return
-        issueTaskOperation(TaskOperationType.Delete, task)
+        val saved = mutationLock.withLock { finishPendingTaskDeletionThen { deleteTaskLocked(taskId) } }
+        if (saved) afterLocalMutation()
+    }
+
+    // The caller holds actionMutex.
+    private suspend fun deleteTaskLocked(taskId: String): Boolean {
+        val task = tasks.firstOrNull { it.id == taskId } ?: return false
+        return !mutationsBlocked() && commitTaskOperationLocked(TaskOperationType.Delete, task)
     }
 
     override val pendingTaskDeletion: StateFlow<PendingTaskDeletion?> get() = pendingTaskDeletionWindow.pending
@@ -2069,20 +2193,38 @@ class TimerRepository(
     // before the swap. Home and a room can hold the same task identity, so the
     // delete must land in the workspace it was opened in and travel with it.
     override suspend fun completePendingTaskDeletion() {
-        val committed = actionMutex.withLock {
-            val deletion = pendingTaskDeletionWindow.take() ?: return@withLock false
-            // An owner that left keeps its marker until it signs in again.
-            if (deletion.workspaceOwner != currentWorkspaceOwner()) return@withLock false
-            finishMarkedDeletionLocked(deletion.marker, deletion.title, admitted = !mutationsBlocked())
-        }
+        val committed = mutationLock.withLock { finishPendingTaskDeletionLocked() }
         if (committed) afterLocalMutation()
+    }
+
+    // The caller holds actionMutex. Returns whether the delete was saved.
+    private suspend fun finishPendingTaskDeletionLocked(): Boolean {
+        val deletion = pendingTaskDeletionWindow.take() ?: return false
+        // An owner that left keeps its marker until it signs in again.
+        if (deletion.workspaceOwner != currentWorkspaceOwner()) return false
+        return finishMarkedDeletionLocked(deletion.marker, deletion.title, admitted = !mutationsBlocked())
+    }
+
+    /**
+     * R55-AV21: a tap ends the undo window in the same turn of the workspace lock that commits the
+     * tap's own change. Lock turns suspend since R55-AV13, and the lock serves turns in order, so
+     * taps keep their order only while each takes the same number of turns after [initialize].
+     * As a turn of its own, ending the window let a tap with fewer turns (a duration change)
+     * overtake an earlier one, which then committed later and took a later sync stamp.
+     *
+     * The caller holds actionMutex. [change] runs even when the delete was saved; the result says
+     * whether either was saved.
+     */
+    private suspend fun finishPendingTaskDeletionThen(change: suspend () -> Boolean): Boolean {
+        val deleted = finishPendingTaskDeletionLocked()
+        return change() || deleted
     }
 
     // Logout, reset and account switch can discard the owner's queue next, so
     // the owner keeps its marker even when the delete was queued. The owner's
     // next sign-in replays it against the server copy; an absent task needs nothing.
     private suspend fun releasePendingTaskDeletionToOwner() {
-        val committed = actionMutex.withLock {
+        val committed = mutationLock.withLock {
             val deletion = pendingTaskDeletionWindow.take() ?: return@withLock false
             deletion.workspaceOwner == currentWorkspaceOwner() &&
                 commitMarkedDeletionLocked(deletion.taskId, admitted = !mutationsBlocked()) ==
@@ -2095,7 +2237,7 @@ class TimerRepository(
     // window, from an owner that left, or from a session that ended. They wait
     // until the workspace accepts mutations, so a loading workspace drops nothing.
     private suspend fun replayLeftoverTaskDeletion(replay: LeftoverReplay = LeftoverReplay.LocalWorkspace) {
-        val committed = actionMutex.withLock {
+        val committed = mutationLock.withLock {
             if (mutationsBlocked()) return@withLock false
             val owner = currentWorkspaceOwner() ?: return@withLock false
             finishLeftoverDeletionsLocked(owner, replay, admitted = true)
@@ -2150,7 +2292,8 @@ class TimerRepository(
     private fun laterDeletionSentence(titles: List<String>): String? = when (titles.size) {
         0 -> null
         1 -> appContext.getString(R.string.task_deletion_finished_later, titles.single())
-        else -> appContext.resources.getQuantityString(
+        else -> CatalogLocale.quantityString(
+            appContext,
             R.plurals.task_deletion_finished_later_many,
             titles.size,
             titles.size,
@@ -2237,22 +2380,33 @@ class TimerRepository(
     // names the new title, so Core moves its finished history along.
     override suspend fun renameTask(taskId: String, title: String) {
         initialize()
-        completePendingTaskDeletion()
-        val current = tasks.firstOrNull { it.id == taskId } ?: return
-        val renamed = taskFromSharedCore(title) ?: return
-        if (renamed.id == taskId) return
+        // R55-AV17: the task identity is derived inside the lock that commits the rename, so the
+        // Core call runs on the workspace dispatcher. The upsert, the selection and the rename are
+        // committed in that order under the same lock, so no other tap commits between them.
+        val saved = mutationLock.withLock { finishPendingTaskDeletionThen { renameTaskLocked(taskId, title) } }
+        if (saved) afterLocalMutation()
+    }
+
+    // The caller holds actionMutex. Returns whether any of the steps was saved.
+    private suspend fun renameTaskLocked(taskId: String, title: String): Boolean {
+        val current = tasks.firstOrNull { it.id == taskId } ?: return false
+        val renamed = taskFromSharedCore(title) ?: return false
+        if (renamed.id == taskId) return false
         val wasSelected = selectedTaskId == taskId
+        var saved = false
         if (tasks.none { it.id == renamed.id }) {
-            val upserted = issueTaskOperation(TaskOperationType.Upsert, renamed, identityValidated = true)
-            if (!upserted) return
+            if (mutationsBlocked()) return false
+            if (!commitTaskOperationLocked(TaskOperationType.Upsert, renamed, identityValidated = true)) return false
+            saved = true
         }
         if (wasSelected) {
-            selectTask(renamed.id)
+            saved = selectTaskLocked(renamed.id) || saved
             // A refused selection keeps both records rather than dropping
             // the selected task out from under a running timer.
-            if (selectedTaskId != renamed.id) return
+            if (selectedTaskId != renamed.id) return saved
         }
-        issueTaskOperation(TaskOperationType.Rename, current, renamedTitle = renamed.title)
+        if (mutationsBlocked()) return saved
+        return commitTaskOperationLocked(TaskOperationType.Rename, current, renamedTitle = renamed.title) || saved
     }
 
     override suspend fun finishExpiredTimer(): Boolean = finishExpiredTimer(expectedTimerId = null)
@@ -2286,7 +2440,7 @@ class TimerRepository(
         replication?.afterLocalMutation()
         reloadWorkspace(ReplicationMode.IROH)
         var saved = false
-        val expired = actionMutex.withLock {
+        val expired = mutationLock.withLock {
             if (localWorkspaceAdmissionBlocked()) return@withLock false
             val expiry = coreCompletion.expiry(
                 CoreExpiryInput(
@@ -2325,6 +2479,11 @@ class TimerRepository(
         // initialization schedules the alarm.
         if (!::local.isInitialized) return
         scheduleAlarm()
+    }
+
+    // R55-AV18: tests wait for the checkpoint fold that a mutation started.
+    internal suspend fun drainProjectionCheckpointForTest() {
+        projectionCheckpoints.awaitDrain(::checkpointFoldRequest)
     }
 
     internal suspend fun shutdownForTest() {
@@ -2863,7 +3022,8 @@ class TimerRepository(
             pendingBootstrapResolution = null
             accountWorkspaceController.clearBootstrap(AccountWorkspaceReason.BootstrapInvalidated)
             historyResolution = corruptedResolutionState().copy(
-                error = appContext.getString(
+                error = CatalogLocale.string(
+                    appContext,
                     R.string.server_permanently_rejected_saved_history_request,
                     error.statusCode,
                 ),
@@ -3247,43 +3407,51 @@ class TimerRepository(
         allowWhileLoading: Boolean,
         expectedTimerId: String? = null,
     ): Boolean {
-        var saved = false
-        actionMutex.withLock {
-            if (localWorkspaceAdmissionBlocked(allowWhileLoading)) return@withLock
-            val current = (if (onlyIfExpired) expirableTimer() else projection.timer) ?: return@withLock
-            if (expectedTimerId != null && current.id != expectedTimerId) return@withLock
-            if (!canFinishTimer(current, onlyIfExpired)) return@withLock
-            val completionRequest = finishCompletionRequest(current, automatic = onlyIfExpired) ?: return@withLock
-            if (!completionRequest.eligible) return@withLock
-            val reservation = reserveMutation(
-                count = if (completionRequest.reserveGeneratedBreak) 2 else 1,
-                withDeviceSequences = true,
-            ) ?: return@withLock
-            val mutation = plannedMutation {
-                mutationCoordinator.finish(
-                    TimerFinishMutationInput(
-                        state = timerMutationState(),
-                        current = current,
-                        completionRequest = completionRequest,
-                        reservation = reservation,
-                        physicalNowMs = currentTimeMillis(),
-                    ),
-                )
-            } ?: return@withLock
-            try {
+        val saved = mutationLock.withLock { finishLocalTimerLocked(onlyIfExpired, allowWhileLoading, expectedTimerId) }
+        if (saved) afterLocalMutation()
+        return saved
+    }
+
+    // The caller holds actionMutex. Returns whether the finish was saved.
+    private suspend fun finishLocalTimerLocked(
+        onlyIfExpired: Boolean,
+        allowWhileLoading: Boolean,
+        expectedTimerId: String? = null,
+    ): Boolean {
+        if (localWorkspaceAdmissionBlocked(allowWhileLoading)) return false
+        val current = (if (onlyIfExpired) expirableTimer() else projection.timer) ?: return false
+        if (expectedTimerId != null && current.id != expectedTimerId) return false
+        if (!canFinishTimer(current, onlyIfExpired)) return false
+        val completionRequest = finishCompletionRequest(current, automatic = onlyIfExpired) ?: return false
+        if (!completionRequest.eligible) return false
+        val reservation = reserveMutation(
+            count = if (completionRequest.reserveGeneratedBreak) 2 else 1,
+            withDeviceSequences = true,
+        ) ?: return false
+        val mutation = plannedMutation {
+            mutationCoordinator.finish(
+                TimerFinishMutationInput(
+                    state = timerMutationState(),
+                    current = current,
+                    completionRequest = completionRequest,
+                    reservation = reservation,
+                    physicalNowMs = currentTimeMillis(),
+                ),
+            )
+        } ?: return false
+        try {
+            mutationLock.commitAndInstall {
                 val event = transitionCommitter.commit(RepositoryTimerCommandBatchTransition(mutation))
                 clearMutationStorageNotice()
                 installTimerMutation(event.plan)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                publishMutationCommitFailure(error) // CrashReporter via MutationPersistenceReporter
-                return@withLock
             }
-            saved = true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            publishMutationCommitFailure(error) // CrashReporter via MutationPersistenceReporter
+            return false
         }
-        if (saved) afterLocalMutation()
-        return saved
+        return true
     }
 
     private fun canFinishTimer(current: CanonicalTimer, onlyIfExpired: Boolean): Boolean {
@@ -3332,12 +3500,12 @@ class TimerRepository(
     private fun completionTrustedNowMs(): Long? = try {
         trustedClock.now(local, retainedWallMs = retainedHlc().first)
     } catch (_: IllegalArgumentException) {
-        // expected-silent: the foreground tick retries every 500 ms; a background alarm leaves the timer to it.
+        // expected-silent: the foreground tick retries every 500 ms; a background alarm announces the end (R55-A02).
         null
     }
 
     private suspend fun issueCommand(type: String, startingPhase: String? = null): Boolean {
-        val saved = actionMutex.withLock { commitTimerCommand(type, startingPhase) }
+        val saved = mutationLock.withLock { commitTimerCommand(type, startingPhase) }
         if (saved) afterLocalMutation()
         return saved
     }
@@ -3359,9 +3527,11 @@ class TimerRepository(
             )
         } ?: return false
         try {
-            val event = transitionCommitter.commit(RepositoryTimerCommandTransition(mutation))
-            clearMutationStorageNotice()
-            installTimerMutation(event.plan)
+            mutationLock.commitAndInstall {
+                val event = transitionCommitter.commit(RepositoryTimerCommandTransition(mutation))
+                clearMutationStorageNotice()
+                installTimerMutation(event.plan)
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -3381,20 +3551,6 @@ class TimerRepository(
         installCoreProjection(mutation.projection)
         publish()
         scheduleAlarm()
-    }
-
-    private suspend fun issueTaskOperation(
-        type: String,
-        task: FocusTask,
-        select: Boolean = false,
-        identityValidated: Boolean = false,
-        renamedTitle: String? = null,
-    ): Boolean {
-        val saved = actionMutex.withLock {
-            !mutationsBlocked() && commitTaskOperationLocked(type, task, select, identityValidated, renamedTitle)
-        }
-        if (saved) afterLocalMutation()
-        return saved
     }
 
     // The caller holds actionMutex and has admitted the mutation.
@@ -3424,10 +3580,12 @@ class TimerRepository(
         val superseded = PendingTaskDeletionMarker(authoritativeTask.id, workspaceOwner())
             .takeIf { type == TaskOperationType.Upsert && pendingTaskDeletionWindow.beginSupersede(it) }
         try {
-            val event = transitionCommitter.commit(RepositoryTaskTransition(mutation))
-            superseded?.let(pendingTaskDeletionWindow::supersede)
-            clearMutationStorageNotice()
-            installTaskMutation(event.plan)
+            mutationLock.commitAndInstall {
+                val event = transitionCommitter.commit(RepositoryTaskTransition(mutation))
+                superseded?.let(pendingTaskDeletionWindow::supersede)
+                clearMutationStorageNotice()
+                installTaskMutation(event.plan)
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -3630,7 +3788,7 @@ class TimerRepository(
             ?: appContext.getString(R.string.sync_returned_a_malformed_response)
         is CoreProjectionException, is SharedCoreException -> projectionFailureMessage(error)
         is ApiException -> error.message
-            ?: appContext.getString(R.string.sync_rejected_status, error.statusCode)
+            ?: CatalogLocale.string(appContext, R.string.sync_rejected_status, error.statusCode)
         else -> error.message ?: appContext.getString(R.string.sync_stopped_after_a_local_failure)
     }
 
@@ -3638,22 +3796,66 @@ class TimerRepository(
         centralizedSyncRuntime.requestSync(force)
     }
 
-    private suspend fun afterLocalMutation() {
+    // The repository scope outlives the cancelled caller.
+    private fun handOffIrohFollowUp(captured: Boolean) {
+        scope.launch { afterLocalMutation(captured) }
+    }
+
+    // R55-AV23: the change is already committed and installed. A caller cancelled before the
+    // room capture or the reload finishes hands the remaining steps to the repository scope, so
+    // the room still records the change. Only a cancelled caller hands off: a cancellation thrown
+    // while the caller stays active is not retried, so it cannot loop.
+    private suspend fun afterLocalMutation(captured: Boolean = false) {
         if (replicationMode() == ReplicationMode.IROH) {
+            var capturedNow = captured
             try {
-                replication?.afterLocalMutation()
+                if (!capturedNow) {
+                    replication?.afterLocalMutation()
+                    capturedNow = true
+                }
                 reloadWorkspace(ReplicationMode.IROH)
             } catch (error: CancellationException) {
+                if (!currentCoroutineContext().isActive) handOffIrohFollowUp(captured = capturedNow)
                 throw error
             } catch (error: Exception) {
                 CrashReporter.report(error)
                 conflict = error.message ?: appContext.getString(R.string.iroh_room_operation_could_not_be_recorded)
                 publish()
             }
-        } else if (replicationMode() == ReplicationMode.CENTRALIZED) {
-            requestSync()
+        } else {
+            if (replicationMode() == ReplicationMode.CENTRALIZED) requestSync()
+            requestCheckpointFold()
         }
     }
+
+    private fun requestCheckpointFold() {
+        if (!initialized.isCompleted || !checkpointEligible()) return
+        scope.launch { projectionCheckpoints.drain(::checkpointFoldRequest) }
+    }
+
+    // Runs under actionMutex. The full request keeps the deterministic
+    // horizon that a projection without the checkpoint would use.
+    private fun checkpointFoldRequest(): CheckpointFoldRequest? {
+        if (!initialized.isCompleted || !checkpointEligible()) return null
+        val request = fullProjectionRequest()
+        return CheckpointFoldRequest(request.base, request.pending, request.horizon)
+    }
+
+    /**
+     * R55-AV18: only a signed-out, healthy local workspace folds or uses a
+     * checkpoint. On device (the default route) and signed-out Cloud both run
+     * on the local queue; a room does not. A signed-in queue keeps its full
+     * replay, and every account transition deletes the stored row in the same
+     * transaction.
+     */
+    private fun checkpointEligible(): Boolean =
+        ::local.isInitialized && replicationMode() != ReplicationMode.IROH &&
+            local.ownerUserId == null && user == null && safeHeadOrNull() == null &&
+            !localMutationCorrupted && local.accountDeletionState == null &&
+            pendingBootstrapResolution == null && legacyDependencyGate() == LegacyDependencyGate.Open
+
+    private fun activeProjectionCheckpoint(): CheckpointedProjection? =
+        projectionCheckpoints.activeProjection()?.takeIf { checkpointEligible() }
 
     private fun replicationMode(): ReplicationMode = replication?.mode ?: ReplicationMode.CENTRALIZED
 
@@ -3691,6 +3893,7 @@ class TimerRepository(
         user = stored.user
         authStatus = if (user != null && auth.hasTokens()) AuthStatus.SignedIn else AuthStatus.SignedOut
         conflict = networkState.conflict?.let { appContext.getString(R.string.iroh_room_immutable_operation_conflict) }
+        projectionCheckpoints.install(stored.projectionCheckpoint, fullProjectionRequest().pending)
         rebuildProjections()
         publish()
         scheduleAlarm()
@@ -3933,6 +4136,7 @@ class TimerRepository(
         knownTasks = knownTasks,
         visibleTasks = tasks,
         selectedTaskId = selectedTaskId,
+        checkpoint = activeProjectionCheckpoint(),
     )
 
     private fun installEmptyPending() {
@@ -3976,17 +4180,26 @@ class TimerRepository(
         queues: PendingSyncQueues = pendingSyncQueues(),
         now: Instant? = null,
     ): CoreProjectionResult {
+        val request = fullProjectionRequest(base, queues)
+        // R54-A17: null keeps the deterministic horizon. Only the automatic
+        // completion request passes trusted now.
+        val apply = { base: CoreProjectionBase, pending: CoreProjectionPending ->
+            coreProjection.apply(base = base, pending = pending, now = now ?: request.horizon)
+        }
+        // R55-AV18: a checkpoint that covers this request replaces its folded
+        // rows; the horizon still comes from the full request.
+        return activeProjectionCheckpoint()?.project(request.base, request.pending, apply = apply)
+            ?: apply(request.base, request.pending)
+    }
+
+    private fun fullProjectionRequest(
+        base: CoreProjectionBase = currentProjectionBase(),
+        queues: PendingSyncQueues = pendingSyncQueues(),
+    ): SynchronizedProjectionRequest {
         // R43-A03: rebuilds rerun the authoritative Core projection over safe
         // queues only. Without a trustworthy head there is no filtering yet.
         val safe = SafeProjectionPolicy.safeQueues(queues, neverSentProof, safeHeadOrNull())
-        val request = SynchronizedProjectionRequestFactory.create(base, safe, local.deviceId)
-        // R54-A17: null keeps the deterministic horizon. Only the automatic
-        // completion request passes trusted now.
-        return coreProjection.apply(
-            base = request.base,
-            pending = request.pending,
-            now = now ?: request.horizon,
-        )
+        return SynchronizedProjectionRequestFactory.create(base, safe, local.deviceId)
     }
 
     private fun currentProjectionBase(): CoreProjectionBase {
@@ -4057,6 +4270,7 @@ class TimerRepository(
             localizedHistory(result.history, commands, defaultDeltaMs = 0L),
         )
         alarmCoordinator.reconcileCompletionAlert(projection.timer)
+        alarmCoordinator.reconcileEndAnnouncement(projection.timer)
         tasks = result.tasks
         selectedTaskId = result.selectedTaskId
         settings = settings.withDurations(result.durationsMs).copy(
@@ -4972,6 +5186,7 @@ class TimerRepository(
         const val MaxSelectedTaskOperationsPerSync = 256
         const val CompletionAlertPreferences = "completion-alert"
         const val CompletionAlertTimerId = "timer-id"
+        const val EndAnnouncementTimerId = "end-announced-timer-id"
         const val MaxBootstrapOperations = 4096
         const val MaxTimerDurationMs = 14_400_000L
         const val AccountDeletionPrepared = "prepared"

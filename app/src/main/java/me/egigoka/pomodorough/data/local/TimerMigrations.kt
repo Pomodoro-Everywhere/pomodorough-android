@@ -283,4 +283,52 @@ internal object TimerMigrations {
             )
         }
     }
+
+    // R55-AV18: an additive table. The pending tables keep every row, so a
+    // build without this table still reads and uploads the same queue.
+    val Migration17To18 = object : Migration(17, 18) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """CREATE TABLE IF NOT EXISTS projection_checkpoint (
+                    id INTEGER NOT NULL,
+                    sourceBaseJson TEXT NOT NULL,
+                    checkpointBaseJson TEXT NOT NULL,
+                    itemIdsJson TEXT NOT NULL,
+                    itemsSha256 TEXT NOT NULL,
+                    PRIMARY KEY(id)
+                )""",
+            )
+        }
+    }
+
+    // R55-AV26: room projection checkpoint table plus canonical-order index on iroh_operations.
+    val Migration18To19 = object : Migration(18, 19) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """CREATE INDEX IF NOT EXISTS
+                    `index_iroh_operations_roomId_hlcWallMs_hlcCounter_originDeviceId_operationId`
+                    ON `iroh_operations` (`roomId`, `hlcWallMs`, `hlcCounter`, `originDeviceId`, `operationId`)""",
+            )
+            db.execSQL(
+                """CREATE TABLE IF NOT EXISTS `iroh_room_checkpoints` (
+                    `roomId` TEXT NOT NULL,
+                    `baseJson` TEXT NOT NULL,
+                    `frontierWallMs` INTEGER NOT NULL,
+                    `frontierCounter` INTEGER NOT NULL,
+                    `frontierDeviceId` TEXT NOT NULL,
+                    `frontierOperationId` TEXT NOT NULL,
+                    `latestFoldedOccurredAt` TEXT,
+                    `foldedTimerIdsJson` TEXT NOT NULL,
+                    `keptIdsJson` TEXT NOT NULL,
+                    `knownTasksJson` TEXT NOT NULL,
+                    `foldedCount` INTEGER NOT NULL,
+                    `foldedChainDigest` TEXT NOT NULL,
+                    `sourceSelectedTaskId` TEXT,
+                    `foldedSelectedTask` INTEGER NOT NULL,
+                    PRIMARY KEY(`roomId`),
+                    FOREIGN KEY(`roomId`) REFERENCES `iroh_rooms`(`roomId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )""",
+            )
+        }
+    }
 }

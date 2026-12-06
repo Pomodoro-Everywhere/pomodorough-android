@@ -550,6 +550,30 @@ def input_touch_states(header: str, children: list[str]) -> None:
         raise HealthFailure("Unknown or incomplete input touch states")
 
 
+# FocusResolver::dump prints one record per display with the latest result as
+# ftl::enum_string(Focusability), or '' when no result is stored. Focusability is
+# OK, NO_WINDOW, NOT_FOCUSABLE or NOT_VISIBLE in frameworks/native
+# services/inputflinger/dispatcher/FocusResolver.h at android-15.0.0_r1 and
+# android-16.0.0_r1 (FocusResolver.cpp dump and Focusability enum).
+FOCUS_REQUEST_RECORD = r"displayId=(-?\d+), name='[^']+' result='((?:OK|NO_WINDOW|NOT_FOCUSABLE|NOT_VISIBLE)?)'"
+
+
+def focus_request_granted(children: list[str]) -> bool:
+    """Return False while the latest display 0 focus request still waits for its window.
+
+    A result other than OK means FocusResolver removed focus until the requested
+    window becomes focusable (for example NOT_VISIBLE on a freshly booted
+    launcher), so readiness polls again instead of passing or failing.
+    """
+    records = [re.fullmatch(FOCUS_REQUEST_RECORD, child) for child in children]
+    if any(record is None for record in records):
+        raise HealthFailure("Malformed FocusRequests record")
+    results = [record[2] for record in records if record[1] == "0"]
+    if len(results) > 1:
+        raise HealthFailure("Duplicate FocusRequests record for display 0")
+    return not results or results[0] == "OK"
+
+
 def validate_input_section(header: str, children: list[str], version: str) -> str:
     scalar_patterns = (r"DispatchEnabled: (?:true|false)", r"DispatchFrozen: (?:true|false)",
                        r"InputFilterEnabled: (?:true|false)", r"FocusedDisplayId: -?\d+")
@@ -558,7 +582,7 @@ def validate_input_section(header: str, children: list[str], version: str) -> st
             return header.split(":", 1)[0]
     shapes = (("FocusedApplications", "<none>", r"displayId=-?\d+, name='[^']*', dispatchingTimeout=\d+ms"),
               ("FocusedWindows", "<none>", r"displayId=-?\d+(?:, name='[^']+'| has focused token without a window')"),
-              ("FocusRequests", "<none>", r"displayId=-?\d+, name='[^']+' result='(?:OK|NO_WINDOW)'"))
+              ("FocusRequests", "<none>", FOCUS_REQUEST_RECORD))
     for name, empty, pattern in shapes:
         if header.startswith(name + ":"):
             input_section_shape(header, children, name, empty, pattern)
@@ -673,7 +697,7 @@ def input_focus(snapshot: str, expected_home: str | None = None) -> tuple[str, s
         raise HealthFailure(f"Unsupported or obstructing input window: {entries[0]}")
     focus = match[1], canonical_component(match[2])
     require_home_focus_handoff(sections, version, focus, expected_home)
-    return focus
+    return focus if focus_request_granted(sections[6][1]) else None
 
 
 def process_records(snapshot: str) -> list[str]:

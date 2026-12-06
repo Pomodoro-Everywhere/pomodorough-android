@@ -151,10 +151,11 @@ class R50A04MutationPersistenceTest {
 
     @Test
     fun finishAndCancelBatchCommitsStayRecoverable() {
-        val finish = functionWindow("private suspend fun finishLocalTimer(")
+        // R55-AV21: the finish body runs inside the caller's lock turn, so it returns false.
+        val finish = functionWindow("private suspend fun finishLocalTimerLocked(")
         assertTrue(finish.contains("RepositoryTimerCommandBatchTransition"))
         assertTrue(finish.contains("publishMutationCommitFailure"))
-        assertTrue(finish.contains("return@withLock"))
+        assertTrue(finish.contains("return false"))
         val cancel = functionWindow("override suspend fun cancelAndClearTimer()")
         assertTrue(cancel.contains("RepositoryTimerCommandBatchTransition"))
         assertTrue(cancel.contains("publishMutationCommitFailure"))
@@ -185,7 +186,7 @@ class R50A04MutationPersistenceTest {
             "fun commitSelectedTask(",
             "fun commitTimerCommand(",
             "fun commitTaskOperationLocked(",
-            "private suspend fun finishLocalTimer(",
+            "private suspend fun finishLocalTimerLocked(",
             "override suspend fun cancelAndClearTimer()",
         )) {
             val window = functionWindow(marker)

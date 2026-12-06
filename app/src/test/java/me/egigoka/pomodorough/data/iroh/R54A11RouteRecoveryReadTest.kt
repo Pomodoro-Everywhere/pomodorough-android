@@ -29,7 +29,7 @@ class R54A11RouteRecoveryReadTest {
             harness.settingsFailure = readFailure
             val change = runCatching { harness.orchestration.setMode(ReplicationMode.OFFLINE) }
             assertNull(change.exceptionOrNull())
-            assertSettled(harness, "Replication route could not be changed")
+            assertSettled(harness, IrohRouteFailure.ROUTE_CHANGE)
             assertEquals(ReplicationMode.CENTRALIZED, harness.state.value.mode)
             assertEquals(listOf<Throwable>(actionFailure, readFailure), reports.toList())
             // The next action runs once the route is readable again.
@@ -50,7 +50,7 @@ class R54A11RouteRecoveryReadTest {
             harness.leaveFailure = actionFailure
             harness.settingsFailure = readFailure
             assertNull(runCatching { harness.orchestration.leaveRoom() }.exceptionOrNull())
-            assertSettled(harness, "Iroh room could not be left")
+            assertSettled(harness, IrohRouteFailure.ROOM_LEAVE)
             assertEquals("the room the leave kept stays on screen", RoomId, harness.state.value.roomId)
             assertEquals(1, harness.startCount)
             assertEquals(listOf<Throwable>(actionFailure, readFailure), reports.toList())
@@ -77,11 +77,11 @@ class R54A11RouteRecoveryReadTest {
         }
     }
 
-    private fun assertSettled(harness: IrohRoomOrchestrationHarness, message: String) {
+    private fun assertSettled(harness: IrohRoomOrchestrationHarness, failure: IrohRouteFailure) {
         val state = harness.state.value
         assertFalse("a failed action must not leave network actions disabled", state.transitioning)
         assertEquals(IrohConnectionStatus.UNAVAILABLE, state.status)
-        assertEquals(message, state.message)
+        assertEquals(failure, state.failure)
     }
 
     private suspend fun withHarness(

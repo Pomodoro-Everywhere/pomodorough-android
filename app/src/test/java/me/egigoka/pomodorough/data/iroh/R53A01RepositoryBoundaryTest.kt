@@ -40,9 +40,9 @@ class R53A01RepositoryBoundaryTest {
             fixture.failure = failure
             repeat(2) { attempt ->
                 fixture.repository.syncIrohNow()
-                fixture.awaitNetwork { it.message == RecoveryMessage }
+                fixture.awaitNetwork { it.failure == RecoveryMessage }
                 fixture.settle()
-                assertEquals(RecoveryMessage, fixture.repository.state.value.network.message)
+                assertEquals(RecoveryMessage, fixture.repository.state.value.network.failure)
                 assertEquals(attempt + 1, fixture.binds)
                 assertEquals(List(attempt + 1) { failure }, fixture.reports)
                 assertEquals(IrohConnectionStatus.UNAVAILABLE, fixture.repository.state.value.network.status)
@@ -64,7 +64,7 @@ class R53A01RepositoryBoundaryTest {
             fixture.awaitNetwork { it.status == IrohConnectionStatus.UNAVAILABLE }
             fixture.settle()
             val network = fixture.repository.state.value.network
-            assertEquals(RecoveryMessage, network.message)
+            assertEquals(RecoveryMessage, network.failure)
             assertEquals(1, fixture.binds)
             assertTrue(fixture.reports.isNotEmpty())
             assertTrue("reports carry only the injected bind fault", fixture.reports.all { it === failure })
@@ -83,7 +83,7 @@ class R53A01RepositoryBoundaryTest {
             assertEquals(1, fixture.binds)
             assertTrue(fixture.reports.isEmpty())
             assertNull(fixture.service.state.value.identityRecovery)
-            assertNotEquals(RecoveryMessage, fixture.service.state.value.message)
+            assertNotEquals(RecoveryMessage, fixture.service.state.value.failure)
         }
     }
 
@@ -96,7 +96,7 @@ class R53A01RepositoryBoundaryTest {
             assertEquals(1, fixture.binds)
             assertTrue(fixture.reports.isEmpty())
             assertNull(fixture.service.state.value.invite)
-            assertNull(fixture.service.state.value.message)
+            assertNull(fixture.service.state.value.failure)
             assertEquals(IrohConnectionStatus.UNAVAILABLE, fixture.service.state.value.status)
             fixture.repository.syncIrohNow()
             fixture.settle()
@@ -246,7 +246,7 @@ class R53A01RepositoryBoundaryTest {
 
     companion object {
         private val RoomId = IrohProtocolV1.roomId(ByteArray(32) { (it + 1).toByte() })
-        private const val RecoveryMessage = "Iroh sync could not be completed. Try again."
+        private val RecoveryMessage = IrohRouteFailure.PEER_SYNC
         private const val SettleMillis = 300L
 
         private fun unusedApi() = Proxy.newProxyInstance(

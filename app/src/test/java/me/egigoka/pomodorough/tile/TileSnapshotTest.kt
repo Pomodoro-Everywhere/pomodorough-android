@@ -34,6 +34,21 @@ class TileSnapshotTest {
         )
     }
 
+    // R55-AV11: the tile shows the same zero countdown as before once the planned end passed.
+    @Test
+    fun plannedEndPassedStaysActiveWithZeroTimeLeft() {
+        val snapshot = TileSnapshot.from(
+            TimerSurfaceTiming.PlannedEndPassed(plannedEndMs = 100_000),
+            phase = TimerPhase.ShortBreak,
+            nowMs = 200_000,
+        )
+
+        assertEquals(
+            TileSnapshot(TileActivation.Active, TileLabel.Phase(TimerPhase.ShortBreak), TileSubtitle.TimeLeft(0)),
+            snapshot,
+        )
+    }
+
     // AND-33: the paused tile keeps its phase and the time left.
     @Test
     fun pausedTimerIsInactiveWithItsPhaseAndTimeLeft() {

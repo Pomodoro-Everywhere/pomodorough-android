@@ -118,7 +118,7 @@ internal class IrohRoomOrchestration(
             throw error
         } catch (error: Exception) {
             if (error !is IrohSecretVaultException) CrashReporter.report(error)
-            recoverPersistedRoute(error, "Replication route could not be changed")
+            recoverPersistedRoute(error, IrohRouteFailure.ROUTE_CHANGE)
         }
     }
 
@@ -142,7 +142,7 @@ internal class IrohRoomOrchestration(
             val secret = checkNotNull(persistence.activeRoomSecret())
             invite = IrohRoomInvite(room.roomId, room.roomName, ticket, secret).encode()
             secret.fill(0)
-            publish(service.state.value.copy(invite = invite, message = null))
+            publish(service.state.value.copy(invite = invite, failure = null))
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -167,7 +167,7 @@ internal class IrohRoomOrchestration(
             rollbackJoinedRoom(preparation)
             if (error !is IrohSecretVaultException) CrashReporter.report(error)
             preparation?.let(::publishKnownJoinRoute)
-            recoverPersistedRoute(error, "Iroh room could not be joined")
+            recoverPersistedRoute(error, IrohRouteFailure.ROOM_JOIN)
         } finally {
             decoded?.roomSecret?.fill(0)
         }
@@ -186,7 +186,7 @@ internal class IrohRoomOrchestration(
             throw error
         } catch (error: Exception) {
             if (error !is IrohSecretVaultException) CrashReporter.report(error)
-            recoverPersistedRoute(error, "Iroh room could not be left")
+            recoverPersistedRoute(error, IrohRouteFailure.ROOM_LEAVE)
         }
     }
 
@@ -197,7 +197,7 @@ internal class IrohRoomOrchestration(
             val secret = checkNotNull(persistence.activeRoomSecret())
             invite = IrohRoomInvite(room.roomId, room.roomName, ticket, secret).encode()
             secret.fill(0)
-            publish(service.state.value.copy(invite = invite, message = null))
+            publish(service.state.value.copy(invite = invite, failure = null))
         } catch (error: CancellationException) {
             throw error
         } catch (error: IrohSecretVaultException) {
@@ -211,7 +211,7 @@ internal class IrohRoomOrchestration(
             CrashReporter.report(error)
             publish(service.state.value.copy(
                 status = IrohConnectionStatus.UNAVAILABLE,
-                message = "Iroh invite could not be refreshed",
+                failure = IrohRouteFailure.INVITE_REFRESH,
                 transitioning = false,
             ))
         }
@@ -406,7 +406,7 @@ internal class IrohRoomOrchestration(
                     CrashReporter.report(error)
                     publish(service.state.value.copy(
                         status = IrohConnectionStatus.UNAVAILABLE,
-                        message = "Saved Iroh operations could not be recovered",
+                        failure = IrohRouteFailure.SAVED_OPERATIONS_RECOVERY,
                     ))
                     false
                 }
@@ -421,12 +421,12 @@ internal class IrohRoomOrchestration(
             return
         }
         if (roomId == null) {
-            recoverPersistedRoute(error, "Iroh room could not be created")
+            recoverPersistedRoute(error, IrohRouteFailure.ROOM_CREATE)
         } else {
             publish(service.state.value.copy(
                 mode = ReplicationMode.IROH,
                 status = IrohConnectionStatus.UNAVAILABLE,
-                message = "Iroh endpoint could not start",
+                failure = IrohRouteFailure.ENDPOINT_START,
                 transitioning = false,
             ))
         }
@@ -566,8 +566,8 @@ internal class IrohRoomOrchestration(
         publish(service.state.value.copy(operationCount = projection.operationCount))
     }
 
-    // R54-A13: the state carries the action's bounded message, never exception text.
-    private suspend fun recoverPersistedRoute(error: Exception, message: String) {
+    // R54-A13: the state carries the action's typed failure, never exception text.
+    private suspend fun recoverPersistedRoute(error: Exception, failure: IrohRouteFailure) {
         if (error is IrohSecretVaultException) {
             // expected-silent: vault recovery is reported through the recovery UI, not a crash.
             quarantineRecovery(error.recoveryKind)
@@ -576,9 +576,11 @@ internal class IrohRoomOrchestration(
         // R54-A11: an unreadable route still ends the action on the current state, and nothing
         // restarts: the next foreground or Sync now binds again.
         val route = persistedRouteOrNull()
-        publish((route ?: service.state.value).copy(
-            status = IrohConnectionStatus.UNAVAILABLE,
-            message = message,
+        val settled = route ?: service.state.value
+        val shown = routeCardFailure(failure, settled)
+        publish(settled.copy(
+            status = if (shown == null) settled.status else IrohConnectionStatus.UNAVAILABLE,
+            failure = shown,
             transitioning = false,
         ))
         if (route != null && route.mode == ReplicationMode.IROH && route.conflict == null &&
@@ -586,11 +588,20 @@ internal class IrohRoomOrchestration(
         ) {
             if (!startUnlessIdentityRecoveryRequired()) return
             publish(service.state.value.copy(
-                message = message,
+                failure = shown,
                 transitioning = false,
             ))
         }
     }
+
+    // R55-AV06: a join that leaves no room on screen is reported by the invite field (AND-16:
+    // the join form shows its own failure while `roomId` is null), so the route card keeps the
+    // settled route's own status instead of a second, lasting copy of that failure.
+    private fun routeCardFailure(
+        failure: IrohRouteFailure,
+        settled: IrohNetworkState,
+    ): IrohRouteFailure? =
+        if (failure == IrohRouteFailure.ROOM_JOIN && settled.roomId == null) null else failure
 
     // The action's own failure is already reported, so a failed route read is reported here as a
     // second failure. A cancelled read still cancels the action.
@@ -680,7 +691,7 @@ internal class IrohRoomOrchestration(
     private fun publishSyncUnavailable() {
         publish(service.state.value.copy(
             status = IrohConnectionStatus.UNAVAILABLE,
-            message = "Iroh sync could not be completed. Try again.",
+            failure = IrohRouteFailure.PEER_SYNC,
             transitioning = false,
         ))
     }
@@ -753,7 +764,7 @@ internal class IrohRoomOrchestration(
         publish(service.state.value.copy(
             status = IrohConnectionStatus.STOPPED,
             invite = null,
-            message = null,
+            failure = null,
             transitioning = false,
             identityRecovery = null,
             recoveryAttemptFailed = false,
@@ -794,7 +805,7 @@ internal class IrohRoomOrchestration(
             status = IrohConnectionStatus.UNAVAILABLE,
             invite = null,
             endpointMark = null,
-            message = null,
+            failure = null,
             transitioning = transitioning,
             identityRecovery = kind,
             recoveryAttemptFailed = failed,

@@ -247,7 +247,7 @@ class R54A06CancelledTransitionTest {
         assertFalse("a cancelled action must not leave network actions disabled", state.transitioning)
         assertEquals(mode, state.mode)
         assertEquals(roomId, state.roomId)
-        assertNull(state.message)
+        assertNull(state.failure)
         assertNotEquals(IrohConnectionStatus.UNAVAILABLE, state.status)
     }
 

@@ -83,21 +83,21 @@ class IrohEndpointCrashReportingTest {
     }
 
     @Test
-    fun bindAndTicketFailureStatusesCarryBoundedText() = runTest {
-        // R54-A13: these Status events reach UI state, so they never carry the native error's text.
-        val bind = unavailableMessages(FailingBinding(RuntimeException(NativeErrorText)), true)
-        val ticket = unavailableMessages(
+    fun bindAndTicketFailureStatusesCarryTypedFailures() = runTest {
+        // R54-A13, R55-AV06: these Status events reach UI state, so they carry a typed reason, never text.
+        val bind = unavailableFailures(FailingBinding(RuntimeException(NativeErrorText)), true)
+        val ticket = unavailableFailures(
             TicketFailingBinding(IrohShutdownFailingEndpoint(), RuntimeException(NativeErrorText)),
             false,
         )
-        assertEquals(listOf("Iroh endpoint could not start"), bind.distinct())
-        assertEquals(listOf("Iroh endpoint ticket could not be created"), ticket.distinct())
+        assertEquals(listOf(IrohRouteFailure.ENDPOINT_START), bind.distinct())
+        assertEquals(listOf(IrohRouteFailure.ENDPOINT_TICKET), ticket.distinct())
     }
 
-    private suspend fun TestScope.unavailableMessages(
+    private suspend fun TestScope.unavailableFailures(
         binding: IrohEndpointBinding,
         startPeriodicSync: Boolean,
-    ): List<String?> {
+    ): List<IrohRouteFailure?> {
         val previous = CrashReporter.delegate
         CrashReporter.delegate = {}
         val events = mutableListOf<IrohEndpointEvent>()
@@ -118,7 +118,7 @@ class IrohEndpointCrashReportingTest {
         }
         return events.filterIsInstance<IrohEndpointEvent.Status>()
             .filter { it.status == IrohConnectionStatus.UNAVAILABLE }
-            .map { it.message }
+            .map { it.failure }
     }
 
     private class FailingBinding(private val failure: Exception) : IrohEndpointBinding {

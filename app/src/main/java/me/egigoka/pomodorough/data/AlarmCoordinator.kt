@@ -49,9 +49,17 @@ internal class AlarmCoordinator(
     private val notificationCanceller: CompletionNotificationCanceller,
     private val completionAlertPolicy: CompletionAlertPolicy,
     private val eventSink: AlarmCoordinatorEventSink,
+    private val endAnnouncementStore: CompletionAlertStore,
 ) {
     private val completionAlertLock = Any()
     @Volatile private var currentCompletionAlertTimerId = alertStore.load()
+
+    // R55-A02: the timer whose planned end was announced while trusted time
+    // was missing. The announcement shares the completion notification id.
+    // It is persisted, so a process restart in the same boot does not chime
+    // again for the same end, and it is withdrawn when that timer leaves the
+    // projection, so it never outlives a sign-out or a remote stop.
+    @Volatile private var currentEndAnnouncementTimerId = endAnnouncementStore.load()
 
     val completionAlertTimerId: String? get() = currentCompletionAlertTimerId
 
@@ -69,6 +77,7 @@ internal class AlarmCoordinator(
     fun cancelForAccountClear() {
         cancelAlarm()
         stopCompletionAlert(currentCompletionAlertTimerId)
+        withdrawEndAnnouncement(cancelNotification = true)
     }
 
     fun markCompletionAlert(timerId: String): AlarmTransition.CompletionAlert {
@@ -79,6 +88,8 @@ internal class AlarmCoordinator(
             } else {
                 currentCompletionAlertTimerId = timerId
                 emitCompletionAlert(timerId)
+                // The completion notification replaces the announcement in place.
+                withdrawEndAnnouncement(cancelNotification = false)
                 true
             }
         }
@@ -115,6 +126,40 @@ internal class AlarmCoordinator(
         return stopCompletionAlert(timerId)
     }
 
+    /** Returns true when this end was not announced before and the mark persisted. */
+    fun markEndAnnouncement(timerId: String): Boolean = synchronized(completionAlertLock) {
+        if (currentEndAnnouncementTimerId == timerId) return@synchronized false
+        if (!endAnnouncementStore.save(timerId)) {
+            emitPersistenceFailure(CompletionAlertPersistenceFailure.Save)
+            return@synchronized false
+        }
+        currentEndAnnouncementTimerId = timerId
+        true
+    }
+
+    // The announced end stays current while its timer is running, and while
+    // it is completed but no completion alert has replaced the announcement.
+    fun reconcileEndAnnouncement(timer: CanonicalTimer?) {
+        val timerId = currentEndAnnouncementTimerId ?: return
+        if (timer?.id == timerId && timer.status in AnnouncedEndStatuses) return
+        withdrawEndAnnouncement(cancelNotification = true)
+    }
+
+    // A failed clear keeps the mark, so no second chime follows, but the
+    // stale notification is still withdrawn. A tracked completion alert owns
+    // the shared notification id, so it is never cancelled here.
+    private fun withdrawEndAnnouncement(cancelNotification: Boolean) {
+        synchronized(completionAlertLock) {
+            if (currentEndAnnouncementTimerId == null) return
+            if (endAnnouncementStore.save(null)) {
+                currentEndAnnouncementTimerId = null
+            } else {
+                emitPersistenceFailure(CompletionAlertPersistenceFailure.Clear)
+            }
+        }
+        if (cancelNotification && currentCompletionAlertTimerId == null) notificationCanceller.cancel()
+    }
+
     private fun emitCompletionAlert(timerId: String?) {
         eventSink.emit(AlarmCoordinatorEvent.CompletionAlertChanged(timerId))
     }
@@ -123,6 +168,8 @@ internal class AlarmCoordinator(
         eventSink.emit(AlarmCoordinatorEvent.CompletionAlertPersistenceFailed(failure))
     }
 }
+
+private val AnnouncedEndStatuses = setOf(TimerStatus.Running, TimerStatus.Completed)
 
 internal class TimerAlarmSchedulerPort(
     private val scheduler: TimerAlarmScheduler,

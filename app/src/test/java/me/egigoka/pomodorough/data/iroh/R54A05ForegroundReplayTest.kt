@@ -51,7 +51,7 @@ class R54A05ForegroundReplayTest {
             assertEquals("the orchestration reports the start failure once", listOf<Throwable>(failure), reports)
             val state = harness.state.value
             assertEquals(IrohConnectionStatus.UNAVAILABLE, state.status)
-            assertEquals(RecoveryMessage, state.message)
+            assertEquals(RecoveryMessage, state.failure)
             assertFalse(state.transitioning)
             assertNull(state.identityRecovery)
         }
@@ -75,7 +75,7 @@ class R54A05ForegroundReplayTest {
             assertEquals(0, harness.stopCount)
             assertEquals(listOf<Throwable>(failure), reports)
             assertEquals(IrohConnectionStatus.LISTENING, harness.state.value.status)
-            assertNull(harness.state.value.message)
+            assertNull(harness.state.value.failure)
         }
     }
 
@@ -121,7 +121,7 @@ class R54A05ForegroundReplayTest {
     }
 
     private companion object {
-        const val RecoveryMessage = "Iroh sync could not be completed. Try again."
+        val RecoveryMessage = IrohRouteFailure.PEER_SYNC
         const val SettleMillis = 300L
     }
 }

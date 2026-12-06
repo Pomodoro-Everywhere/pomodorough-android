@@ -150,14 +150,14 @@ class IrohReplicationService internal constructor(
                 event.status,
                 event.roomId,
                 event.endpointMark ?: _state.value.endpointMark,
-                event.message,
+                event.failure,
             )
             is IrohEndpointEvent.RecoveryRequired -> {
                 _state.value = _state.value.copy(
                     status = IrohConnectionStatus.UNAVAILABLE,
                     roomId = event.roomId,
                     endpointMark = null,
-                    message = null,
+                    failure = null,
                     transitioning = false,
                     identityRecovery = event.kind,
                     recoveryAttemptFailed = false,
@@ -180,7 +180,7 @@ class IrohReplicationService internal constructor(
         when (event) {
             is IrohIncomingRpcEvent.Unavailable -> updateState(
                 IrohConnectionStatus.UNAVAILABLE,
-                message = event.message,
+                failure = event.failure,
             )
         }
     }
@@ -191,7 +191,7 @@ class IrohReplicationService internal constructor(
                 event.status,
                 event.roomId,
                 event.endpointMark ?: _state.value.endpointMark,
-                event.message,
+                event.failure,
             )
             is IrohPeerSyncEvent.Conflict -> {
                 updateState(IrohConnectionStatus.CONFLICT, event.roomId)
@@ -204,7 +204,7 @@ class IrohReplicationService internal constructor(
         status: IrohConnectionStatus,
         roomId: String? = lifecycle.session()?.context?.roomId,
         endpointMark: String? = _state.value.endpointMark,
-        message: String? = null,
+        failure: IrohRouteFailure? = null,
     ) {
         // expected-silent: snapshot failure keeps the last published state and
         // still publishes the new status event; storage errors surface through
@@ -220,7 +220,7 @@ class IrohReplicationService internal constructor(
             status = if (snapshot?.conflict != null) IrohConnectionStatus.CONFLICT else status,
             roomId = roomId,
             endpointMark = endpointMark,
-            message = message,
+            failure = failure,
             identityRecovery = _state.value.identityRecovery,
             recoveryAttemptFailed = _state.value.recoveryAttemptFailed,
         )

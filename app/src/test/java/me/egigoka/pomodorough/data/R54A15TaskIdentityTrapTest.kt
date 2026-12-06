@@ -25,7 +25,6 @@ import me.egigoka.pomodorough.data.local.LocalStateEntity
 import me.egigoka.pomodorough.data.local.PomodoroughDatabase
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -125,7 +124,7 @@ class R54A15TaskIdentityTrapTest {
         val cancellation = CancellationException("r54 a15 cancelled identity")
         identityCore = SharedCore(TrappingCoreModule.instance(), dispatchResultOverride = { throw cancellation })
 
-        assertSame(cancellation, runCatching { repo.addTask("r54 a15 task") }.exceptionOrNull())
+        assertCancellationReachedCaller(cancellation, runCatching { repo.addTask("r54 a15 task") }.exceptionOrNull())
         assertEquals("cancellation is not a core failure", emptyList<Throwable>(), reported.toList())
         assertEquals(before, durable())
     }

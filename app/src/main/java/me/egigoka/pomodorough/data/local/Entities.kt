@@ -296,6 +296,9 @@ data class IrohPeerEntity(
             value = ["roomId", "originDeviceId", "deviceSequence"],
             unique = true,
         ),
+        Index(
+            value = ["roomId", "hlcWallMs", "hlcCounter", "originDeviceId", "operationId"],
+        ),
     ],
     foreignKeys = [
         ForeignKey(
@@ -336,4 +339,57 @@ data class IrohConflictEntity(
     val localDigest: String,
     val receivedDigest: String,
     val detectedAtMs: Long,
+)
+
+/**
+ * R55-AV18: one Shared Core projection checkpoint for a signed-out queue.
+ *
+ * The pending tables keep every row for upload and bootstrap. This row names
+ * the rows that `checkpointBaseJson` already contains, so projections replay
+ * only the rest. Startup drops the row when a named row is missing or its
+ * content no longer matches `itemsSha256`.
+ */
+@Entity(tableName = "projection_checkpoint")
+data class ProjectionCheckpointEntity(
+    @PrimaryKey val id: Int = 0,
+    val sourceBaseJson: String,
+    val checkpointBaseJson: String,
+    val itemIdsJson: String,
+    val itemsSha256: String,
+)
+
+/**
+ * R55-AV26: one Shared Core projection checkpoint per Iroh room.
+ *
+ * Folded rows remain in `iroh_operations` for replication and bootstrap. This
+ * row caches the folded checkpoint base, canonical frontier, AV18 premise
+ * summaries, known tasks, and SHA-256 chain digest over folded rows so room
+ * projection replays only rows after the frontier.
+ */
+@Entity(
+    tableName = "iroh_room_checkpoints",
+    foreignKeys = [
+        ForeignKey(
+            entity = IrohRoomEntity::class,
+            parentColumns = ["roomId"],
+            childColumns = ["roomId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class IrohRoomCheckpointEntity(
+    @PrimaryKey val roomId: String,
+    val baseJson: String,
+    val frontierWallMs: Long,
+    val frontierCounter: Long,
+    val frontierDeviceId: String,
+    val frontierOperationId: String,
+    val latestFoldedOccurredAt: String?,
+    val foldedTimerIdsJson: String,
+    val keptIdsJson: String,
+    val knownTasksJson: String,
+    val foldedCount: Int,
+    val foldedChainDigest: String,
+    val sourceSelectedTaskId: String?,
+    val foldedSelectedTask: Boolean,
 )

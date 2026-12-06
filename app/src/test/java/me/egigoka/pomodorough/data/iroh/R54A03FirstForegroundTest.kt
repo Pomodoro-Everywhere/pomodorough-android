@@ -46,7 +46,7 @@ class R54A03FirstForegroundTest {
             assertEquals(2, harness.startCount)
             assertEquals(1, harness.syncCount)
             assertEquals(IrohConnectionStatus.LISTENING, harness.state.value.status)
-            assertNull(harness.state.value.message)
+            assertNull(harness.state.value.failure)
             assertTrue(reports.isEmpty())
         }
     }
@@ -71,7 +71,7 @@ class R54A03FirstForegroundTest {
             harness.startFailure = IOException("r54 a03 endpoint")
             harness.orchestration.onForeground()
             harness.await {
-                harness.startCount > 0 && (harness.state.value.message != null || uncaught.isNotEmpty())
+                harness.startCount > 0 && (harness.state.value.failure != null || uncaught.isNotEmpty())
             }
             // Serializes behind the launched foreground action.
             harness.orchestration.initialize()
@@ -92,7 +92,7 @@ class R54A03FirstForegroundTest {
             assertEquals(1, harness.startCount)
             assertEquals(0, harness.syncCount)
             assertEquals(1, harness.stopCount)
-            assertNull(harness.state.value.message)
+            assertNull(harness.state.value.failure)
             assertTrue(reports.isEmpty())
         }
     }
@@ -105,7 +105,7 @@ class R54A03FirstForegroundTest {
             assertSame(cancellation, runCatching { harness.orchestration.syncNow() }.exceptionOrNull())
             assertEquals(1, harness.startCount)
             assertEquals(0, harness.syncCount)
-            assertNull(harness.state.value.message)
+            assertNull(harness.state.value.failure)
             assertNotEquals(IrohConnectionStatus.UNAVAILABLE, harness.state.value.status)
             harness.startFailure = null
             harness.orchestration.syncNow()
@@ -194,7 +194,7 @@ class R54A03FirstForegroundTest {
     private fun assertSyncUnavailable(harness: IrohRoomOrchestrationHarness) {
         val state = harness.state.value
         assertEquals(IrohConnectionStatus.UNAVAILABLE, state.status)
-        assertEquals("Iroh sync could not be completed. Try again.", state.message)
+        assertEquals(IrohRouteFailure.PEER_SYNC, state.failure)
         assertFalse(state.transitioning)
         assertNull(state.identityRecovery)
         assertEquals(ReplicationMode.IROH, state.mode)

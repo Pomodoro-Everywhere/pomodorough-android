@@ -146,13 +146,13 @@ class IrohPeerSynchronizationTimeoutTest {
     }
 
     @Test
-    fun peerStorageFailurePublishesBoundedUnavailableText() = runTest {
+    fun peerStorageFailurePublishesTypedUnavailableFailure() = runTest {
         // R54-A13: the status reaches UI state, so it never carries the storage error's text.
         val fixture = PeerFixture {}
         fixture.peersFailure = IOException("peer table at /data/user/0/secret-path is corrupt")
         fixture.sync.syncNow()
         assertEquals(listOf(IrohConnectionStatus.UNAVAILABLE), fixture.statuses)
-        assertEquals(listOf("Saved Iroh peers could not be read"), fixture.messages)
+        assertEquals(listOf(IrohRouteFailure.SAVED_PEERS_READ), fixture.failures)
         assertTrue(fixture.attempts.isEmpty())
     }
 
@@ -259,7 +259,7 @@ private class PeerFixture(
     private var snapshotCalls = 0
     val attempts = mutableListOf<String>()
     val statuses = mutableListOf<IrohConnectionStatus>()
-    val messages = mutableListOf<String?>()
+    val failures = mutableListOf<IrohRouteFailure?>()
     private val endpoint = IrohSyncTestEndpoint()
     private val context = IrohServiceContext("room", ByteArray(32) { 42 }, "device", null)
     private val transport = IrohEndpointTransport()
@@ -276,7 +276,7 @@ private class PeerFixture(
         { event ->
             if (event is IrohPeerSyncEvent.Status) {
                 statuses += event.status
-                messages += event.message
+                failures += event.failure
             }
         },
         Random(1),

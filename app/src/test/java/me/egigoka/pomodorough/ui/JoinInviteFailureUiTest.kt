@@ -9,6 +9,7 @@ import me.egigoka.pomodorough.data.AppState
 import me.egigoka.pomodorough.data.AuthStatus
 import me.egigoka.pomodorough.data.iroh.IrohNetworkState
 import me.egigoka.pomodorough.data.iroh.ReplicationMode
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,6 +26,22 @@ class JoinInviteFailureUiTest {
     fun failedJoinShowsTheFailureUnderTheInvite() {
         render(joinInviteFailed = true)
         compose.onNodeWithText(string(R.string.room_invite_join_failed), useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun failureCopyCoversAValidInviteThatCouldNotConnect() = assertFailureCopyNamesBothCauses()
+
+    // The app ships no French catalog, so French resolves to the default `values` catalog.
+    @Test
+    @Config(qualifiers = "fr")
+    fun defaultCatalogFailureCopyCoversAValidInviteThatCouldNotConnect() = assertFailureCopyNamesBothCauses()
+
+    private fun assertFailureCopyNamesBothCauses() {
+        // R55-AV28AV29 VL2: a complete invite can fail at bind time, so the copy names both causes.
+        assertEquals(
+            "This invite did not open a room. Check the invite and your connection, then try again.",
+            string(R.string.room_invite_join_failed),
+        )
     }
 
     @Test

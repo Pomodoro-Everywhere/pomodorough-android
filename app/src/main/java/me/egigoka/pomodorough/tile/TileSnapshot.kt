@@ -32,6 +32,9 @@ internal data class TileSnapshot(
                     label = label,
                     subtitle = TileSubtitle.TimeLeft((timing.endsAtMs - nowMs).coerceAtLeast(0)),
                 )
+                // The tile keeps its zero countdown; the Core completes the timer.
+                is TimerSurfaceTiming.PlannedEndPassed ->
+                    TileSnapshot(TileActivation.Active, label, TileSubtitle.TimeLeft(0))
                 is TimerSurfaceTiming.Paused ->
                     TileSnapshot(TileActivation.Inactive, label, TileSubtitle.Paused(timing.remainingMs))
                 TimerSurfaceTiming.Idle -> TileSnapshot(TileActivation.Inactive, TileLabel.AppName, TileSubtitle.Ready)

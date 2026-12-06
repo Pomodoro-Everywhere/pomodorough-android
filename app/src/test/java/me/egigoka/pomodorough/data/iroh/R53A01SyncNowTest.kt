@@ -34,7 +34,7 @@ class R53A01SyncNowTest {
             assertEquals(starts + 2, harness.startCount)
             assertEquals(1, harness.syncCount)
             assertEquals(IrohConnectionStatus.LISTENING, harness.state.value.status)
-            assertNull(harness.state.value.message)
+            assertNull(harness.state.value.failure)
         }
     }
 
@@ -51,7 +51,7 @@ class R53A01SyncNowTest {
             harness.syncFailure = null
             harness.orchestration.syncNow()
             assertEquals(2, harness.syncCount)
-            assertNull(harness.state.value.message)
+            assertNull(harness.state.value.failure)
         }
     }
 
@@ -158,7 +158,7 @@ class R53A01SyncNowTest {
 
     private fun assertRecoverable(harness: IrohRoomOrchestrationHarness) {
         assertEquals(IrohConnectionStatus.UNAVAILABLE, harness.state.value.status)
-        assertEquals("Iroh sync could not be completed. Try again.", harness.state.value.message)
+        assertEquals(IrohRouteFailure.PEER_SYNC, harness.state.value.failure)
         assertEquals("retained-invite", harness.state.value.invite)
         assertFalse(harness.state.value.transitioning)
         assertEquals("room-test0001", harness.room?.roomId)

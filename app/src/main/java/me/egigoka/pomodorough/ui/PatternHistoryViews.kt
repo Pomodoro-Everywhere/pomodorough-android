@@ -85,7 +85,6 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.annotation.StringRes
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -273,7 +272,7 @@ internal fun PhaseCard(
     val minutes = settings.minutesFor(phase)
     val palette = phasePalette(phase)
     val selectedTextColor = contentColorForContainer(palette.container)
-    val durationDescription = pluralStringResource(R.plurals.minutes_long, minutes, minutes)
+    val durationDescription = catalogPluralStringResource(R.plurals.minutes_long, minutes, minutes)
     Surface(
         onClick = { onSelect(phase) },
         enabled = enabled,
@@ -370,7 +369,7 @@ internal fun PhaseDurationControls(
     selectedTextColor: Color,
     onChangeDuration: (String, Int) -> Unit,
 ) {
-    val durationDescription = pluralStringResource(R.plurals.minutes_long, minutes, minutes)
+    val durationDescription = catalogPluralStringResource(R.plurals.minutes_long, minutes, minutes)
     val canDecrease = enabled && canDecreaseDuration(minutes)
     StepButton("−", stringResource(R.string.decrease_phase_duration, phaseLabel(phase)), canDecrease) {
         onChangeDuration(phase, -1)
@@ -458,7 +457,7 @@ private fun completedFocusDescription(totals: List<CompletedFocusTotal>): String
         return stringResource(R.string.completed_focus_summary_no_completed_focus_sessions)
     }
     val parts = totals.map { total ->
-        pluralStringResource(
+        catalogPluralStringResource(
             R.plurals.summary_sessions,
             total.count,
             total.title,
@@ -478,7 +477,7 @@ private fun CompletedFocusContent(totals: List<CompletedFocusTotal>) {
         } else totals.forEach { total ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(total.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(stringResource(R.string.count_and_duration, total.count, formatTaskDuration(total.duration)))
+                Text(catalogStringResource(R.string.count_and_duration, total.count, formatTaskDuration(total.duration)))
             }
         }
     }
@@ -512,7 +511,7 @@ internal fun HistoryTitle(count: Int, @StringRes runLogLabel: Int, modifier: Mod
             shape = CircleShape,
         ) {
             // AND-09: the padded digits read as "zero three"; the badge speaks the arrival count.
-            val countDescription = pluralStringResource(R.plurals.arrivals_count, count, count)
+            val countDescription = catalogPluralStringResource(R.plurals.arrivals_count, count, count)
             Text(
                 count.toString().padStart(2, '0'),
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
@@ -607,7 +606,7 @@ private fun HistoryDetails(item: HistoryItem, taskTitle: String?, showPending: B
 private fun HistoryDuration(item: HistoryItem) {
     val elapsedMinutes = item.elapsedMinutes()
     val minutes = elapsedMinutes ?: (item.plannedDurationMs / 60_000).coerceAtLeast(1)
-    val duration = pluralStringResource(R.plurals.minutes_short, minutes.toInt(), minutes)
+    val duration = catalogPluralStringResource(R.plurals.minutes_short, minutes.toInt(), minutes)
     val planned = elapsedMinutes == null && showsPlannedDuration(item.status)
     Text(
         if (planned) stringResource(R.string.history_planned_duration, duration) else duration,

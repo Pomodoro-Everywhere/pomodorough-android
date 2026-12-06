@@ -12,6 +12,7 @@ import me.egigoka.pomodorough.data.local.PendingCommandEntity
 import me.egigoka.pomodorough.data.local.PendingDurationOperationEntity
 import me.egigoka.pomodorough.data.local.PendingSelectedTaskOperationEntity
 import me.egigoka.pomodorough.data.local.PendingTaskOperationEntity
+import me.egigoka.pomodorough.data.local.ProjectionCheckpointEntity
 import me.egigoka.pomodorough.data.local.TimerWorkspaceDao
 import me.egigoka.pomodorough.data.local.loadAutoStartOperationsBounded
 import me.egigoka.pomodorough.data.local.loadCommandsBounded
@@ -41,6 +42,8 @@ internal data class LocalInitializationData(
     val neverSent: CoreNeverSentProof,
     val bootstrapResolution: PendingBootstrapResolutionEntity?,
     val decoded: DecodedLocalJson,
+    // R55-AV18: the stored projection checkpoint row, still unchecked.
+    val projectionCheckpoint: ProjectionCheckpointEntity? = null,
 )
 
 internal class LocalDecodingException(
@@ -77,6 +80,7 @@ internal class TimerLocalInitializer(
         val durationEntities = read(queue) { workspace.loadDurationOperationsBounded() }
         val autoStartEntities = read(queue) { workspace.loadAutoStartOperationsBounded() }
         val selectedEntities = read(queue) { workspace.loadSelectedTaskOperationsBounded() }
+        val checkpoint = read(queue) { workspace.projectionCheckpoint() }
         val bootstrapResolution = read(LocalStorageReadStage.BootstrapResolution) {
             bootstrap.pendingBootstrapResolution()
         }
@@ -106,6 +110,7 @@ internal class TimerLocalInitializer(
             } catch (error: Exception) {
                 throw LocalDecodingException(local, error)
             },
+            projectionCheckpoint = checkpoint,
         )
     }
 

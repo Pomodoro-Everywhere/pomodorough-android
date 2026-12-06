@@ -125,16 +125,25 @@ private fun RowScope.TimerPanes(tabs: MainTabInputs) {
     }
 }
 
-// The pane height is the viewport the timer card sizes its dial for.
+// The pane height less its margins is the viewport the timer card sizes its
+// dial for. The margins sit inside the scroll container, so a pull that starts
+// anywhere in the pane, margins included, reaches pull to refresh (R55-AV32).
 @Composable
 private fun TimerPane(state: TimerHeroState, actions: TimerHeroActions) {
-    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        val viewportHeight = maxHeight
-        Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val viewportHeight = (maxHeight - TimerPaneVerticalMargin * 2).coerceAtLeast(0.dp)
+        Box(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = TimerPaneVerticalMargin),
+        ) {
             TimerPaneHero(state, actions, viewportHeight)
         }
     }
 }
+
+private val TimerPaneVerticalMargin = 8.dp
 
 @Composable
 private fun RowScope.PatternPanes(tabs: MainTabInputs) {

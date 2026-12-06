@@ -62,23 +62,19 @@ class PendingTaskDeletionLeftoverReplayTest {
     // neither ends silently. The second marker stands for one left by an earlier session.
     @Test
     fun committedReplayOfTwoMarkersCountsBothDeletedTasks() = runBlocking {
-        val workspace = workspace()
-        val first = workspace.startProcess()
-        val task = first.seedTask("Write report")
-        val earlier = first.seedTask("Read mail")
-        workspace.service.tasks[AccountA.id] = listOf(task, earlier)
-        first.requestTaskDeletion(task.id)
-        first.logout()
-        workspace.writeMarker(earlier.id, AccountA.id)
-        assertEquals(setOf(task.id, earlier.id), workspace.markerTaskIds(AccountA.id))
-
-        val repository = signInAgain(workspace)
-
-        assertEquals(emptyList<FocusTask>(), repository.state.value.tasks.filter { it.id in setOf(task.id, earlier.id) })
-        assertEquals(emptySet<String>(), workspace.markerTaskIds(AccountA.id))
         assertEquals(
             "Finished deleting 2 tasks you deleted on this device earlier.",
-            repository.state.value.notice,
+            replayOfTwoMarkers().state.value.notice,
+        )
+    }
+
+    // R55-AV29: an ar-EG system shows the English catalog, so the count keeps Latin digits.
+    @Test
+    @Config(qualifiers = "ar-rEG")
+    fun committedReplayOfTwoMarkersCountsInTheCatalogLanguage() = runBlocking {
+        assertEquals(
+            "Finished deleting 2 tasks you deleted on this device earlier.",
+            replayOfTwoMarkers().state.value.notice,
         )
     }
 
@@ -176,6 +172,24 @@ class PendingTaskDeletionLeftoverReplayTest {
         assertEquals(AuthStatus.SignedOut, blocked.state.value.authStatus)
         assertEquals("the reset keeps A's marker", setOf(task.id), workspace.markerTaskIds(AccountA.id))
         return workspace to task
+    }
+
+    private suspend fun replayOfTwoMarkers(): TimerRepository {
+        val workspace = workspace()
+        val first = workspace.startProcess()
+        val task = first.seedTask("Write report")
+        val earlier = first.seedTask("Read mail")
+        workspace.service.tasks[AccountA.id] = listOf(task, earlier)
+        first.requestTaskDeletion(task.id)
+        first.logout()
+        workspace.writeMarker(earlier.id, AccountA.id)
+        assertEquals(setOf(task.id, earlier.id), workspace.markerTaskIds(AccountA.id))
+
+        val repository = signInAgain(workspace)
+
+        assertEquals(emptyList<FocusTask>(), repository.state.value.tasks.filter { it.id in setOf(task.id, earlier.id) })
+        assertEquals(emptySet<String>(), workspace.markerTaskIds(AccountA.id))
+        return repository
     }
 
     private suspend fun signInAgain(workspace: PendingDeletionWorkspace): TimerRepository {

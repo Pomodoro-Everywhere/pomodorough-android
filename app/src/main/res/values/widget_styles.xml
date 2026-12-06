@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!--
+    R55-AV25: when the app process is cached or stopped, a font change reaches only the launcher,
+    which lays the last widget render out again at the new font. A toggle label that no longer
+    fits then ends in an ellipsis instead of wrapping into a second line the button cuts off.
+    Glance's button layout uses this style, which Glance leaves empty; its text style ends in an
+    ellipsis the same way. At render time the widget chooses an icon toggle when the label does
+    not fit, so a fresh render never shows the ellipsis. The override is private to Glance 1.1.1,
+    so a Glance update must keep glance_button.xml on this style (WidgetRenderTest checks it).
+    -->
+    <style name="Glance.AppWidget.Button" parent="" tools:ignore="PrivateResource">
+        <item name="android:ellipsize">end</item>
+    </style>
+</resources>

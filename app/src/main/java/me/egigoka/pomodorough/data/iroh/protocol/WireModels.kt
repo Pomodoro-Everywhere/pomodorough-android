@@ -6,6 +6,7 @@ import me.egigoka.pomodorough.data.DurationsMs
 import me.egigoka.pomodorough.data.FocusTask
 import me.egigoka.pomodorough.data.HistoryItem
 import me.egigoka.pomodorough.data.iroh.IrohIdentityRecoveryKind
+import me.egigoka.pomodorough.data.iroh.IrohRouteFailure
 
 enum class ReplicationMode { OFFLINE, IROH, CENTRALIZED }
 
@@ -28,7 +29,7 @@ data class IrohNetworkState(
     val peerCount: Int = 0,
     val operationCount: Int = 0,
     val endpointMark: String? = null,
-    val message: String? = null,
+    val failure: IrohRouteFailure? = null,
     val conflict: IrohConflictEvidence? = null,
     val transitioning: Boolean = false,
     val identityRecovery: IrohIdentityRecoveryKind? = null,

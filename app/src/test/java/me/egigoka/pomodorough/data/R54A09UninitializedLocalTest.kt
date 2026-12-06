@@ -10,7 +10,6 @@ import me.egigoka.pomodorough.data.iroh.protocol.ReplicationMode
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -91,7 +90,7 @@ class R54A09UninitializedLocalTest {
         var failure: Exception = cancellation
         val repo = harness.repositoryWithProjectionFailure { failure }
 
-        assertSame(cancellation, runCatching { repo.initialize() }.exceptionOrNull())
+        assertCancellationReachedCaller(cancellation, runCatching { repo.initialize() }.exceptionOrNull())
         assertEquals("a cancelled startup must not report", emptyList<String?>(), harness.reported.map { it.message })
 
         failure = IllegalStateException("r54 core runtime")

@@ -101,6 +101,10 @@ internal class RecordingCentralizedSyncDao : CentralizedSyncDao {
     override suspend fun upsertBootstrapResolution(resolution: PendingBootstrapResolutionEntity) =
         record("upsertBootstrapResolution", resolution)
     override suspend fun deleteBootstrapResolution() = record("deleteBootstrapResolution")
+    override suspend fun projectionCheckpoint(): ProjectionCheckpointEntity? = null
+    override suspend fun upsertProjectionCheckpoint(checkpoint: ProjectionCheckpointEntity) =
+        record("upsertProjectionCheckpoint", checkpoint)
+    override suspend fun deleteProjectionCheckpoint() = record("deleteProjectionCheckpoint")
     override suspend fun clearCommandNeverSent(ids: List<String>) = record("clearCommandNeverSent", ids)
     override suspend fun clearTaskNeverSent(ids: List<String>) = record("clearTaskNeverSent", ids)
     override suspend fun clearDurationNeverSent(ids: List<String>) = record("clearDurationNeverSent", ids)

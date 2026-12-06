@@ -4,6 +4,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import me.egigoka.pomodorough.crash.CrashReporter
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -25,7 +27,7 @@ class IrohOrchestrationCrashReportingTest {
             harness.await { harness.startCount > 0 }
             harness.await { reported.isNotEmpty() }
             assertEquals(1, reported.size)
-            assertTrue(harness.state.value.message?.isNotBlank() == true)
+            assertNotNull(harness.state.value.failure)
         } finally {
             CrashReporter.delegate = previous
             harness.orchestration.close()
@@ -242,7 +244,7 @@ class IrohOrchestrationCrashReportingTest {
     }
 
     @Test
-    fun rollbackDiscardOrdinaryFailureStillSurfacesJoinUnavailable() = runTest {
+    fun rollbackDiscardOrdinaryFailureStillSurfacesTheFailedJoin() = runTest {
         val reported = mutableListOf<Throwable>()
         val previous = CrashReporter.delegate
         CrashReporter.delegate = reported::add
@@ -253,7 +255,10 @@ class IrohOrchestrationCrashReportingTest {
             harness.startFailure = RuntimeException("join exploded")
             harness.discardInactiveFailure = RuntimeException("discard exploded")
             harness.orchestration.joinRoom(harness.invite())
-            assertEquals(IrohConnectionStatus.UNAVAILABLE, harness.state.value.status)
+            // R55-AV06: no room is left on screen, which is what makes the invite field report
+            // the failed join; the route card carries no second copy.
+            assertNull(harness.state.value.roomId)
+            assertNull(harness.state.value.failure)
             assertEquals(1, reported.size)
         } finally {
             CrashReporter.delegate = previous
@@ -329,7 +334,10 @@ class IrohOrchestrationCrashReportingTest {
             harness.orchestration.initialize()
             harness.prepareJoinedRoomFailure = RuntimeException("prepare exploded")
             harness.orchestration.joinRoom(harness.invite())
-            assertEquals(IrohConnectionStatus.UNAVAILABLE, harness.state.value.status)
+            // R55-AV06: no room is left on screen, which is what makes the invite field report
+            // the failed join; the route card carries no second copy.
+            assertNull(harness.state.value.roomId)
+            assertNull(harness.state.value.failure)
             assertEquals(1, reported.size)
         } finally {
             CrashReporter.delegate = previous

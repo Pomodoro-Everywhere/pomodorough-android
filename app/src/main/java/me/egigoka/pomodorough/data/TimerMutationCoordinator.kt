@@ -26,6 +26,8 @@ internal data class TimerMutationState(
     val knownTasks: Map<String, FocusTask>,
     val visibleTasks: List<FocusTask>,
     val selectedTaskId: String?,
+    // R55-AV18: a signed-out queue's projection checkpoint, or null.
+    val checkpoint: CheckpointedProjection? = null,
 )
 
 internal sealed interface TimerMutationTransition<out T> {
@@ -607,12 +609,14 @@ internal class TimerMutationCoordinator(
     // Projects every retained preference queue over the canonical base.
     // Timer commands stay out: Start never reads the projected timer, and
     // retained Start+Finish pairs must not replay into planning (R51-A01).
-    private fun retainedPreferenceIntent(state: TimerMutationState, now: Instant): CoreProjectionResult =
-        projectionDispatcher.apply(
-            base = state.projectionBase,
-            pending = corePending(state.local.deviceId, state.queues.copy(commands = emptyList())),
-            now = now,
-        )
+    private fun retainedPreferenceIntent(state: TimerMutationState, now: Instant): CoreProjectionResult {
+        val pending = corePending(state.local.deviceId, state.queues.copy(commands = emptyList()))
+        val apply = { base: CoreProjectionBase, items: CoreProjectionPending ->
+            projectionDispatcher.apply(base = base, pending = items, now = now)
+        }
+        return state.checkpoint?.project(state.projectionBase, pending, ProjectionCheckpoint.Scope.Preferences, apply)
+            ?: apply(state.projectionBase, pending)
+    }
 
     private fun reservedCommand(
         input: TimerCommandMutationInput,
@@ -847,11 +851,16 @@ internal class TimerMutationCoordinator(
         queues: PendingSyncQueues,
         now: Instant,
         pinnedSelectedTaskOperations: List<SelectedTaskOperation> = emptyList(),
-    ): CoreProjectionResult = projectionDispatcher.apply(
-        base = state.projectionBase,
-        pending = projectionPending(state, queues, pinnedSelectedTaskOperations),
-        now = now,
-    )
+    ): CoreProjectionResult {
+        val pending = projectionPending(state, queues, pinnedSelectedTaskOperations)
+        // R55-AV18: the checkpoint replaces its folded rows only when it
+        // covers this exact request; otherwise Core replays every row.
+        val apply = { base: CoreProjectionBase, items: CoreProjectionPending ->
+            projectionDispatcher.apply(base = base, pending = items, now = now)
+        }
+        return state.checkpoint?.project(state.projectionBase, pending, apply = apply)
+            ?: apply(state.projectionBase, pending)
+    }
 
     private fun projectionPending(
         state: TimerMutationState,

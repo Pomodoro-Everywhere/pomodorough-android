@@ -7,6 +7,7 @@ import me.egigoka.pomodorough.data.iroh.IrohRoomOrchestrationHarness
 import me.egigoka.pomodorough.data.iroh.ReplicationMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class IrohRoomOrchestrationNegativeIntegrationTest {
@@ -25,8 +26,10 @@ class IrohRoomOrchestrationNegativeIntegrationTest {
         assertEquals(1, harness.startCount)
         assertEquals(1, harness.stopCount)
         assertEquals(ReplicationMode.CENTRALIZED, harness.state.value.mode)
-        assertEquals(IrohConnectionStatus.UNAVAILABLE, harness.state.value.status)
-        assertEquals("Iroh room could not be joined", harness.state.value.message)
+        // R55-AV06: no room is left on screen, so the invite field reports the failed join and
+        // the route card keeps the persisted route's own status.
+        assertEquals(IrohConnectionStatus.STOPPED, harness.state.value.status)
+        assertNull(harness.state.value.failure)
         assertFalse(harness.state.value.transitioning)
     }
 }

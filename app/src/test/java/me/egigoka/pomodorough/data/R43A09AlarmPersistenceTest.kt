@@ -76,6 +76,7 @@ class R43A09AlarmPersistenceTest {
         notificationCanceller = CompletionNotificationCanceller { onNotificationCancel() },
         completionAlertPolicy = CompletionAlertPolicy(::shouldStopCompletionAlert),
         eventSink = AlarmCoordinatorEventSink(events::record),
+        endAnnouncementStore = CommitResultStore(null, commitSucceeds = true),
     )
 
     private object NoopScheduler : AlarmSchedulerPort {

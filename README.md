@@ -92,6 +92,12 @@ reporting and Session Replay start automatically on launch.
 - Never put a real DSN in `gradle.properties`. Pass it per build with
   `-PPOMODOROUGH_SENTRY_DSN=...`, the `POMODOROUGH_SENTRY_DSN` environment
   variable, or private `~/.gradle/gradle.properties`.
+- Tagged releases take the DSN from the `SENTRY_DSN` repository secret.
+  `release.yml` passes it by name to the called `ci.yml`, which declares it
+  under `workflow_call`. Before publication the release job runs
+  `scripts/verify_release_sentry_dsn.py`: when the secret is configured, the
+  APK and the AAB must each hold a DSN-shaped string, or the release stops.
+  The check prints counts only, never the DSN.
 
 ## Architecture
 

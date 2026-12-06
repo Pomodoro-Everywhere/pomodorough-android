@@ -43,11 +43,9 @@ class R54A14FailedJoinRouteTest {
             harness.settingsFailure = readFailure
             join.bind.complete(Unit)
             assertNull(join.outcome.await())
-            assertEquals(
-                "the failed room must not stay on screen",
-                beforeJoin.copy(status = IrohConnectionStatus.UNAVAILABLE, message = JoinFailure),
-                harness.state.value,
-            )
+            // R55-AV06: with no room on screen the invite field reports the failed join, so the
+            // route card shows the previous route unchanged.
+            assertEquals("the failed room must not stay on screen", beforeJoin, harness.state.value)
             assertEquals(listOf<Throwable>(bindFailure, readFailure), reports.toList())
         }
     }
@@ -63,7 +61,7 @@ class R54A14FailedJoinRouteTest {
             assertNull(join.outcome.await())
             assertJoinedRoute(harness.state.value)
             assertEquals(IrohConnectionStatus.UNAVAILABLE, harness.state.value.status)
-            assertEquals(JoinFailure, harness.state.value.message)
+            assertEquals(JoinFailure, harness.state.value.failure)
             assertEquals(listOf<Throwable>(bindFailure, readFailure), reports.toList())
             assertSyncNowBinds(harness, joinedRoomId)
         }
@@ -114,7 +112,7 @@ class R54A14FailedJoinRouteTest {
             harness.state.value = harness.state.value.copy(
                 status = IrohConnectionStatus.UNAVAILABLE,
                 endpointMark = null,
-                message = null,
+                failure = null,
                 transitioning = false,
                 identityRecovery = IrohIdentityRecoveryKind.ENDPOINT_CORRUPTED,
                 recoveryAttemptFailed = false,
@@ -221,6 +219,6 @@ class R54A14FailedJoinRouteTest {
 
     private companion object {
         const val RoomId = "room-test0001"
-        const val JoinFailure = "Iroh room could not be joined"
+        val JoinFailure = IrohRouteFailure.ROOM_JOIN
     }
 }

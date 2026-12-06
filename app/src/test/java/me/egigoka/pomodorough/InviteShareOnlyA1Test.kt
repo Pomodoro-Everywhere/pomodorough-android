@@ -11,10 +11,10 @@ class InviteShareOnlyA1Test {
     @Test
     fun shareContentPreservesExactInviteAndPlainTextContract() {
         val invite = "pomodorough1.exact-bearer-payload"
-        val content = irohInviteShareContent(invite, "Pomodorough Iroh room")
+        val content = irohInviteShareContent(invite, "Pomodorough room")
 
         assertEquals("text/plain", content.mimeType)
-        assertEquals("Pomodorough Iroh room", content.subject)
+        assertEquals("Pomodorough room", content.subject)
         assertEquals(invite, content.text)
     }
 

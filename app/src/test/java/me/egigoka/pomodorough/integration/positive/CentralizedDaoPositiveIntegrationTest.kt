@@ -26,6 +26,7 @@ class CentralizedDaoPositiveIntegrationTest {
 
         assertEquals(
             listOf(
+                "deleteProjectionCheckpoint",
                 "updateCommands", "updateTaskOperations", "updateDurationOperations",
                 "updateAutoStartOperations", "updateSelectedTaskOperations", "updateState",
                 "upsertBootstrapResolution",
@@ -75,7 +76,7 @@ class CentralizedDaoPositiveIntegrationTest {
             listOf(
                 "deleteAllCommands", "deleteAllTaskOperations", "deleteAllDurationOperations",
                 "deleteAllAutoStartOperations", "deleteAllSelectedTaskOperations",
-                "deleteBootstrapResolution", "updateState",
+                "deleteBootstrapResolution", "deleteProjectionCheckpoint", "updateState",
             ),
             dao.calls.map { it.name },
         )

@@ -1,6 +1,10 @@
 package me.egigoka.pomodorough.data
 
 import java.time.Instant
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import me.egigoka.pomodorough.core.SharedCore
 import me.egigoka.pomodorough.core.SharedCoreException
 import me.egigoka.pomodorough.domain.SettingsReducer
@@ -152,6 +156,36 @@ class CoreProjectionDispatcherTest {
                 pending = CoreProjectionPending(),
                 now = Instant.parse("2026-01-01T00:00:00Z"),
             )
+        }
+    }
+
+    // R55-AV18: a checkpoint may name only rows it was given, each once.
+    @Test
+    fun checkpointRejectsFoldedIdsThatWereNotPassedOrRepeat() {
+        val command = TimerCommand(
+            id = "command-1",
+            deviceSequence = 1,
+            timerId = "timer-1",
+            type = CommandType.Start,
+            phase = TimerPhase.Focus,
+            plannedDurationMs = 1_500_000,
+            occurredAt = "2026-01-01T00:00:00Z",
+            hlcWallMs = 1_767_225_600_001,
+            hlcCounter = 0,
+            observedElapsedMs = 0,
+        )
+        val pending = CoreProjectionPending(commands = listOf(DeviceOperation("device-1", command)))
+        val now = Instant.parse("2026-01-01T00:10:00Z")
+        dispatcher.checkpoint(CoreProjectionBase(), pending, now)
+        for (forged in listOf(listOf("ghost"), listOf("command-1", "command-1"))) {
+            val forging = CoreProjectionDispatcher { operation, input ->
+                val output = core.dispatch(operation, input).jsonObject
+                val folded = output.getValue("folded").jsonObject + ("commands" to JsonArray(forged.map(::JsonPrimitive)))
+                JsonObject(output + ("folded" to JsonObject(folded)))
+            }
+            assertThrows("$forged", CoreProjectionException.InvalidOutput::class.java) {
+                forging.checkpoint(CoreProjectionBase(), pending, now)
+            }
         }
     }
 }

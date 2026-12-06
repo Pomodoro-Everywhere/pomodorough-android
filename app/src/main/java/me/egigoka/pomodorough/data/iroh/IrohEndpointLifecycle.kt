@@ -39,7 +39,7 @@ internal sealed interface IrohEndpointEvent {
         val status: IrohConnectionStatus,
         val roomId: String? = null,
         val endpointMark: String? = null,
-        val message: String? = null,
+        val failure: IrohRouteFailure? = null,
     ) : IrohEndpointEvent
 
     data class RecoveryRequired(
@@ -189,7 +189,7 @@ internal class IrohEndpointLifecycle(
             onEvent(IrohEndpointEvent.Status(
                 IrohConnectionStatus.UNAVAILABLE,
                 nextContext.roomId,
-                message = "Iroh endpoint could not start",
+                failure = IrohRouteFailure.ENDPOINT_START,
             ))
             throw error
         }
@@ -212,7 +212,7 @@ internal class IrohEndpointLifecycle(
         onEvent(IrohEndpointEvent.Status(
             IrohConnectionStatus.UNAVAILABLE,
             nextContext.roomId,
-            message = "Iroh endpoint ticket could not be created",
+            failure = IrohRouteFailure.ENDPOINT_TICKET,
         ))
         throw error
     }

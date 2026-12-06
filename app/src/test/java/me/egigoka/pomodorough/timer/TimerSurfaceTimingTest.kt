@@ -40,12 +40,48 @@ class TimerSurfaceTimingTest {
         )
     }
 
+    // R55-AV11: past the planned end the timer is still running in stored state; the surface
+    // keeps the planned end instead of moving the end to now.
     @Test
-    fun expiredRunningTimerEndsNow() {
+    fun expiredRunningTimerReportsItsPlannedEndPassed() {
         val timer = timer(TimerStatus.Running, plannedMs = 60_000, elapsedAtAnchorMs = 0)
         val nowMs = anchorMs + 90_000
 
-        assertEquals(TimerSurfaceTiming.Running(endsAtMs = nowMs), TimerSurfaceTiming.from(timer, nowMs))
+        assertEquals(
+            TimerSurfaceTiming.PlannedEndPassed(plannedEndMs = anchorMs + 60_000),
+            TimerSurfaceTiming.from(timer, nowMs),
+        )
+    }
+
+    @Test
+    fun resumedTimerPlannedEndCountsTimeElapsedBeforeTheAnchor() {
+        val timer = timer(TimerStatus.Running, plannedMs = 1_500_000, elapsedAtAnchorMs = 300_000)
+
+        assertEquals(
+            TimerSurfaceTiming.PlannedEndPassed(plannedEndMs = anchorMs + 1_200_000),
+            TimerSurfaceTiming.from(timer, nowMs = anchorMs + 5_000_000),
+        )
+    }
+
+    @Test
+    fun plannedEndPassesExactlyAtTheEndAndNotAMillisecondBefore() {
+        val timer = timer(TimerStatus.Running, plannedMs = 60_000, elapsedAtAnchorMs = 0)
+
+        assertEquals(
+            TimerSurfaceTiming.Running(endsAtMs = anchorMs + 60_000),
+            TimerSurfaceTiming.from(timer, nowMs = anchorMs + 59_999),
+        )
+        assertEquals(
+            TimerSurfaceTiming.PlannedEndPassed(plannedEndMs = anchorMs + 60_000),
+            TimerSurfaceTiming.from(timer, nowMs = anchorMs + 60_000),
+        )
+    }
+
+    @Test
+    fun pausedTimerPastItsEndStaysPaused() {
+        val timer = timer(TimerStatus.Paused, plannedMs = 60_000, elapsedAtAnchorMs = 60_000)
+
+        assertEquals(TimerSurfaceTiming.Paused(remainingMs = 0), TimerSurfaceTiming.from(timer, anchorMs + 90_000))
     }
 
     @Test

@@ -1264,6 +1264,112 @@ class BoundedAdapterTests(unittest.TestCase):
             READINESS.health_sample(self.session(), HOME)
 
 
+FOCUSED_HOME = "  FocusedWindows:\n    displayId=0, name='a1 com.example.launcher/.Home'"
+# Exact FocusRequests record from hosted run 43330621287 (API 35, ar-XB), boot-ui1ajwls/011.stdout.
+HOSTED_NOT_VISIBLE = ("displayId=0, name='2159625 com.google.android.apps.nexuslauncher/"
+                      "com.google.android.apps.nexuslauncher.NexusLauncherActivity' result='NOT_VISIBLE'")
+FOCUS_RESULTS = ("OK", "NO_WINDOW", "NOT_FOCUSABLE", "NOT_VISIBLE", "")
+
+
+def focus_requests(snapshot, *records):
+    return snapshot.replace("  FocusRequests: <none>",
+                            "  FocusRequests:" + "".join(f"\n    {record}" for record in records))
+
+
+def home_request(result, display="0"):
+    return f"displayId={display}, name='a1 com.example.launcher/.Home' result='{result}'"
+
+
+class FocusRequestResultTests(unittest.TestCase):
+    """FocusResolver result names from frameworks/native FocusResolver.h (android-15.0.0_r1, android-16.0.0_r1)."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="android-readiness-test-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.device = FakeDevice(self.root)
+        self.environment = mock.patch.dict(os.environ, self.device.environment(), clear=True)
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+
+    def test_every_platform_result_parses_and_only_ok_grants_focus(self):
+        for api in ("35", "36"):
+            for result in FOCUS_RESULTS:
+                with self.subTest(api=api, result=result):
+                    snapshot = focus_requests(input_snapshot(api), home_request(result))
+                    expected = ("a1", "com.example.launcher/com.example.launcher.Home") if result == "OK" else None
+                    self.assertEqual(READINESS.input_focus(snapshot), expected)
+                    unfocused = snapshot.replace(FOCUSED_HOME, "  FocusedWindows: <none>")
+                    self.assertIsNone(READINESS.input_focus(unfocused))
+
+    def test_hosted_not_visible_launcher_record_is_not_ready_rather_than_malformed(self):
+        snapshot = focus_requests(INPUT, HOSTED_NOT_VISIBLE)
+        self.assertIsNone(READINESS.input_focus(snapshot.replace(FOCUSED_HOME, "  FocusedWindows: <none>")))
+        self.assertIsNone(READINESS.input_focus(snapshot))
+
+    def test_other_display_requests_do_not_gate_display_zero(self):
+        # 10 and 20 end in 0 and -1 is the invalid display id, so only an exact
+        # match on display 0 keeps them out of the gate.
+        for display in ("1", "10", "20", "-1"):
+            for result in FOCUS_RESULTS:
+                with self.subTest(display=display, result=result):
+                    snapshot = focus_requests(INPUT, home_request("OK"), home_request(result, display=display))
+                    self.assertEqual(READINESS.input_focus(snapshot)[0], "a1")
+                    waiting = focus_requests(INPUT, home_request("NOT_VISIBLE"), home_request("OK", display=display))
+                    self.assertIsNone(READINESS.input_focus(waiting))
+
+    def test_handoff_mismatch_fails_even_while_focus_request_waits(self):
+        # The handoff check runs before the FocusRequests gate, so a waiting
+        # request cannot turn a handoff that is bound elsewhere into a retry.
+        snapshot = focus_requests(focus_handoff_input(), home_request("NOT_VISIBLE"))
+        self.assertIsNone(READINESS.input_focus(snapshot, HOME))
+        mismatched = snapshot.replace("channelName='a1 ", "channelName='b2 ")
+        with self.assertRaisesRegex(READINESS.HealthFailure, "handoff connection does not match current HOME"):
+            READINESS.input_focus(mismatched, HOME)
+
+    def test_malformed_or_ambiguous_focus_requests_fail_closed(self):
+        records = (home_request("UNKNOWN"), home_request("not_visible"), home_request("OK NOT_VISIBLE"),
+                   home_request("OK").replace(" result='OK'", ""),
+                   home_request("OK").replace("result='OK'", "result=OK"),
+                   home_request("OK").replace("name='a1 com.example.launcher/.Home'", "name=''"),
+                   home_request("OK") + " extra", "displayId=x, name='a1' result='OK'")
+        for api in ("35", "36"):
+            for record in records:
+                with self.subTest(api=api, record=record), self.assertRaisesRegex(
+                        READINESS.HealthFailure, "Malformed FocusRequests record"):
+                    READINESS.input_focus(focus_requests(input_snapshot(api), record))
+            with self.subTest(api=api, record="duplicate"), self.assertRaisesRegex(
+                    READINESS.HealthFailure, "Duplicate FocusRequests"):
+                READINESS.input_focus(focus_requests(input_snapshot(api), home_request("OK"),
+                                                     home_request("NOT_VISIBLE")))
+
+    def test_waiting_focus_request_polls_until_launcher_becomes_focusable(self):
+        clock = Clock()
+        healthy_sample = READINESS.health_sample
+        waiting = focus_requests(INPUT, home_request("NOT_VISIBLE")).replace(FOCUSED_HOME, "  FocusedWindows: <none>")
+        granted = focus_requests(INPUT, home_request("OK"))
+
+        def sample(session, expected):
+            self.device.add(["shell", "dumpsys", "input"], waiting if clock.now < 40 else granted)
+            return healthy_sample(session, expected)
+
+        with mock.patch.object(READINESS, "time", clock), mock.patch.object(READINESS, "health_sample", side_effect=sample):
+            session = READINESS.DeviceSession(self.root / "evidence", "test", 600)
+            READINESS.wait_for_health(session, HOME, True)
+        observations = [json.loads(path.read_text())["healthy"] for path in sorted(session.directory.glob("sample-*.json"))]
+        self.assertEqual(observations, [False, False] + [True] * 5)
+        self.assertEqual(clock.now, 120)
+
+    def test_launcher_that_never_becomes_focusable_hits_deadline_not_malformed(self):
+        for focused in (FOCUSED_HOME, "  FocusedWindows: <none>"):
+            with self.subTest(focused=focused), mock.patch.object(READINESS, "time", Clock()):
+                self.device.add(["shell", "dumpsys", "input"],
+                                focus_requests(INPUT, home_request("NOT_VISIBLE")).replace(FOCUSED_HOME, focused))
+                session = READINESS.DeviceSession(self.root / f"evidence-{len(focused)}", "test", 600)
+                with self.assertRaisesRegex(READINESS.HealthFailure, "absolute deadline"):
+                    READINESS.wait_for_health(session, HOME, True)
+
+
 class ScratchProbeTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="android-scratch-test-")

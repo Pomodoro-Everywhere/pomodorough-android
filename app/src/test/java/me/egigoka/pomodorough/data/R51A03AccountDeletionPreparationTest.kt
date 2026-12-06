@@ -2,6 +2,7 @@ package me.egigoka.pomodorough.data
 
 import android.app.Application
 import android.content.Context
+import android.os.Looper
 import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
@@ -38,6 +39,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -433,9 +435,17 @@ class R51A03AccountDeletionPreparationTest {
 
     private fun deletionFailedNotice(): String = context.getString(R.string.account_deletion_failed_no_local_data_was_removed)
 
+    // The test body blocks the main thread in runBlocking. A view model action resumes on the
+    // main looper after its workspace work leaves the main thread (R55-AV13), so each poll runs
+    // the main looper's due messages as the app's main thread would.
+    private suspend fun letMainRunThenDelay() {
+        shadowOf(Looper.getMainLooper()).idle()
+        delay(10)
+    }
+
     private suspend fun awaitSignedIn(repo: TimerRepository) {
         val done = withTimeoutOrNull(5_000) {
-            while (repo.state.value.authStatus != AuthStatus.SignedIn) delay(10)
+            while (repo.state.value.authStatus != AuthStatus.SignedIn) letMainRunThenDelay()
             true
         }
         assertTrue("timed out waiting for sign-in", done == true)
@@ -443,7 +453,7 @@ class R51A03AccountDeletionPreparationTest {
 
     private suspend fun awaitNotice(repo: TimerRepository) {
         val done = withTimeoutOrNull(5_000) {
-            while (repo.state.value.notice == null) delay(10)
+            while (repo.state.value.notice == null) letMainRunThenDelay()
             true
         }
         assertTrue("timed out waiting for notice", done == true)
@@ -451,7 +461,7 @@ class R51A03AccountDeletionPreparationTest {
 
     private suspend fun awaitScrubbed(repo: TimerRepository, delegate: TimerDao) {
         val done = withTimeoutOrNull(5_000) {
-            while (delegate.localState()?.ownerUserId != null) delay(10)
+            while (delegate.localState()?.ownerUserId != null) letMainRunThenDelay()
             true
         }
         assertTrue("timed out waiting for scrub", done == true)
@@ -460,7 +470,7 @@ class R51A03AccountDeletionPreparationTest {
 
     private suspend fun awaitTask(repo: TimerRepository, title: String) {
         val done = withTimeoutOrNull(5_000) {
-            while (repo.state.value.tasks.none { it.title == title }) delay(10)
+            while (repo.state.value.tasks.none { it.title == title }) letMainRunThenDelay()
             true
         }
         assertTrue("timed out waiting for task", done == true)

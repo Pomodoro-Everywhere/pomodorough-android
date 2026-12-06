@@ -28,7 +28,7 @@ class IrohIncomingRpcHandlerCrashReportingTest {
         handler.acceptLoop(endpoint, 1L)
         testScheduler.advanceUntilIdle()
         assertEquals(
-            listOf(IrohIncomingRpcEvent.Unavailable("Iroh endpoint stopped accepting peers")),
+            listOf(IrohIncomingRpcEvent.Unavailable(IrohRouteFailure.PEER_ACCEPT_STOPPED)),
             events,
         )
     }

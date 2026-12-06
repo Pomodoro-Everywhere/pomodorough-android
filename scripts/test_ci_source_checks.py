@@ -21,6 +21,7 @@ COMMANDS = (
     "scripts/test_ci_source_checks.py scripts/test_release_runtime_abi.py "
     "scripts/test_emulator_startup_configuration.py scripts/test_android_emulator_lifecycle.py -v",
     "scripts/check_localization.py",
+    "-m unittest scripts/test_verify_release_sentry_dsn.py -v",
     "-m unittest scripts/test_android_readiness.py -v",
     "-m unittest discover -s scripts -p test_android_startup_phase.py -v",
     "-m unittest scripts/test_android_startup_diagnostics.py scripts/test_android_diagnostic_capture.py -v",

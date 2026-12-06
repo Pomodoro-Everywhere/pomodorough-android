@@ -190,13 +190,15 @@ fun PomodoroughTheme(
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(LocalPomodoroughDarkTheme provides darkTheme) {
-        MaterialExpressiveTheme(
-            colorScheme = if (darkTheme) darkColors else lightColors,
-            // Styles carry no colour: text takes the content colour of the
-            // surface it sits on, so one typography serves both themes.
-            typography = typography,
-            shapes = shapes,
-            content = content,
-        )
+        CatalogLayoutDirection {
+            MaterialExpressiveTheme(
+                colorScheme = if (darkTheme) darkColors else lightColors,
+                // Styles carry no colour: text takes the content colour of the
+                // surface it sits on, so one typography serves both themes.
+                typography = typography,
+                shapes = shapes,
+                content = content,
+            )
+        }
     }
 }

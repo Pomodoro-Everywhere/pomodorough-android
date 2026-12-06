@@ -261,7 +261,7 @@ class R51A04PortraitActionsTest {
                 LocalConfiguration provides config,
                 LocalLayoutDirection provides LayoutDirection.Rtl,
             ) {
-                MaterialTheme { Box(Modifier.width(widthDp.dp)) { LandscapeTimerActions(state, actionsWith()) } }
+                MaterialTheme { Box(Modifier.width(widthDp.dp)) { LandscapeTimerActions(state, actionsWith(), LandscapeTimerSpacing(10.dp)) } }
             }
         }
     }

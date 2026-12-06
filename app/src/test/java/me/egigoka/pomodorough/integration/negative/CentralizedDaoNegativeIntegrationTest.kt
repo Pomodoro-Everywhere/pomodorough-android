@@ -37,7 +37,8 @@ class CentralizedDaoNegativeIntegrationTest {
             listOf(
                 "deleteAllCommands", "insertCommands", "deleteAllTaskOperations",
                 "deleteAllDurationOperations", "deleteAllAutoStartOperations",
-                "deleteAllSelectedTaskOperations", "deleteBootstrapResolution", "updateState",
+                "deleteAllSelectedTaskOperations", "deleteBootstrapResolution",
+                "deleteProjectionCheckpoint", "updateState",
             ),
             dao.calls.map { it.name },
         )
@@ -56,7 +57,7 @@ class CentralizedDaoNegativeIntegrationTest {
         assertEquals(
             listOf(
                 "deleteAllCommands", "deleteAllTaskOperations", "deleteAllDurationOperations",
-                "deleteBootstrapResolution", "updateState",
+                "deleteBootstrapResolution", "deleteProjectionCheckpoint", "updateState",
             ),
             dao.calls.map { it.name },
         )

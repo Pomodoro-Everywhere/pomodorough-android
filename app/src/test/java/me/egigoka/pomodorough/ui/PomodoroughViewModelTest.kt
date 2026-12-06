@@ -12,6 +12,8 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import me.egigoka.pomodorough.crash.CrashReporter
+import me.egigoka.pomodorough.crash.CrashReportingRuntime
 import me.egigoka.pomodorough.data.AppState
 import me.egigoka.pomodorough.data.BootstrapStrategy
 import me.egigoka.pomodorough.data.CanonicalTimer
@@ -23,6 +25,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestWatcher
@@ -224,6 +227,118 @@ class PomodoroughViewModelTest {
             viewModel.onBackground()
             runCurrent()
         }
+
+    // R55-L02: a failed foreground alert records one bounded report that
+    // carries no timer id, task name or exception text.
+    @Test
+    fun tickerAlertFailureRecordsOneReportWithoutPrivateData() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val reports = recordCrashReports()
+            val repository = RecordingTimerRepository().apply {
+                finishExpiredResult = true
+                consumeError = IllegalStateException("alert failed for timer-1 task Write the quarterly report")
+            }
+            val viewModel = PomodoroughViewModel(repository) { true }
+            runCurrent()
+            repository.mutableState.value = AppState(timer = runningTimer())
+
+            viewModel.onForeground()
+            runCurrent()
+            advanceTimeBy(1_500)
+            runCurrent()
+
+            assertEquals(listOf("consumeCompletionAlert:timer-1"), repository.consumeCalls)
+            assertEquals(1, reports.size)
+            val report = reports.single()
+            assertTrue(report is CompletionAlertReport)
+            assertEquals(CompletionAlertFailure.Unexpected.reportMessage, report.message)
+            assertEquals(null, report.cause)
+            assertFalse(report.message.orEmpty().contains("timer-1"))
+            assertFalse(report.message.orEmpty().contains("quarterly"))
+            viewModel.onBackground()
+            runCurrent()
+        }
+
+    @Test
+    fun tickerAlertCancellationIsNotReported() = runTest(mainDispatcherRule.dispatcher) {
+        val reports = recordCrashReports()
+        val repository = RecordingTimerRepository().apply {
+            finishExpiredResult = true
+            consumeError = kotlinx.coroutines.CancellationException("ticker cancelled")
+        }
+        val viewModel = PomodoroughViewModel(repository) { true }
+        runCurrent()
+        repository.mutableState.value = AppState(timer = runningTimer())
+
+        viewModel.onForeground()
+        runCurrent()
+        advanceTimeBy(1_500)
+        runCurrent()
+
+        assertEquals(listOf("consumeCompletionAlert:timer-1"), repository.consumeCalls)
+        assertTrue("a cancellation is not a failure", reports.isEmpty())
+        viewModel.onBackground()
+        runCurrent()
+    }
+
+    @Test
+    fun completionAlertFailuresAreClassifiedAndBounded() {
+        val reports = recordCrashReports()
+
+        assertEquals(
+            CompletionAlertFailure.NotificationRefused,
+            handleCompletionAlertFailure(SecurityException("permission withdrawn")),
+        )
+        assertTrue("a refused post is expected and stays unreported", reports.isEmpty())
+        repeat(2) {
+            assertEquals(
+                CompletionAlertFailure.Unexpected,
+                handleCompletionAlertFailure(java.io.IOException("sound failed")),
+            )
+        }
+        assertEquals("one report per process", 1, reports.size)
+        val cancellation = kotlinx.coroutines.CancellationException("cancelled")
+        val thrown = runCatching { classifyCompletionAlertFailure(cancellation) }.exceptionOrNull()
+        assertSame(cancellation, thrown)
+    }
+
+    // R55-L02 L5: a failure while reporting is off is not reported and does
+    // not use up the once-per-process slot; after consent the next one is.
+    @Test
+    fun completionAlertReportSlotWaitsForConsent() {
+        val reports = recordCrashReports()
+        CrashReportingRuntime.reportingEnabled = false
+
+        handleCompletionAlertFailure(java.io.IOException("sound failed"))
+        assertTrue(reports.isEmpty())
+        CrashReportingRuntime.reportingEnabled = true
+        handleCompletionAlertFailure(java.io.IOException("sound failed"))
+
+        assertEquals("the first failure after consent is reported", 1, reports.size)
+        assertEquals(CompletionAlertFailure.Unexpected.reportMessage, reports.single().message)
+    }
+
+    private fun recordCrashReports(): MutableList<Throwable> {
+        val reports = mutableListOf<Throwable>()
+        val previousDelegate = CrashReporter.delegate
+        val previousEnabled = CrashReportingRuntime.reportingEnabled
+        CompletionAlertReporter.resetForTest()
+        CrashReporter.delegate = { reports += it }
+        CrashReportingRuntime.reportingEnabled = true
+        crashReporterRestore = {
+            CrashReporter.delegate = previousDelegate
+            CrashReportingRuntime.reportingEnabled = previousEnabled
+            CompletionAlertReporter.resetForTest()
+        }
+        return reports
+    }
+
+    private var crashReporterRestore: () -> Unit = {}
+
+    @After
+    fun restoreCrashReporter() {
+        crashReporterRestore()
+    }
 
     // AND-16: a join that leaves no room open marks the invite form as failed until the invite changes.
     @Test

@@ -1,5 +1,6 @@
 package me.egigoka.pomodorough.ui
 
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -7,6 +8,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.accessibility.disableAccessibilityChecks
 import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
@@ -17,7 +19,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -117,15 +119,18 @@ class PomodoroughScreenTest {
         composeRule.onNode(hasText("Arrivals") or hasContentDescription("Arrivals")).performClick()
         composeRule.onNodeWithText("Recent arrivals").assertExists()
         composeRule.onNodeWithText("Focus · queued").assertDoesNotExist()
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(3)
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodes(hasContentDescription("Focus, Completed", substring = true))
-                .fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithContentDescription(
-            "Focus, Completed",
-            substring = true,
-        ).assertExists()
+        val completedFocusRow = hasContentDescription("Focus, Completed", substring = true)
+        arrivalsRunLogList().performScrollToNode(completedFocusRow)
+        composeRule.onNode(completedFocusRow).assertExists()
+    }
+
+    // R55-AV32: the run log is the only list of a compact Arrivals tab (a
+    // short landscape window adds the rail list) and the trailing pane of an
+    // expanded one (an unfolded Fold or a tablet).
+    private fun arrivalsRunLogList(): SemanticsNodeInteraction {
+        val expanded = composeRule.onAllNodes(hasTestTag(TrailingPaneTag)).fetchSemanticsNodes().isNotEmpty()
+        if (expanded) return composeRule.onNodeWithTag(TrailingPaneTag)
+        return composeRule.onNode(hasScrollToIndexAction() and !hasTestTag(RailListTag))
     }
 
     @Test
@@ -414,7 +419,7 @@ class PomodoroughScreenTest {
 
         composeRule.onNode(hasText("Account") or hasContentDescription("Account")).performClick()
         composeRule.onNodeWithText("Open Network routes").performScrollTo().performClick()
-        composeRule.onNodeWithText("Iroh room").performClick()
+        composeRule.onNodeWithText("Room").performClick()
         assertEquals(ReplicationMode.IROH, selectedMode)
         composeRule.runOnIdle {
             network = IrohNetworkState(mode = ReplicationMode.OFFLINE)

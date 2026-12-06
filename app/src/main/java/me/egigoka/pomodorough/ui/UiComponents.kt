@@ -82,9 +82,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -109,10 +110,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
-import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -136,6 +133,8 @@ import me.egigoka.pomodorough.domain.elapsedMinutes
 import me.egigoka.pomodorough.domain.finishedEarly
 import me.egigoka.pomodorough.data.iroh.IrohConnectionStatus
 import me.egigoka.pomodorough.data.iroh.ReplicationMode
+import me.egigoka.pomodorough.locale.CatalogClock
+import me.egigoka.pomodorough.locale.CatalogLocale
 
 @Composable
 internal fun MessageCard(
@@ -190,6 +189,7 @@ internal fun NoticeCard(
     val description = stringResource(R.string.heads_up_message, message)
     val dismissLabel = stringResource(R.string.dismiss)
     val retryLabel = stringResource(R.string.retry)
+    val exposure = rememberNoticeCardExposure()
     MessageCard(
         title = stringResource(R.string.heads_up),
         message = message,
@@ -212,15 +212,21 @@ internal fun NoticeCard(
                     },
                 )
             }
-        },
+        }.onGloballyPositioned { exposure?.report(it) },
         onRetry = onRetry,
     )
 }
 
 // A notice that offers Retry stays until the user chooses Retry or Dismiss.
-// Every other notice goes away after the display time.
+// Every other notice goes away after the display time. The time runs only
+// while [shown]; when it turns false the time starts again (R55-AV14).
 @Composable
-internal fun AutoDismissNotice(notice: String?, onDismiss: () -> Unit, offersRetry: Boolean = false) {
+internal fun AutoDismissNotice(
+    notice: String?,
+    onDismiss: () -> Unit,
+    offersRetry: Boolean = false,
+    shown: Boolean = true,
+) {
     val accessibilityManager = LocalAccessibilityManager.current
     val timeoutMillis = accessibilityManager?.calculateRecommendedTimeoutMillis(
         originalTimeoutMillis = 7_000,
@@ -228,8 +234,8 @@ internal fun AutoDismissNotice(notice: String?, onDismiss: () -> Unit, offersRet
         containsText = true,
         containsControls = true,
     ) ?: 7_000
-    LaunchedEffect(notice, timeoutMillis, offersRetry) {
-        if (notice != null && !offersRetry) {
+    LaunchedEffect(notice, timeoutMillis, offersRetry, shown) {
+        if (notice != null && !offersRetry && shown) {
             delay(timeoutMillis)
             onDismiss()
         }
@@ -365,11 +371,11 @@ internal fun syncLabel(state: AppState): String {
         }
     }
     return when (state.syncStatus) {
-        SyncStatus.Offline -> if (state.pendingCount > 0) pluralStringResource(R.plurals.offline_queued, state.pendingCount, state.pendingCount) else stringResource(R.string.offline_local)
-        SyncStatus.Conflict -> if (state.pendingCount > 0) pluralStringResource(R.plurals.conflict_queued, state.pendingCount, state.pendingCount) else stringResource(R.string.conflict)
+        SyncStatus.Offline -> if (state.pendingCount > 0) catalogPluralStringResource(R.plurals.offline_queued, state.pendingCount, state.pendingCount) else stringResource(R.string.offline_local)
+        SyncStatus.Conflict -> if (state.pendingCount > 0) catalogPluralStringResource(R.plurals.conflict_queued, state.pendingCount, state.pendingCount) else stringResource(R.string.conflict)
         SyncStatus.Syncing -> stringResource(R.string.syncing)
-        SyncStatus.Retrying -> if (state.pendingCount > 0) pluralStringResource(R.plurals.retrying_queued, state.pendingCount, state.pendingCount) else stringResource(R.string.retrying_sync)
-        SyncStatus.Queued -> pluralStringResource(R.plurals.waiting_to_sync, state.pendingCount, state.pendingCount)
+        SyncStatus.Retrying -> if (state.pendingCount > 0) catalogPluralStringResource(R.plurals.retrying_queued, state.pendingCount, state.pendingCount) else stringResource(R.string.retrying_sync)
+        SyncStatus.Queued -> catalogPluralStringResource(R.plurals.waiting_to_sync, state.pendingCount, state.pendingCount)
         SyncStatus.Checking -> stringResource(R.string.checking_sync)
         SyncStatus.Synced -> stringResource(R.string.in_sync)
     }
@@ -415,6 +421,18 @@ internal fun resolutionWarning(strategy: BootstrapStrategy): String = when (stra
 // AND-31: secondary text on phase cards. Ink at 80% on Lavender is 4.99:1 and Cloud at 80% on
 // Violet is 8.07:1; the old 72% left Ink on Lavender at 4.21:1, under the 4.5:1 text minimum.
 internal const val SecondaryTextAlpha = 0.8f
+
+// R55-AV08: outlines of the outlined controls on a phase card, the task selector among them.
+// Ink at 70% on Lavender is 4.03:1, Cloud at 70% on Violet 6.54:1 and White at 70% on Violet
+// 7.42:1. The old 35% selector outline was 1.90:1 on Lavender and 2.74:1 on Violet, and the
+// 55% action outline 2.90:1 on Lavender, under the 3:1 a control boundary needs.
+internal const val ControlOutlineAlpha = 0.7f
+
+// R55-AV07, R55-AV08: a disabled outlined label keeps the content colour of its surface. The
+// Material default, onSurface at 38%, is Ink on the Ink landscape surface (1.00:1) and Ink on
+// the Violet focus card (1.12:1). At 60% Ink on Lavender is 3.23:1, Cloud on Violet 5.21:1
+// and Cloud on Ink 6.18:1.
+internal const val DisabledControlAlpha = 0.6f
 
 // AND-04: the chip colour follows the same route and account branches as syncLabel, so a
 // calm label such as "On device" never sits on the attention colour of a stale sync status.
@@ -465,12 +483,14 @@ internal fun timerTimeText(minutes: Long, seconds: Long, paused: Boolean, color:
     } else {
         1f
     }
+    // R55-AV29: the readout digits match the catalog language of the text around them.
+    val locale = CatalogLocale.of(LocalContext.current)
     return buildAnnotatedString {
-        append("%02d".format(minutes))
+        append(String.format(locale, "%02d", minutes))
         withStyle(SpanStyle(color = color.copy(alpha = blinkingAlpha))) {
             append(":")
         }
-        append("%02d".format(seconds))
+        append(String.format(locale, "%02d", seconds))
     }
 }
 
@@ -505,13 +525,13 @@ internal fun historyEpoch(item: HistoryItem): Long {
 @Composable
 internal fun formatTaskDuration(milliseconds: Long): String {
     val minutes = milliseconds / 60_000
-    if (minutes == 0L) return pluralStringResource(R.plurals.minutes_short, 0, 0)
+    if (minutes == 0L) return catalogPluralStringResource(R.plurals.minutes_short, 0, 0)
     val hours = minutes / 60
     val remainingMinutes = minutes % 60
     return when {
-        hours == 0L -> pluralStringResource(R.plurals.minutes_short, minutes.toInt(), minutes)
-        remainingMinutes == 0L -> pluralStringResource(R.plurals.hours_short, hours.toInt(), hours)
-        else -> stringResource(R.string.hours_minutes_short, hours, remainingMinutes)
+        hours == 0L -> catalogPluralStringResource(R.plurals.minutes_short, minutes.toInt(), minutes)
+        remainingMinutes == 0L -> catalogPluralStringResource(R.plurals.hours_short, hours.toInt(), hours)
+        else -> catalogStringResource(R.string.hours_minutes_short, hours, remainingMinutes)
     }
 }
 
@@ -519,8 +539,8 @@ internal fun formatTaskDuration(milliseconds: Long): String {
 // form, and a zero part is left out ("1 minute", not "1 minutes 0 seconds").
 @Composable
 internal fun spokenRemainingTime(minutes: Long, seconds: Long): String {
-    val minutesText = pluralStringResource(R.plurals.minutes_long, minutes.toInt(), minutes.toInt())
-    val secondsText = pluralStringResource(R.plurals.seconds_long, seconds.toInt(), seconds.toInt())
+    val minutesText = catalogPluralStringResource(R.plurals.minutes_long, minutes.toInt(), minutes.toInt())
+    val secondsText = catalogPluralStringResource(R.plurals.seconds_long, seconds.toInt(), seconds.toInt())
     return when {
         minutes == 0L -> secondsText
         seconds == 0L -> minutesText
@@ -530,7 +550,7 @@ internal fun spokenRemainingTime(minutes: Long, seconds: Long): String {
 
 @Composable
 internal fun taskSummaryDescription(summary: TaskDailySummary): String {
-    return pluralStringResource(
+    return catalogPluralStringResource(
         R.plurals.task_summary_accessibility,
         summary.finishedPomodoros,
         summary.task.title,
@@ -580,9 +600,10 @@ internal fun formatHistoryDate(item: HistoryItem): String {
     val value = item.completedAt ?: item.endedAt ?: return stringResource(R.string.time_not_recorded)
     // expected-silent: malformed timestamp falls back to the not-recorded
     // label; display formatting must never crash the history list.
-    return runCatching {
-        DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
-            .withLocale(Locale.getDefault())
-            .format(Instant.parse(value).atZone(ZoneId.systemDefault()))
-    }.getOrDefault(stringResource(R.string.time_not_recorded))
+    val epochMs = runCatching { Instant.parse(value).toEpochMilli() }.getOrNull()
+        ?: return stringResource(R.string.time_not_recorded)
+    // R55-AV29: the catalog language, not the system locale, with the system 12/24-hour choice.
+    // Reading LocalConfiguration recomposes the date when the locale changes.
+    LocalConfiguration.current
+    return CatalogClock.dateTime(LocalContext.current, epochMs)
 }

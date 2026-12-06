@@ -34,7 +34,7 @@ class LandscapeReadoutSizingTest {
         val root = roots.firstOrNull(File::isDirectory)
         assertNotNull("production source root", root)
         val hero = File(requireNotNull(root), "me/egigoka/pomodorough/ui/TimerHero.kt").readText()
-        assertTrue(hero.contains("landscapeReadoutFontSize(maxHeight, maxWidth)"))
+        assertTrue(hero.contains("landscapeReadoutFontSize(viewportHeight, maxWidth - inset * 2)"))
         assertTrue(hero.contains("BoxWithConstraints"))
         assertTrue(hero.contains("verticalScroll(rememberScrollState())"))
     }

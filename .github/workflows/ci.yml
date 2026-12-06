@@ -32,6 +32,12 @@ on:
         required: false
         type: boolean
         default: false
+    # A called workflow sees only the secrets its caller passes. Declare every
+    # secret this file reads here, and pass it from each calling job.
+    secrets:
+      SENTRY_DSN:
+        description: Sentry DSN baked into tagged release builds; empty disables Sentry
+        required: false
 
 permissions:
   contents: read
@@ -49,8 +55,8 @@ env:
   # component of SDK/emulator cache keys; bump it when GitHub refreshes the
   # ubuntu-24.04 image so stale SDK/system-image bytes cannot be reused.
   ANDROID_CACHE_REVISION: "1"
-  CORE_COMMIT: "a5275096659eb31fc1eeed8666a7a9914a9cfdd8"
-  CORE_SHA256: "d8d9cb553aa719bf1c7fe6ece1dc7fee28afc23ddeebc040e2a76d45938a8a75"
+  CORE_COMMIT: "7bd3d769e1b3c2c1bd40c3eccefc779c37a53f82"
+  CORE_SHA256: "9b5241e700f24ffb2c9f547753d37197865ec1469de36e5f2e0054520cbdc19f"
   TZ: Etc/UTC
 
 jobs:
@@ -120,6 +126,7 @@ jobs:
           python3 scripts/check_workflow_pins.py
           python3 -m unittest scripts/test_check_localization.py scripts/test_ci_workflow.py scripts/test_ci_source_checks.py scripts/test_release_runtime_abi.py scripts/test_emulator_startup_configuration.py scripts/test_android_emulator_lifecycle.py -v
           python3 scripts/check_localization.py
+          python3 -m unittest scripts/test_verify_release_sentry_dsn.py -v
 
       # These fixtures test source, not a device or matrix configuration.
       # Run once here; publication requires verify plus every connected cell.

@@ -1,5 +1,6 @@
 package me.egigoka.pomodorough.ui
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -83,7 +84,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -130,6 +130,7 @@ import me.egigoka.pomodorough.data.TimerStatus
 import me.egigoka.pomodorough.data.iroh.IrohConnectionStatus
 import me.egigoka.pomodorough.data.iroh.IrohIdentityRecoveryKind
 import me.egigoka.pomodorough.data.iroh.IrohNetworkState
+import me.egigoka.pomodorough.data.iroh.IrohRouteFailure
 import me.egigoka.pomodorough.data.iroh.ReplicationMode
 
 @Composable
@@ -407,7 +408,8 @@ private fun NetworkStatusCard(
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(networkStatusTitle(network.status), style = MaterialTheme.typography.titleLarge)
             Text(
-                network.message ?: networkStatusDescription(network.status),
+                network.failure?.let { stringResource(routeFailureDescription(it)) }
+                    ?: networkStatusDescription(network.status),
                 color = darkModeTextColor(Lavender),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -453,8 +455,8 @@ private fun NetworkRoomDetails(network: IrohNetworkState, roomId: String) {
     Text(
         stringResource(
             R.string.network_counts,
-            pluralStringResource(R.plurals.saved_peers, network.peerCount, network.peerCount),
-            pluralStringResource(R.plurals.durable_records, network.operationCount, network.operationCount),
+            catalogPluralStringResource(R.plurals.saved_peers, network.peerCount, network.peerCount),
+            catalogPluralStringResource(R.plurals.durable_records, network.operationCount, network.operationCount),
         ),
         style = MaterialTheme.typography.bodyMedium,
     )
@@ -653,4 +655,21 @@ internal fun networkStatusDescription(status: IrohConnectionStatus): String = wh
     IrohConnectionStatus.WAITING_FOR_PEERS -> stringResource(R.string.no_peer_is_online_local_changes_remain_durable)
     IrohConnectionStatus.CONFLICT -> stringResource(R.string.two_payloads_claim_one_immutable_operation_id_replication)
     IrohConnectionStatus.UNAVAILABLE -> stringResource(R.string.use_on_device_or_cloud_mode_while_this)
+}
+
+// R55-AV06: the route card names a failed route action in the user's language and never shows
+// the internal transport name.
+@StringRes
+internal fun routeFailureDescription(failure: IrohRouteFailure): Int = when (failure) {
+    IrohRouteFailure.ROUTE_CHANGE -> R.string.route_failure_route_change
+    IrohRouteFailure.ROOM_CREATE -> R.string.route_failure_room_create
+    IrohRouteFailure.ROOM_JOIN -> R.string.route_failure_room_join
+    IrohRouteFailure.ROOM_LEAVE -> R.string.route_failure_room_leave
+    IrohRouteFailure.INVITE_REFRESH -> R.string.route_failure_invite_refresh
+    IrohRouteFailure.SAVED_OPERATIONS_RECOVERY -> R.string.route_failure_saved_operations_recovery
+    IrohRouteFailure.ENDPOINT_START -> R.string.route_failure_endpoint_start
+    IrohRouteFailure.ENDPOINT_TICKET -> R.string.route_failure_endpoint_ticket
+    IrohRouteFailure.PEER_SYNC -> R.string.route_failure_peer_sync
+    IrohRouteFailure.SAVED_PEERS_READ -> R.string.route_failure_saved_peers_read
+    IrohRouteFailure.PEER_ACCEPT_STOPPED -> R.string.route_failure_peer_accept_stopped
 }

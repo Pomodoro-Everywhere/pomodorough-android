@@ -78,6 +78,12 @@ test "$app_signer" = "$test_signer"
 
 adb uninstall me.egigoka.pomodorough.test >/dev/null 2>&1 || true
 adb uninstall me.egigoka.pomodorough >/dev/null 2>&1 || true
+# R55-L04: neither `am start` nor `am instrument` gives the app process a CI
+# environment, so keep Sentry off through the property the app honours only on
+# an emulator. Set it before the app is installed, so no app process
+# can start without it.
+adb shell setprop debug.pomodorough.crash_reporting off
+test "$(adb shell getprop debug.pomodorough.crash_reporting | tr -d '\r')" = off
 adb install --no-incremental --abi "$runtime_abi" "$smoke_apk"
 adb install --no-incremental --abi "$runtime_abi" "$smoke_test_apk"
 verify_installed_release_abi "$runtime_abi" "$results_dir/installed-package.txt"

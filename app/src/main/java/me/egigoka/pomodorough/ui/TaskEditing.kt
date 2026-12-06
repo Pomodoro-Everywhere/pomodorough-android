@@ -36,7 +36,9 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import me.egigoka.pomodorough.R
 import me.egigoka.pomodorough.data.PendingTaskDeletion
 import me.egigoka.pomodorough.data.TaskDailySummary
@@ -136,12 +138,16 @@ internal fun TaskTitleEditor(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var draft by rememberSaveable { mutableStateOf(title) }
+    // R55-AV05: the whole title starts selected, as in the PWA and Desktop
+    // rename fields, so typing replaces it and a tap or arrow key places the caret.
+    var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(title, selection = TextRange(0, title.length)))
+    }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val commit = {
         keyboard?.hide()
-        val renamed = draft.trim()
+        val renamed = draft.text.trim()
         if (renamed.isEmpty() || renamed == title) onCancel() else onCommit(renamed)
     }
     BackHandler(onBack = onCancel)

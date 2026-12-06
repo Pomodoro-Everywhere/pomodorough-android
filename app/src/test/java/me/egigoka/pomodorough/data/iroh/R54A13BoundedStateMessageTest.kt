@@ -22,7 +22,7 @@ class R54A13BoundedStateMessageTest {
             startFailure = failure
             orchestration.refreshInvite()
         }
-        assertBoundedMessage(harness, "Iroh invite could not be refreshed", reported)
+        assertBoundedMessage(harness, IrohRouteFailure.INVITE_REFRESH, reported)
     }
 
     @Test
@@ -35,7 +35,7 @@ class R54A13BoundedStateMessageTest {
             captureLocalOperationsFailure = failure
             orchestration.initialize()
         }
-        assertBoundedMessage(harness, "Saved Iroh operations could not be recovered", reported)
+        assertBoundedMessage(harness, IrohRouteFailure.SAVED_OPERATIONS_RECOVERY, reported)
     }
 
     @Test
@@ -46,7 +46,7 @@ class R54A13BoundedStateMessageTest {
             startFailure = failure
             orchestration.createRoom("Bounded room")
         }
-        assertBoundedMessage(harness, "Iroh endpoint could not start", reported)
+        assertBoundedMessage(harness, IrohRouteFailure.ENDPOINT_START, reported)
     }
 
     @Test
@@ -58,7 +58,7 @@ class R54A13BoundedStateMessageTest {
         }
         assertEquals(ReplicationMode.CENTRALIZED, harness.state.value.mode)
         assertFalse(harness.state.value.transitioning)
-        assertBoundedMessage(harness, "Replication route could not be changed", reported)
+        assertBoundedMessage(harness, IrohRouteFailure.ROUTE_CHANGE, reported)
     }
 
     @Test
@@ -74,7 +74,7 @@ class R54A13BoundedStateMessageTest {
         assertEquals(2, harness.startCount)
         assertEquals(ReplicationMode.IROH, harness.state.value.mode)
         assertFalse(harness.state.value.transitioning)
-        assertBoundedMessage(harness, "Iroh room could not be left", reported)
+        assertBoundedMessage(harness, IrohRouteFailure.ROOM_LEAVE, reported)
     }
 
     private suspend fun IrohRoomOrchestrationHarness.reportingCrashes(
@@ -94,10 +94,10 @@ class R54A13BoundedStateMessageTest {
 
     private fun assertBoundedMessage(
         harness: IrohRoomOrchestrationHarness,
-        expected: String,
+        expected: IrohRouteFailure,
         reported: List<Throwable>,
     ) {
-        assertEquals(expected, harness.state.value.message)
+        assertEquals(expected, harness.state.value.failure)
         assertSame(failure, reported.single())
     }
 }

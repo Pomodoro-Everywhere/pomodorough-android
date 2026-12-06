@@ -1,9 +1,8 @@
 package me.egigoka.pomodorough.widget
 
 import android.content.Context
-import android.text.format.DateFormat
-import java.util.Date
 import me.egigoka.pomodorough.R
+import me.egigoka.pomodorough.locale.CatalogClock
 import me.egigoka.pomodorough.timer.TimerSurfaceTiming
 import me.egigoka.pomodorough.timer.phaseName
 
@@ -17,10 +16,12 @@ internal object WidgetText {
     fun status(
         context: Context,
         timing: TimerSurfaceTiming,
-        wallClock: (Long) -> String = { DateFormat.getTimeFormat(context).format(Date(it)) },
+        wallClock: (Long) -> String = { CatalogClock.time(context, it) },
     ): String = when (timing) {
         is TimerSurfaceTiming.Running ->
             context.getString(R.string.widget_status_ends_at, wallClock(timing.endsAtMs))
+        is TimerSurfaceTiming.PlannedEndPassed ->
+            context.getString(R.string.widget_status_end_passed, wallClock(timing.plannedEndMs))
         is TimerSurfaceTiming.Paused -> context.getString(
             R.string.widget_status_paused,
             TimerSurfaceTiming.formatClock(timing.remainingMs),
@@ -30,6 +31,7 @@ internal object WidgetText {
 
     fun toggleLabel(context: Context, timing: TimerSurfaceTiming): String = when (timing) {
         is TimerSurfaceTiming.Running -> context.getString(R.string.pause)
+        is TimerSurfaceTiming.PlannedEndPassed -> context.getString(R.string.widget_open)
         is TimerSurfaceTiming.Paused -> context.getString(R.string.resume)
         TimerSurfaceTiming.Idle -> context.getString(R.string.widget_start)
     }

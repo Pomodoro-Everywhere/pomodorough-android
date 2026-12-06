@@ -20,6 +20,7 @@ internal data class DeviceOperation<T>(
     val value: T,
 )
 
+@Serializable
 internal data class CoreProjectionBase(
     val canonicalTimer: CanonicalTimer? = null,
     val history: List<HistoryItem> = emptyList(),
@@ -108,6 +109,22 @@ internal data class CoreProjectionResult(
     }
 }
 
+/** R55-AV18: the IDs `projection.checkpoint.v1` folded into its checkpoint. */
+@Serializable
+internal data class CoreCheckpointFoldedIds(
+    val commands: List<String>,
+    val taskOperations: List<String>,
+    val durationOperations: List<String>,
+    val autoStartOperations: List<String>,
+    val selectedTaskOperations: List<String>,
+)
+
+@Serializable
+internal data class CoreCheckpointResult(
+    val checkpoint: CoreProjectionBase,
+    val folded: CoreCheckpointFoldedIds,
+)
+
 internal sealed class CoreProjectionException(message: String, cause: Throwable? = null) :
     Exception(message, cause) {
     class InvalidInput(message: String, cause: Throwable? = null) :
@@ -128,8 +145,14 @@ internal class CoreProjectionDispatcher(
         pending: CoreProjectionPending,
         now: Instant,
     ): CoreProjectionResult {
+        val useDelta = CoreHistoryDelta.canUseDelta(base, pending)
+        val partitioned = if (useDelta) CoreHistoryDelta.partition(base, pending) else null
         val input = try {
-            projectionInput(base, pending, now)
+            if (partitioned != null) {
+                projectionInput(base, pending, now, historyField = "relevantHistory", history = partitioned.relevant)
+            } else {
+                projectionInput(base, pending, now)
+            }
         } catch (error: CancellationException) {
             // A69 guard-first (A60 pattern): pure serialize, non-suspend
             // caller, so cancel cannot arise today; rethrow keeps convention.
@@ -137,9 +160,15 @@ internal class CoreProjectionDispatcher(
         } catch (error: Exception) {
             throw CoreProjectionException.InvalidInput("Could not serialize Shared Core projection", error)
         }
-        val output = dispatch(ProjectionOperation, wireJson.encodeToString(input))
+        val operation = if (partitioned != null) ProjectionDeltaOperation else ProjectionOperation
+        val output = dispatch(operation, wireJson.encodeToString(input))
         val result = try {
-            strictJson.decodeFromJsonElement(CoreProjectionResult.serializer(), output)
+            if (partitioned != null) {
+                val delta = strictJson.decodeFromJsonElement(CoreProjectionDeltaResult.serializer(), output)
+                toProjectionResult(delta, CoreHistoryDelta.merge(base.history, partitioned, delta.historyDelta))
+            } else {
+                strictJson.decodeFromJsonElement(CoreProjectionResult.serializer(), output)
+            }
         } catch (error: CancellationException) {
             // A69 guard-first (A60 pattern): pure decode, non-suspend caller,
             // so cancel cannot arise today; rethrow keeps the convention.
@@ -151,18 +180,141 @@ internal class CoreProjectionDispatcher(
         return result
     }
 
+    internal fun applyFull(
+        base: CoreProjectionBase,
+        pending: CoreProjectionPending,
+        now: Instant,
+    ): CoreProjectionResult {
+        val input = serializeInput("projection") { projectionInput(base, pending, now) }
+        val output = dispatch(ProjectionOperation, wireJson.encodeToString(input))
+        val result = decodeOutput("projection") {
+            strictJson.decodeFromJsonElement(CoreProjectionResult.serializer(), output)
+        }
+        validateResult(result, pending)
+        return result
+    }
+
+    // R55-AV27: sends only relevantHistory to Core and merges historyDelta over untouched base rows.
+    internal fun applyProjectionDelta(
+        base: CoreProjectionBase,
+        pending: CoreProjectionPending,
+        now: Instant,
+    ): CoreProjectionResult {
+        val partitioned = CoreHistoryDelta.partition(base, pending)
+        val input = serializeInput("projection") {
+            projectionInput(base, pending, now, historyField = "relevantHistory", history = partitioned.relevant)
+        }
+        val output = dispatch(ProjectionDeltaOperation, wireJson.encodeToString(input))
+        val delta = decodeOutput("projection") {
+            strictJson.decodeFromJsonElement(CoreProjectionDeltaResult.serializer(), output)
+        }
+        val result = toProjectionResult(delta, CoreHistoryDelta.merge(base.history, partitioned, delta.historyDelta))
+        validateResult(result, pending)
+        return result
+    }
+
+    private fun toProjectionResult(
+        delta: CoreProjectionDeltaResult,
+        mergedHistory: List<HistoryItem>,
+    ) = CoreProjectionResult(
+        canonicalTimer = delta.canonicalTimer,
+        history = mergedHistory,
+        tasks = delta.tasks,
+        durationsMs = delta.durationsMs,
+        autoStartBreaks = delta.autoStartBreaks,
+        selectedTaskId = delta.selectedTaskId,
+        timerOutcomes = delta.timerOutcomes,
+        winningOperationIds = delta.winningOperationIds,
+    )
+
+    // R55-AV18 / R55-AV27: folds pending rows into a checkpoint base using delta when rename-free.
+    fun checkpoint(
+        base: CoreProjectionBase,
+        pending: CoreProjectionPending,
+        now: Instant,
+    ): CoreCheckpointResult = if (CoreHistoryDelta.canUseDelta(base, pending)) {
+        checkpointProjectionDelta(base, pending, now)
+    } else {
+        checkpointFull(base, pending, now)
+    }
+
+    internal fun checkpointFull(
+        base: CoreProjectionBase,
+        pending: CoreProjectionPending,
+        now: Instant,
+    ): CoreCheckpointResult {
+        val input = serializeInput("checkpoint") { projectionInput(base, pending, now) }
+        val output = dispatch(CheckpointOperation, wireJson.encodeToString(input))
+        val result = decodeOutput("checkpoint") {
+            strictJson.decodeFromJsonElement(CoreCheckpointResult.serializer(), output)
+        }
+        validateCheckpoint(result, pending)
+        return result
+    }
+
+    internal fun checkpointProjectionDelta(
+        base: CoreProjectionBase,
+        pending: CoreProjectionPending,
+        now: Instant,
+    ): CoreCheckpointResult {
+        val partitioned = CoreHistoryDelta.partition(base, pending)
+        val input = serializeInput("checkpoint") {
+            projectionInput(base, pending, now, historyField = "relevantHistory", history = partitioned.relevant)
+        }
+        val output = dispatch(CheckpointDeltaOperation, wireJson.encodeToString(input))
+        val delta = decodeOutput("checkpoint") {
+            strictJson.decodeFromJsonElement(CoreCheckpointDeltaResult.serializer(), output)
+        }
+        val mergedHistory = CoreHistoryDelta.merge(base.history, partitioned, delta.historyDelta)
+        val result = CoreCheckpointResult(
+            checkpoint = CoreProjectionBase(
+                canonicalTimer = delta.checkpoint.canonicalTimer,
+                history = mergedHistory,
+                tasks = delta.checkpoint.tasks,
+                durationsMs = delta.checkpoint.durationsMs,
+                autoStartBreaks = delta.checkpoint.autoStartBreaks,
+                selectedTaskId = delta.checkpoint.selectedTaskId,
+            ),
+            folded = delta.folded,
+        )
+        validateCheckpoint(result, pending)
+        return result
+    }
+
+    private inline fun serializeInput(label: String, build: () -> JsonObject): JsonObject = try {
+        build()
+    } catch (error: CancellationException) {
+        // A69 guard-first (A60 pattern): pure serialize, non-suspend
+        // caller, so cancel cannot arise today; rethrow keeps convention.
+        throw error
+    } catch (error: Exception) {
+        throw CoreProjectionException.InvalidInput("Could not serialize Shared Core $label", error)
+    }
+
+    private inline fun <T> decodeOutput(label: String, decode: () -> T): T = try {
+        decode()
+    } catch (error: CancellationException) {
+        // A69 guard-first (A60 pattern): pure decode, non-suspend caller,
+        // so cancel cannot arise today; rethrow keeps the convention.
+        throw error
+    } catch (error: Exception) {
+        throw CoreProjectionException.InvalidOutput("Could not decode Shared Core $label", error)
+    }
+
     private fun projectionInput(
         base: CoreProjectionBase,
         pending: CoreProjectionPending,
         now: Instant,
+        historyField: String = "history",
+        history: List<HistoryItem> = base.history,
     ): JsonObject {
         val coreTimer = base.canonicalTimer?.takeUnless { timer ->
-            base.history.any { it.timerId == timer.id }
+            history.any { it.timerId == timer.id }
         }
         return buildJsonObject {
             put("base", buildJsonObject {
                 put("canonicalTimer", coreTimer?.let(wireJson::encodeToJsonElement) ?: JsonNull)
-                put("history", wireJson.encodeToJsonElement(base.history))
+                put(historyField, wireJson.encodeToJsonElement(history))
                 put("tasks", wireJson.encodeToJsonElement(base.tasks))
                 put("durationsMs", buildJsonObject {
                     put(TimerPhase.Focus, base.durationsMs.focus)
@@ -203,28 +355,55 @@ internal class CoreProjectionDispatcher(
     }
 
     private fun validateResult(result: CoreProjectionResult, pending: CoreProjectionPending) {
-        validateTimer(result.canonicalTimer)
-        if (result.history.map(HistoryItem::id).toSet().size != result.history.size ||
-            result.history.map(HistoryItem::timerId).toSet().size != result.history.size ||
-            result.history.any { !validHistory(it) }
-        ) throw CoreProjectionException.InvalidOutput("Shared Core returned invalid history")
-        if (result.tasks.map(FocusTask::id).toSet().size != result.tasks.size ||
-            result.tasks.any { it.id.isBlank() || it.title.isBlank() || it.title.toByteArray(StandardCharsets.UTF_8).size > 512 }
-        ) throw CoreProjectionException.InvalidOutput("Shared Core returned invalid tasks")
-        if (!validDuration(result.durationsMs.focus) ||
-            !validDuration(result.durationsMs.shortBreak) ||
-            !validDuration(result.durationsMs.longBreak)
-        ) throw CoreProjectionException.InvalidOutput("Shared Core returned invalid durations")
-        if (result.selectedTaskId != null && result.tasks.none { it.id == result.selectedTaskId }) {
-            throw CoreProjectionException.InvalidOutput("Shared Core selected unavailable task")
-        }
-
+        validateState(
+            CoreProjectionBase(
+                result.canonicalTimer,
+                result.history,
+                result.tasks,
+                result.durationsMs,
+                result.autoStartBreaks,
+                result.selectedTaskId,
+            ),
+        )
         val commandIds = pending.commands.map { it.value.id }
         if (commandIds.toSet().size != commandIds.size || result.timerOutcomes.keys != commandIds.toSet() ||
             result.timerOutcomes.values.any { it.outcome !in OutcomeValues }
         ) throw CoreProjectionException.InvalidOutput("Shared Core returned invalid timer outcomes")
         validateWinners(result, pending)
     }
+
+    private fun validateState(state: CoreProjectionBase) {
+        validateTimer(state.canonicalTimer)
+        if (state.history.map(HistoryItem::id).toSet().size != state.history.size ||
+            state.history.map(HistoryItem::timerId).toSet().size != state.history.size ||
+            state.history.any { !validHistory(it) }
+        ) throw CoreProjectionException.InvalidOutput("Shared Core returned invalid history")
+        if (state.tasks.map(FocusTask::id).toSet().size != state.tasks.size ||
+            state.tasks.any { it.id.isBlank() || it.title.isBlank() || it.title.toByteArray(StandardCharsets.UTF_8).size > 512 }
+        ) throw CoreProjectionException.InvalidOutput("Shared Core returned invalid tasks")
+        if (!validDuration(state.durationsMs.focus) ||
+            !validDuration(state.durationsMs.shortBreak) ||
+            !validDuration(state.durationsMs.longBreak)
+        ) throw CoreProjectionException.InvalidOutput("Shared Core returned invalid durations")
+        if (state.selectedTaskId != null && state.tasks.none { it.id == state.selectedTaskId }) {
+            throw CoreProjectionException.InvalidOutput("Shared Core selected unavailable task")
+        }
+    }
+
+    // Folded IDs must be unique and name only items this call passed.
+    private fun validateCheckpoint(result: CoreCheckpointResult, pending: CoreProjectionPending) {
+        validateState(result.checkpoint)
+        val folded = result.folded
+        val valid = foldedSubset(folded.commands, pending.commands.map { it.value.id }) &&
+            foldedSubset(folded.taskOperations, pending.taskOperations.map { it.value.id }) &&
+            foldedSubset(folded.durationOperations, pending.durationOperations.map { it.value.id }) &&
+            foldedSubset(folded.autoStartOperations, pending.autoStartOperations.map { it.value.id }) &&
+            foldedSubset(folded.selectedTaskOperations, pending.selectedTaskOperations.map { it.value.id })
+        if (!valid) throw CoreProjectionException.InvalidOutput("Shared Core returned invalid checkpoint IDs")
+    }
+
+    private fun foldedSubset(folded: List<String>, passed: List<String>): Boolean =
+        folded.toSet().size == folded.size && passed.containsAll(folded)
 
     private fun validateWinners(result: CoreProjectionResult, pending: CoreProjectionPending) {
         val taskGroups = pending.taskOperations.groupBy { it.value.taskId }
@@ -277,10 +456,19 @@ internal class CoreProjectionDispatcher(
 
     private fun validDuration(value: Long): Boolean = value in CoreMinDurationMs..CoreMaxDurationMs
 
-    private companion object {
+    internal companion object {
         const val ProjectionOperation = "projection.apply.v2"
+        const val ProjectionDeltaOperation = "projection.applyDelta.v1"
+        const val CheckpointOperation = "projection.checkpoint.v1"
+        const val CheckpointDeltaOperation = "projection.checkpointDelta.v1"
         const val CoreMinDurationMs = 60_000L
         const val CoreMaxDurationMs = 14_400_000L
+
+        fun isProjectionOperation(operation: String): Boolean =
+            operation == ProjectionOperation || operation == ProjectionDeltaOperation
+
+        fun isCheckpointOperation(operation: String): Boolean =
+            operation == CheckpointOperation || operation == CheckpointDeltaOperation
         val OutcomeValues = setOf("applied", "ignored", "rejected")
         val TimerStatuses = setOf(
             TimerStatus.Running,

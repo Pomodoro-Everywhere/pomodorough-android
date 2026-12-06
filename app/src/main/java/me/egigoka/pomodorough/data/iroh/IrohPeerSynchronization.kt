@@ -35,7 +35,7 @@ internal sealed interface IrohPeerSyncEvent {
         val status: IrohConnectionStatus,
         val roomId: String? = null,
         val endpointMark: String? = null,
-        val message: String? = null,
+        val failure: IrohRouteFailure? = null,
     ) : IrohPeerSyncEvent
 
     data class Conflict(val roomId: String, val owner: Long) : IrohPeerSyncEvent
@@ -113,7 +113,7 @@ internal class IrohPeerSynchronization(
             onEvent(IrohPeerSyncEvent.Status(
                 IrohConnectionStatus.UNAVAILABLE,
                 roomId = roomId,
-                message = "Saved Iroh peers could not be read",
+                failure = IrohRouteFailure.SAVED_PEERS_READ,
             ))
             null
         }

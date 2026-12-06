@@ -120,6 +120,9 @@ internal class LegacyQueueAuth(
 internal class LegacyQueueServer(private val events: LegacyQueueEvents) : PomodoroughService {
     @Volatile var nextRowSyncFailure: Exception? = null
 
+    /** While set, every history-resolution request fails with it after it is recorded. */
+    @Volatile var resolutionFailure: Exception? = null
+
     /** While set, a bootstrap fetch waits here, so a scenario can act while it is in flight. */
     @Volatile var bootstrapGate: CompletableDeferred<Unit>? = null
     @Volatile var bootstrapEntered = CompletableDeferred<Unit>()
@@ -151,6 +154,7 @@ internal class LegacyQueueServer(private val events: LegacyQueueEvents) : Pomodo
 
     override suspend fun resolveBootstrap(accessToken: String, request: BootstrapResolutionRequest): SyncResponse {
         events.record("resolveBootstrap")
+        resolutionFailure?.let { throw it }
         return EmptyResponse
     }
 

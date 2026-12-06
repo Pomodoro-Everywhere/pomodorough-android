@@ -196,9 +196,10 @@ class PomodoroughViewModel(
             repository.consumeCompletionAlert(timerId, notify)
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Exception) {
-            // expected-silent: completion is durable; a failed alert
-            // must not crash the foreground ticker loop.
+        } catch (error: Exception) {
+            // R55-L02: completion is durable and the ticker keeps running;
+            // CrashReporter via CompletionAlertReporter (bounded, no payload).
+            handleCompletionAlertFailure(error)
         }
     }
 

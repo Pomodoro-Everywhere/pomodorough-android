@@ -64,6 +64,7 @@ class AlarmCoordinatorTest {
             notificationCanceller = CompletionNotificationCanceller {},
             completionAlertPolicy = CompletionAlertPolicy(::shouldStopCompletionAlert),
             eventSink = AlarmCoordinatorEventSink {},
+            endAnnouncementStore = MemoryAlertStore(null),
         )
         val timer = timer("timer-1")
 
@@ -85,6 +86,7 @@ class AlarmCoordinatorTest {
                 val timerId = (event as AlarmCoordinatorEvent.CompletionAlertChanged).timerId
                 order += "event:$timerId"
             },
+            endAnnouncementStore = MemoryAlertStore(null),
         )
         return Fixture(coordinator)
     }

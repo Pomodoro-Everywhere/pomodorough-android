@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -56,7 +57,6 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -92,9 +92,10 @@ internal fun TimerScreen(state: AppState, actions: TimerScreenActions) {
     BackHandler(enabled = ui.navigation.activeTab != MainTab.Timer) {
         ui.navigation.activeTab = MainTab.Timer
     }
-    AutoDismissNotice(state.notice, actions.onDismissNotice, offersRetry = state.noticeAction != null)
-    TimerScreenLayout(state, actions, ui, mutationsEnabled, recentHistory)
-    TimerScreenDialogs(state, actions, ui)
+    AutoDismissSeenNotice(state.notice, actions.onDismissNotice, offersRetry = state.noticeAction != null) {
+        TimerScreenLayout(state, actions, ui, mutationsEnabled, recentHistory)
+        TimerScreenDialogs(state, actions, ui)
+    }
 }
 
 internal class TimerDialogState {
@@ -311,7 +312,9 @@ private fun MainScreenScaffold(
         },
     ) { padding ->
         if (navigationStyle == MainNavigationStyle.Rail) {
-            Row(Modifier.fillMaxSize().padding(padding)) {
+            // R55-AV04: the padding already holds the display cutout. Consuming
+            // it keeps the rail's own window insets from adding it again.
+            Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 MainNavigationRail(navigation.activeTab) { navigation.activeTab = it }
                 Box(Modifier.weight(1f).fillMaxHeight()) { content(PaddingValues()) }
             }
@@ -409,7 +412,8 @@ private fun MeasuredFoldContent(
         if (panes == null) {
             FoldSinglePane(state, mutationsEnabled, actions)
         } else {
-            FoldPhysicalPanes(state, mutationsEnabled, actions, foldContentLayout(panes))
+            val spacing = with(LocalDensity.current) { foldTimerSpacing(bounds.width.toDp(), bounds.height.toDp()) }
+            FoldPhysicalPanes(state, mutationsEnabled, actions, foldContentLayout(panes), spacing)
         }
     }
 }
@@ -420,6 +424,7 @@ private fun FoldPhysicalPanes(
     mutationsEnabled: Boolean,
     actions: TimerContentActions,
     contentLayout: FoldContentLayout,
+    spacing: LandscapeTimerSpacing,
 ) {
     val hero = timerHeroState(state, mutationsEnabled)
     val regions = when (contentLayout) {
@@ -432,13 +437,17 @@ private fun FoldPhysicalPanes(
         content = {
             when (contentLayout) {
                 is FoldContentLayout.Split -> {
-                    FoldScrollablePane(Modifier.testTag("timer_fold_readout")) {
-                        TimerScreenMessages(state, actions)
-                        FoldReadoutPane(hero)
+                    FoldScrollablePane(
+                        Modifier.testTag("timer_fold_readout"),
+                        messages = { pane -> FoldMessages(state, actions, pane) },
+                    ) { pane ->
+                        FoldTimerSurface(pane) { surface -> FoldReadoutPane(hero, surface, spacing) }
                     }
-                    FoldScrollablePane(Modifier.testTag("timer_fold_controls")) { FoldControlsPane(hero, actions.hero) }
+                    FoldScrollablePane(Modifier.testTag("timer_fold_controls")) { pane ->
+                        FoldTimerSurface(pane) { surface -> FoldControlsPane(hero, actions.hero, surface, spacing) }
+                    }
                 }
-                is FoldContentLayout.Single -> FoldAvailablePane(state, hero, actions)
+                is FoldContentLayout.Single -> FoldAvailablePane(state, hero, actions, spacing)
                 FoldContentLayout.Occluded -> Unit
             }
         },
@@ -460,38 +469,122 @@ private fun FoldPhysicalPanes(
 }
 
 @Composable
-private fun FoldAvailablePane(state: AppState, hero: TimerHeroState, actions: TimerContentActions) {
-    FoldScrollablePane(Modifier.fillMaxSize().testTag("timer_fold_available")) {
-        TimerScreenMessages(state, actions)
-        Box(Modifier.fillMaxWidth().testTag("timer_fold_readout")) { FoldReadoutPane(hero) }
-        Box(Modifier.fillMaxWidth().testTag("timer_fold_controls")) { FoldControlsPane(hero, actions.hero) }
+private fun FoldAvailablePane(
+    state: AppState,
+    hero: TimerHeroState,
+    actions: TimerContentActions,
+    spacing: LandscapeTimerSpacing,
+) {
+    FoldScrollablePane(
+        Modifier.fillMaxSize().testTag("timer_fold_available"),
+        messages = { pane -> FoldMessages(state, actions, pane) },
+    ) { pane ->
+        FoldTimerSurface(pane) { surface ->
+            Box(Modifier.fillMaxWidth().testTag("timer_fold_readout")) { FoldReadoutPane(hero, surface, spacing) }
+            Box(Modifier.fillMaxWidth().testTag("timer_fold_controls")) {
+                FoldControlsPane(hero, actions.hero, surface, spacing)
+            }
+        }
     }
 }
 
+// R55-AV14: on a fold the message cards follow the timer in its pane. Above
+// it, a notice pushed the countdown below the pane's first screen at large
+// text, and the countdown moved each time a card came or went. The cards keep
+// their order, full text and actions; only they may need a scroll, and the
+// pane then shows a cue below the scroll (FoldMessagesBelowCue). Each card
+// keeps the page between it and the part above, a share of the pane like the
+// page around the surface, so it reads as page content, not a timer part.
 @Composable
-private fun FoldScrollablePane(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+private fun FoldMessages(state: AppState, actions: TimerContentActions, pane: FoldViewport) {
+    TimerScreenMessages(state, actions, Modifier.padding(top = pane.shorterSide * FoldPanePaddingShare))
+}
+
+// R55-AV03: the box a fold pane's content may fill without scrolling. A pane
+// scrolls, so its content is measured with unbounded height; the pane measures
+// this box outside the scroll and hands it down, as LandscapeTimerHero does.
+private data class FoldViewport(val width: Dp, val height: Dp) {
+    val shorterSide get() = minOf(width, height)
+
+    fun inset(by: Dp) = FoldViewport(width - by * 2, height - by * 2)
+}
+
+// R55-AV01 L5: before the timer surface, the pane padded its content by 4 % of
+// its shorter side. The page around the surface and the surface's inset now
+// split that padding, so the timer parts keep the width they had and the
+// actions keep their row in a narrow book pane. Each is a share of the shorter
+// side of the box it pads.
+private const val FoldPanePaddingShare = 0.02f
+private const val FoldSurfaceInsetShare = 0.02f
+
+// R55-AV01: the fold panes reuse the landscape timer parts, so those parts sit
+// on the landscape timer surface here too, not on the theme background.
+@Composable
+private fun FoldTimerSurface(viewport: FoldViewport, content: @Composable ColumnScope.(FoldViewport) -> Unit) {
+    val inset = viewport.shorterSide * FoldSurfaceInsetShare
+    LandscapeTimerSurface {
+        Column(Modifier.fillMaxWidth().padding(inset)) { content(viewport.inset(inset)) }
+    }
+}
+
+// The viewport stays the whole pane while the cue shows, so the readout keeps
+// its size and place when a card comes, goes or scrolls into view (R55-AV14).
+@Composable
+private fun FoldScrollablePane(
+    modifier: Modifier,
+    messages: (@Composable (FoldViewport) -> Unit)? = null,
+    content: @Composable ColumnScope.(FoldViewport) -> Unit,
+) {
+    val scroll = rememberScrollState()
+    val below = remember(scroll) { FoldMessagesBelow(scroll) }
     BoxWithConstraints(modifier.clipToBounds()) {
-        val panePadding = minOf(maxWidth, maxHeight) * 0.04f
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(panePadding),
-            content = content,
-        )
+        val panePadding = minOf(maxWidth, maxHeight) * FoldPanePaddingShare
+        val viewport = FoldViewport(maxWidth, maxHeight).inset(panePadding)
+        Column(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(panePadding)) {
+                content(viewport)
+                if (messages != null) {
+                    Column(Modifier.onSizeChanged { below.messagesHeight = it.height }) { messages(viewport) }
+                }
+            }
+            if (messages != null) FoldMessagesBelowCue(below, panePadding)
+        }
     }
 }
 
+// R55-AV03: the readout takes the viewport height the long-break dots leave,
+// like the countdown in the landscape hero's first viewport. The countdown so
+// keeps its pane-derived size and its own row between the header and the bar.
 @Composable
-private fun FoldReadoutPane(hero: TimerHeroState) {
-    Column(Modifier.fillMaxWidth()) {
-        LandscapeTimerReadout(hero, Modifier.fillMaxWidth())
-        LongBreakProgress(hero.longBreakProgress, darkModeTextColor(Butter))
-    }
+private fun FoldReadoutPane(hero: TimerHeroState, viewport: FoldViewport, spacing: LandscapeTimerSpacing) {
+    LandscapeFirstViewport(
+        viewportHeight = viewport.height,
+        spacing = 0.dp,
+        label = {},
+        readout = { LandscapeTimerReadout(hero, viewport.width, viewport.height, spacing) },
+        controls = { LandscapeLongBreakProgress(hero.longBreakProgress) },
+    )
 }
 
+// R55-AV09: the task selector and the action row are separate controls. With
+// nothing between them they read as one block and invite a mis-tap. The gap
+// is a share of the shorter side of the box the controls fill, like the fold
+// insets, so it grows and shrinks with the pane.
+private const val FoldControlsGapShare = 0.05f
+
 @Composable
-private fun FoldControlsPane(hero: TimerHeroState, actions: TimerHeroActions) {
-    Column(Modifier.fillMaxWidth()) {
-        LandscapeTaskSelector(hero.taskSelectorState, actions.onSelectTask)
-        LandscapeTimerActions(hero, actions)
+private fun FoldControlsPane(
+    hero: TimerHeroState,
+    actions: TimerHeroActions,
+    viewport: FoldViewport,
+    spacing: LandscapeTimerSpacing,
+) {
+    Column(
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(viewport.shorterSide * FoldControlsGapShare),
+    ) {
+        LandscapeTaskSelector(hero.taskSelectorState, spacing, actions.onSelectTask)
+        LandscapeTimerActions(hero, actions, spacing)
     }
 }
 
@@ -989,7 +1082,7 @@ private fun LogoutDialog(pendingCount: Int, onLogout: () -> Unit, onDismiss: () 
 private fun LogoutWarning(pendingCount: Int) {
     Text(
         if (pendingCount > 0) {
-            pluralStringResource(R.plurals.pending_sign_out_warning, pendingCount, pendingCount)
+            catalogPluralStringResource(R.plurals.pending_sign_out_warning, pendingCount, pendingCount)
         } else {
             stringResource(R.string.local_account_data_will_be_removed_your_synced)
         },

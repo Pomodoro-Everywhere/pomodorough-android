@@ -6,15 +6,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import me.egigoka.pomodorough.data.FocusTask
 import me.egigoka.pomodorough.data.TaskDailySummary
 import org.junit.Assert.assertEquals
@@ -98,6 +104,32 @@ class TaskRenameRowTest {
         assertEquals(1, row.cancels)
     }
 
+    // R55-AV05: the editor opens with the whole title selected, as the PWA
+    // and Desktop rename fields do, so typing replaces the title instead of
+    // landing before its first character. The field keeps its spoken label
+    // and text, so TalkBack announces it as before.
+    @Test
+    fun editorOpensWithTheWholeTitleSelected() {
+        renderRow(BulkTitle)
+        compose.onNodeWithContentDescription("Rename $BulkTitle").performClick()
+
+        val field = compose.onNode(hasSetTextAction())
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(BulkTitle)))
+        field.assert(hasText("Rename task", substring = false, ignoreCase = false))
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(0, BulkTitle.length)))
+    }
+
+    @Test
+    fun typingReplacesTheSelectedTitle() {
+        val row = renderRow(BulkTitle)
+        compose.onNodeWithContentDescription("Rename $BulkTitle").performClick()
+
+        compose.onNode(hasSetTextAction()).performTextInput("Z")
+        compose.onNode(hasSetTextAction()).performImeAction()
+
+        assertEquals(listOf("task-alpha" to "Z"), row.renamed)
+    }
+
     private class RowHarness {
         val renamed = mutableListOf<Pair<String, String>>()
         var cancels = 0
@@ -105,9 +137,9 @@ class TaskRenameRowTest {
 
     // Mirrors the view model: the pencil opens the editor and both commit
     // and cancel close it.
-    private fun renderRow(): RowHarness {
+    private fun renderRow(title: String = "Alpha"): RowHarness {
         val harness = RowHarness()
-        val summary = TaskDailySummary(FocusTask("task-alpha", "Alpha"), 2, 50 * 60 * 1000L)
+        val summary = TaskDailySummary(FocusTask("task-alpha", title), 2, 50 * 60 * 1000L)
         compose.setContent {
             var editing by remember { mutableStateOf(false) }
             MaterialTheme {
@@ -125,5 +157,9 @@ class TaskRenameRowTest {
             }
         }
         return harness
+    }
+
+    private companion object {
+        const val BulkTitle = "Bulk task 1"
     }
 }

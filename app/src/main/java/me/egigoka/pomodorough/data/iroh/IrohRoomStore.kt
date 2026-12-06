@@ -27,6 +27,7 @@ class IrohRoomStore(
         records = dao,
         sharedCoreDispatch = sharedCoreDispatch,
         currentTimeMillis = currentTimeMillis,
+        checkpoints = dao,
     )
     private val peerRegistry = IrohPeerRegistryPersistence(dao)
     private val metadata = IrohRoomMetadataPersistence(

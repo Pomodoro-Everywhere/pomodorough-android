@@ -29,6 +29,7 @@ interface CentralizedSyncDao : TimerWorkspaceDao, BootstrapDao {
         resolution: PendingBootstrapResolutionEntity,
         selectedTaskOperations: List<PendingSelectedTaskOperationEntity> = emptyList(),
     ) {
+        deleteProjectionCheckpoint()
         updateMutationState(
             state,
             commands,
@@ -115,6 +116,7 @@ interface CentralizedSyncDao : TimerWorkspaceDao, BootstrapDao {
         deleteAllAutoStartOperations()
         deleteAllSelectedTaskOperations()
         deleteBootstrapResolution()
+        deleteProjectionCheckpoint()
         updateState(state)
     }
 
@@ -155,6 +157,7 @@ interface CentralizedSyncDao : TimerWorkspaceDao, BootstrapDao {
             updateSelectedTaskOperations(retainedSelectedTaskOperations)
         }
         deleteBootstrapResolution()
+        deleteProjectionCheckpoint()
         updateState(state)
     }
 }

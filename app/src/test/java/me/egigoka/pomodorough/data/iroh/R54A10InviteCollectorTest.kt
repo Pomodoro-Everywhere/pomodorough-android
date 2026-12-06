@@ -15,7 +15,7 @@ class R54A10InviteCollectorTest {
             val held = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
             harness.deliveryGate = { value ->
-                if (value.message == ExceptionText) {
+                if (value.failure == EndpointFailure) {
                     held.complete(Unit)
                     release.await()
                 }
@@ -25,16 +25,16 @@ class R54A10InviteCollectorTest {
             val bindFailure = harness.state.value.copy(
                 status = IrohConnectionStatus.UNAVAILABLE,
                 invite = null,
-                message = ExceptionText,
+                failure = EndpointFailure,
             )
             harness.state.value = bindFailure
             harness.await { held.isCompleted }
             // The orchestration's notice lands while the collector still holds the older delivery.
-            harness.state.value = bindFailure.copy(message = Notice)
+            harness.state.value = bindFailure.copy(failure = Notice)
             release.complete(Unit)
             harness.await { harness.state.value.invite != null }
 
-            assertEquals(bindFailure.copy(message = Notice, invite = invite), harness.state.value)
+            assertEquals(bindFailure.copy(failure = Notice, invite = invite), harness.state.value)
         } finally {
             harness.orchestration.close()
         }
@@ -73,7 +73,7 @@ class R54A10InviteCollectorTest {
                 // The orchestration's notice lands while the collector writes the invite back.
                 if (!landed) {
                     landed = true
-                    harness.state.value = current.copy(message = Notice)
+                    harness.state.value = current.copy(failure = Notice)
                 }
             }
 
@@ -81,7 +81,7 @@ class R54A10InviteCollectorTest {
             harness.state.value = dropped
             harness.await { harness.state.value.invite != null }
 
-            assertEquals(dropped.copy(message = Notice, invite = invite), harness.state.value)
+            assertEquals(dropped.copy(failure = Notice, invite = invite), harness.state.value)
         } finally {
             harness.orchestration.close()
         }
@@ -101,7 +101,7 @@ class R54A10InviteCollectorTest {
     }
 
     private companion object {
-        const val ExceptionText = "native bind failed at /data/user/0/secret-path"
-        const val Notice = "Iroh sync could not be completed. Try again."
+        val EndpointFailure = IrohRouteFailure.ENDPOINT_START
+        val Notice = IrohRouteFailure.PEER_SYNC
     }
 }

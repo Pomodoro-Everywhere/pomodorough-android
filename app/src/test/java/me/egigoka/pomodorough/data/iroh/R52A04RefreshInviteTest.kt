@@ -54,7 +54,7 @@ class R52A04RefreshInviteTest {
             assertEquals(1, reported.size)
             assertTrue(reported.single() is IOException)
             assertEquals(IrohConnectionStatus.UNAVAILABLE, harness.state.value.status)
-            assertTrue(harness.state.value.message?.isNotBlank() == true)
+            assertEquals(IrohRouteFailure.INVITE_REFRESH, harness.state.value.failure)
             assertEquals(roomId, harness.room?.roomId)
             assertEquals(roomId, harness.settings.activeRoomId)
         } finally {

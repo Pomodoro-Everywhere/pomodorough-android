@@ -114,7 +114,7 @@ internal class IrohRoomOrchestrationHarness(
                     state.value = state.value.copy(
                         status = IrohConnectionStatus.UNAVAILABLE,
                         endpointMark = null,
-                        message = null,
+                        failure = null,
                         transitioning = false,
                         identityRecovery = kind,
                         recoveryAttemptFailed = false,
@@ -126,7 +126,7 @@ internal class IrohRoomOrchestrationHarness(
             syncNow = {
                 syncCount += 1
                 syncFailure?.let { throw it }
-                state.value = state.value.copy(status = IrohConnectionStatus.LISTENING, message = null)
+                state.value = state.value.copy(status = IrohConnectionStatus.LISTENING, failure = null)
             },
         ),
         persistence = IrohRoomPersistencePort(

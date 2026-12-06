@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -87,14 +88,15 @@ internal class PendingDeletionWorkspace(
     }
 
     private fun dispatch(operation: String, input: String): JsonElement {
-        val refused = operation == "projection.apply.v2" && deletesARefusedTask(input)
+        val isProjection = CoreProjectionDispatcher.isProjectionOperation(operation)
+        val refused = isProjection && deletesARefusedTask(input)
         if (refused) throw IllegalArgumentException("test refuses the task delete")
-        if (operation == "projection.apply.v2" && preparesABootstrapResolution()) {
+        if (isProjection && preparesABootstrapResolution()) {
             val base = json.parseToJsonElement(input).jsonObject.getValue("base").jsonObject
             bootstrapBaseSelections += base["selectedTaskId"]?.jsonPrimitive?.contentOrNull
         }
         val output = core.dispatch(operation, input)
-        return if (operation == "projection.apply.v2") projectionOutputRewrite(output) else output
+        return if (isProjection) projectionOutputRewrite(output) else output
     }
 
     // The projection dispatch is synchronous, so the coordinator's preparation is on the call stack.
@@ -160,6 +162,9 @@ internal class PendingDeletionWorkspace(
         /** Holds auth.signIn, which runs while the repository is in SigningIn. */
         @Volatile var signInGate: CompletableDeferred<Unit>? = null
 
+        /** Thrown by auth.signIn after the gate, as a dismissed Google account picker does. */
+        @Volatile var signInFailure: Exception? = null
+
         /** The next clear() calls that fail, as an unreadable credential store does. */
         @Volatile var failingClears = 0
 
@@ -168,8 +173,15 @@ internal class PendingDeletionWorkspace(
         /** The credential store cannot be read, as a corrupt store at startup. clear() repairs it. */
         @Volatile var unreadable = false
 
+        /** Thrown once by the next clear(), before [failingClears] is consulted. */
+        @Volatile var clearFailure: Throwable? = null
+
+        /** When set, logout() keeps the tokens, so only clear() can remove them. */
+        @Volatile var logoutKeepsTokens = false
+
         override suspend fun signIn(credentialProvider: GoogleCredentialProvider, deviceId: String): TokenPair {
             signInGate?.await()
+            signInFailure?.let { throw it }
             active = true
             return TokenPair("a", "2030-01-01T00:00:00Z", "r", "2030-01-01T00:00:00Z")
         }
@@ -183,12 +195,13 @@ internal class PendingDeletionWorkspace(
             if (active) block("token") else throw AuthenticationRequired()
         override fun prepareLogout() = runBlocking { onPrepareLogout() }
         override suspend fun logout() {
-            active = false
+            if (!logoutKeepsTokens) active = false
         }
         override suspend fun retryPendingLogout() = Unit
         override fun hasPendingLogout() = false
         override suspend fun deleteAccount(confirmation: String) = onDeleteAccount()
         override fun clear() {
+            clearFailure?.let { clearFailure = null; throw it }
             if (failingClears > 0) {
                 failingClears -= 1
                 throw IOException("credential store unreadable")
@@ -224,7 +237,19 @@ internal class PendingDeletionWorkspace(
         /** The task the server holds as selected for each account id. */
         val selectedTaskIds = ConcurrentHashMap<String, String>()
 
+        /** Profile requests sent so far. */
+        val profileRequests = AtomicInteger()
+
+        /** Completed when a profile request starts; the request then waits on [profileGate]. */
+        val profileReached = CompletableDeferred<Unit>()
+
+        /** Holds the profile request after the credential arrived. */
+        @Volatile var profileGate: CompletableDeferred<Unit>? = null
+
         override suspend fun me(accessToken: String): MeResponse {
+            profileRequests.incrementAndGet()
+            profileReached.complete(Unit)
+            profileGate?.await()
             if (profileExpired) throw AuthenticationRequired()
             val user = account ?: throw IOException("offline")
             return MeResponse(user, "")

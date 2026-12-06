@@ -101,7 +101,7 @@ class R54A03RepositoryFirstForegroundTest {
             reports.clear()
             viewModel.onForeground()
             awaitCondition("first foreground outcome") {
-                session.network().message == RecoveryMessage || uncaught.isNotEmpty()
+                session.network().failure == RecoveryMessage || uncaught.isNotEmpty()
             }
             session.orchestration.initialize()
             assertEquals(emptyList<Throwable>(), uncaught.toList())
@@ -113,7 +113,7 @@ class R54A03RepositoryFirstForegroundTest {
             viewModel.syncIrohNow()
             awaitCondition("retry succeeded") {
                 val network = session.network()
-                network.status == IrohConnectionStatus.LISTENING && network.message == null
+                network.status == IrohConnectionStatus.LISTENING && network.failure == null
             }
             assertEquals(1, session.binds.get())
             assertTrue(session.syncs.get() >= 1)
@@ -194,7 +194,7 @@ class R54A03RepositoryFirstForegroundTest {
     private fun assertRecoverable(session: Session) {
         val network = session.network()
         assertEquals(IrohConnectionStatus.UNAVAILABLE, network.status)
-        assertEquals(RecoveryMessage, network.message)
+        assertEquals(RecoveryMessage, network.failure)
         assertFalse(network.transitioning)
         assertNull(network.identityRecovery)
         assertEquals(RoomId, network.roomId)
@@ -285,7 +285,7 @@ class R54A03RepositoryFirstForegroundTest {
             syncNow = {
                 syncs.incrementAndGet()
                 service.replaceState(
-                    service.state.value.copy(status = IrohConnectionStatus.LISTENING, message = null),
+                    service.state.value.copy(status = IrohConnectionStatus.LISTENING, failure = null),
                 )
             },
         )
@@ -329,7 +329,7 @@ class R54A03RepositoryFirstForegroundTest {
 
     companion object {
         private val RoomId = IrohProtocolV1.roomId(ByteArray(32) { (it + 1).toByte() })
-        private const val RecoveryMessage = "Iroh sync could not be completed. Try again."
+        private val RecoveryMessage = IrohRouteFailure.PEER_SYNC
         private const val SettleMillis = 300L
 
         private fun unusedApi() = Proxy.newProxyInstance(

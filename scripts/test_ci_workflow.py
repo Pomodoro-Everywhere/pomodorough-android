@@ -17,6 +17,7 @@ SMOKE_SCRIPT = ROOT / ".github" / "scripts" / "smoke-packaged-release.sh"
 INSTRUMENTED_SCRIPT = ROOT / ".github" / "scripts" / "run-instrumented-tests.sh"
 RELEASE_IROH_SOURCE = ROOT / "app" / "src" / "androidTest" / "java" / "me" / "egigoka" / "pomodorough" / "releaseiroh" / "ReleaseIrohSmokeInstrumentation.java"
 PROVENANCE_SCRIPT = ROOT / "scripts" / "verify_shared_core_provenance.py"
+CRASH_REPORTING_CONSENT_SOURCE = ROOT / "app" / "src" / "main" / "java" / "me" / "egigoka" / "pomodorough" / "crash" / "CrashReportingConsent.kt"
 EMULATOR_RUNNER_SCRIPT = ROOT / ".github" / "scripts" / "run-android-emulator.py"
 VALID_WASM = b"\0asm\x01\0\0\0"
 DIFFERENT_VALID_WASM = VALID_WASM + b"\0\x01\0"
@@ -35,11 +36,11 @@ class CIWorkflowTests(unittest.TestCase):
         workflow = CI_WORKFLOW.read_text(encoding="utf-8")
 
         self.assertIn(
-            'CORE_COMMIT: "a5275096659eb31fc1eeed8666a7a9914a9cfdd8"',
+            'CORE_COMMIT: "7bd3d769e1b3c2c1bd40c3eccefc779c37a53f82"',
             workflow,
         )
         self.assertIn(
-            'CORE_SHA256: "d8d9cb553aa719bf1c7fe6ece1dc7fee28afc23ddeebc040e2a76d45938a8a75"',
+            'CORE_SHA256: "9b5241e700f24ffb2c9f547753d37197865ec1469de36e5f2e0054520cbdc19f"',
             workflow,
         )
         self.assertIn("repository: Pomodoro-Everywhere/pomodorough-core", workflow)
@@ -263,13 +264,13 @@ class CIWorkflowTests(unittest.TestCase):
                 inventory.extend((path.relative_to(ROOT), method) for method in methods)
         self.assertTrue(inventory)
         self.assertEqual(len(inventory), len(set(inventory)))
-        self.assertEqual(396, len(inventory), "Source @Test method inventory")
+        self.assertEqual(397, len(inventory), "Source @Test method inventory")
         # Execution count, not source count: PortraitTimerScrollRegressionTest
         # contributes 3 methods x 6 params = 18 executions (+15 beyond source);
         # R49 parameterized suites contribute 2 x 12 + 1 x 12 + 1 x 12 = 48
         # executions (+44 beyond source).
         execution_count = len(inventory) + 15 + 44
-        self.assertEqual(455, execution_count, "Update exact instrumentation inventory contract")
+        self.assertEqual(456, execution_count, "Update exact instrumentation inventory contract")
         self.assertEqual(int(default[1]), execution_count, "Update runner's explicit inventory guard")
 
     def test_instrumentation_count_guard_fails_closed(self) -> None:
@@ -436,6 +437,25 @@ class CIWorkflowTests(unittest.TestCase):
         self.assertIn('runner_temp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"', script)
         self.assertIn('results_dir="release-smoke-results"', script)
         self.assertIn("adb logcat -d", script)
+
+    def test_release_smoke_turns_crash_reporting_off_before_any_app_process(self) -> None:
+        # R55-L04: the app process gets no CI environment from `am start` or
+        # `am instrument`, so the smoke must set the emulator-only property first.
+        script = SMOKE_SCRIPT.read_text(encoding="utf-8")
+        consent = CRASH_REPORTING_CONSENT_SOURCE.read_text(encoding="utf-8")
+        set_property = "adb shell setprop debug.pomodorough.crash_reporting off\n"
+        read_back = (
+            "test \"$(adb shell getprop debug.pomodorough.crash_reporting | tr -d '\\r')\" = off\n"
+        )
+
+        self.assertIn('const val CRASH_REPORTING_PROPERTY = "debug.pomodorough.crash_reporting"', consent)
+        self.assertIn('const val CRASH_REPORTING_OFF = "off"', consent)
+        self.assertEqual(1, script.count(set_property))
+        self.assertEqual(1, script.count(read_back))
+        self.assertLess(script.index(set_property), script.index(read_back))
+        first_app_step = min(script.index("adb install "), script.index("adb shell am start"),
+                             script.index("adb shell am instrument"))
+        self.assertLess(script.index(read_back), first_app_step)
 
     def test_emulator_runner_invokes_checked_in_release_smoke_script_once(self) -> None:
         workflow = CI_WORKFLOW.read_text(encoding="utf-8")

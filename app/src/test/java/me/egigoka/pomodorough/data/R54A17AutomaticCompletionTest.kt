@@ -1,6 +1,9 @@
 package me.egigoka.pomodorough.data
 
+import android.Manifest
 import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
@@ -15,6 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
@@ -32,6 +36,9 @@ import me.egigoka.pomodorough.data.iroh.IrohReplicationController
 import me.egigoka.pomodorough.data.iroh.ReplicationMode
 import me.egigoka.pomodorough.data.local.LocalStateEntity
 import me.egigoka.pomodorough.data.local.PomodoroughDatabase
+import me.egigoka.pomodorough.R
+import me.egigoka.pomodorough.timer.CompletionNextPhases
+import me.egigoka.pomodorough.timer.SystemTimerCompletionNotifier
 import me.egigoka.pomodorough.timer.TimerAlarmDeliveryResult
 import me.egigoka.pomodorough.timer.TimerCompletionNotifying
 import me.egigoka.pomodorough.timer.deliverTimerAlarm
@@ -41,6 +48,7 @@ import okhttp3.sse.EventSourceListener
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -71,17 +79,21 @@ class R54A17AutomaticCompletionTest {
     @Volatile private var physicalMs = 0L
     @Volatile private var elapsedMs = 0L
     @Volatile private var bootId = BootId
+    @Volatile private var credentialOverride: AuthCredentialState? = null
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         context.getSharedPreferences("pomodorough_tokens", Context.MODE_PRIVATE).edit().clear().commit()
+        alertPrefs().edit().clear().commit()
         database = Room.inMemoryDatabaseBuilder(context, PomodoroughDatabase::class.java)
             .allowMainThreadQueries().build()
         CrashReporter.delegate = {}
         CrashReportingRuntime.reportingEnabled = true
         physicalMs = System.currentTimeMillis() - SystemClockLeadMs
         elapsedMs = InitialElapsedMs
+        shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        notifications().cancelAll()
     }
 
     @After
@@ -247,11 +259,11 @@ class R54A17AutomaticCompletionTest {
             advance(started.plannedDurationMs + PastEndMs)
             val notifier = TimerCompletionNotifying { alerts.add("alarm:${started.id}"); true }
             if (alarmWins) {
-                assertEquals(TimerAlarmDeliveryResult.CompletedAndNotified, deliverTimerAlarm(repo, started.id, notifier))
+                assertEquals(TimerAlarmDeliveryResult.CompletedAndNotified, deliverAlarmWhileMainRuns(repo, started.id, notifier))
                 runMainLooperFor(TickWaitMs)
             } else {
                 runMainLooperUntil("forced tick winner") { alerts.isNotEmpty() }
-                assertEquals(TimerAlarmDeliveryResult.NotExpired, deliverTimerAlarm(repo, started.id, notifier))
+                assertEquals(TimerAlarmDeliveryResult.NotExpired, deliverAlarmWhileMainRuns(repo, started.id, notifier))
             }
             runMainLooperUntil("winner's Finish sync") {
                 service.syncRequests.any { it.commands.any { row -> row.type == CommandType.Finish && row.timerId == started.id } }
@@ -259,6 +271,25 @@ class R54A17AutomaticCompletionTest {
             assertCompletedOnce(repo, started)
             assertEquals(listOf("${if (alarmWins) "alarm" else "tick"}:${started.id}"), alerts.toList())
         } finally { viewModel.onBackground() }
+    }
+
+    // A tick holds the workspace lock until its continuation runs on the main looper
+    // (R55-AV13), so the alarm is delivered off the main thread, as the receiver does, while
+    // the test runs the main looper's due messages. The looper clock stays still, so no new
+    // tick fires and the race keeps the winner each case forced.
+    private suspend fun deliverAlarmWhileMainRuns(
+        repo: TimerRepository,
+        timerId: String,
+        notifier: TimerCompletionNotifying,
+    ): TimerAlarmDeliveryResult = coroutineScope {
+        val alarm = async(Dispatchers.IO) { deliverTimerAlarm(repo, timerId, notifier) }
+        val deadline = System.nanoTime() + Duration.ofMillis(LooperWaitMs).toNanos()
+        while (!alarm.isCompleted) {
+            assertTrue("timed out waiting for alarm delivery", System.nanoTime() < deadline)
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(LooperPauseMs)
+        }
+        alarm.await()
     }
 
     @Test
@@ -304,6 +335,279 @@ class R54A17AutomaticCompletionTest {
         assertEquals(TimerStatus.Running, restarted.state.value.timer?.status)
         assertEquals(StaleClockNotice, restarted.state.value.notice)
         assertEquals(before, durableCommands())
+    }
+
+    // R55-A02: after an offline reboot Core cannot judge expiry, yet the
+    // alarm must still tell the person that the planned end arrived. The
+    // real system notifier posts it; the timer stays running and no Finish
+    // is written on untrusted time. A repeated alarm stays quiet.
+    @Test
+    fun offlineRebootAlarmAnnouncesEndOnceWithoutCompleting() = runBlocking {
+        val (restarted, started) = rebootedPastPlannedEnd()
+        val before = durableCommands()
+
+        deliverTimerAlarm(restarted, started.id, systemNotifier(restarted, started.id))
+
+        val posted = shadowOf(notifications()).getNotification(SystemTimerCompletionNotifier.NotificationId)
+        assertNotNull("the planned end must reach the person", posted)
+        assertEquals(context.getString(R.string.timer_complete_title), posted.extras.getString(Notification.EXTRA_TITLE))
+        assertTrue("Stop sound and next phases wait for completion", posted.actions.isNullOrEmpty())
+        assertEquals("the announcement chimes once", 0, posted.flags and Notification.FLAG_INSISTENT)
+        assertTrue(posted.flags and Notification.FLAG_AUTO_CANCEL != 0)
+        assertNotNull("a tap opens the app", posted.contentIntent)
+        assertEquals(
+            context.getString(R.string.timer_end_awaiting_trusted_time),
+            posted.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+        )
+        assertEquals(TimerStatus.Running, restarted.state.value.timer?.status)
+        assertEquals("untrusted time must not complete the timer", before, durableCommands())
+        assertNull(restarted.state.value.completionAlertTimerId)
+        assertEquals(started.id, alertPrefs().getString(EndAnnouncementKey, null))
+        assertFalse(
+            "existing timer-id keeps its completion-alert meaning",
+            alertPrefs().contains(CompletionAlertKey),
+        )
+
+        notifications().cancelAll()
+        deliverTimerAlarm(restarted, started.id, systemNotifier(restarted, started.id))
+        assertEquals("one end is announced once", 0, shadowOf(notifications()).size())
+        assertEquals(before, durableCommands())
+    }
+
+    // R55-A02: completion still follows Core. With trusted time before the
+    // planned end Core refuses the finish and nothing is announced, even
+    // though the presentation clock already shows the end; with trusted time
+    // past the end Core completes and the completion notification posts.
+    @Test
+    fun trustedClockStillDecidesCompletionAndItsAlert() = runBlocking {
+        val repo = readyRepository(ReplicationMode.OFFLINE)
+        val started = startFocus(repo)
+        advance(started.plannedDurationMs - BeforeEndMs)
+        val before = durableCommands()
+
+        deliverTimerAlarm(repo, started.id, systemNotifier(repo, started.id))
+
+        assertEquals("Core's refusal is not an end", 0, shadowOf(notifications()).size())
+        assertEquals(TimerStatus.Running, repo.state.value.timer?.status)
+        assertEquals(before, durableCommands())
+
+        advance(BeforeEndMs + PastEndMs)
+        val result = deliverTimerAlarm(repo, started.id, systemNotifier(repo, started.id))
+
+        assertEquals(TimerAlarmDeliveryResult.CompletedAndNotified, result)
+        assertCompletedOnce(repo, started)
+        val posted = shadowOf(notifications()).getNotification(SystemTimerCompletionNotifier.NotificationId)
+        assertFalse("the completion notification offers Stop sound", posted.actions.isNullOrEmpty())
+    }
+
+    // R55-A02 L2: a process death re-arms the past-due alarm at the next
+    // process start. The persisted mark keeps the same end from chiming twice.
+    @Test
+    fun processRestartDoesNotAnnounceTheSameEndAgain() = runBlocking {
+        val (restarted, started) = rebootedPastPlannedEnd()
+        assertEquals(
+            TimerAlarmDeliveryResult.EndedAwaitingTrustedTime,
+            deliverTimerAlarm(restarted, started.id, systemNotifier(restarted, started.id)),
+        )
+        assertEquals(started.id, alertPrefs().getString(EndAnnouncementKey, null))
+        notifications().cancelAll()
+        retire(restarted)
+        val second = repository(ReplicationMode.CENTRALIZED).also { it.initialize() }
+
+        val result = deliverTimerAlarm(second, started.id, systemNotifier(second, started.id))
+
+        assertEquals(TimerAlarmDeliveryResult.NotExpired, result)
+        assertEquals("one end is announced once", 0, shadowOf(notifications()).size())
+        assertEquals(TimerStatus.Running, second.state.value.timer?.status)
+        assertEquals(started.id, alertPrefs().getString(EndAnnouncementKey, null))
+    }
+
+    // R55-A02 L1/L2: "Session complete" must not outlive the account it was about,
+    // and sign-out removes the persisted end-announcement key.
+    @Test
+    fun signOutWithdrawsTheEndAnnouncement() = runBlocking {
+        val (restarted, started) = rebootedPastPlannedEnd()
+        deliverTimerAlarm(restarted, started.id, systemNotifier(restarted, started.id))
+        assertEquals(1, shadowOf(notifications()).size())
+        assertEquals(started.id, alertPrefs().getString(EndAnnouncementKey, null))
+
+        restarted.logout()
+
+        assertEquals("announcement withdrawn on sign-out", 0, shadowOf(notifications()).size())
+        assertFalse("sign-out removes the persisted key", alertPrefs().contains(EndAnnouncementKey))
+    }
+
+    // R55-A02 L1: a remote stop removes the timer from the projection and
+    // withdraws the announcement and its persisted key.
+    @Test
+    fun remoteStopWithdrawsTheEndAnnouncement() = runBlocking {
+        val (restarted, started) = rebootedPastPlannedEnd()
+        deliverTimerAlarm(restarted, started.id, systemNotifier(restarted, started.id))
+        assertEquals(1, shadowOf(notifications()).size())
+        assertEquals(started.id, alertPrefs().getString(EndAnnouncementKey, null))
+        retire(restarted)
+        service.canonical = null
+        service.reachable = true
+        val online = repository(ReplicationMode.CENTRALIZED).also { it.initialize() }
+        awaitState(online, "restore") { it.authStatus == AuthStatus.SignedIn }
+
+        assertEquals("remote stop withdraws the announcement", 0, shadowOf(notifications()).size())
+        assertFalse("remote stop removes the persisted key", alertPrefs().contains(EndAnnouncementKey))
+    }
+
+    // R55-A02 L2: local account reset removes the persisted key and cancels
+    // the pending announcement notification.
+    @Test
+    fun resetLocalAccountRemovesEndAnnouncementKey() = runBlocking {
+        val (restarted, started) = rebootedPastPlannedEnd()
+        deliverTimerAlarm(restarted, started.id, systemNotifier(restarted, started.id))
+        assertEquals(1, shadowOf(notifications()).size())
+        assertEquals(started.id, alertPrefs().getString(EndAnnouncementKey, null))
+        retire(restarted)
+        credentialOverride = AuthCredentialState.Unreadable
+        val recovering = repository(ReplicationMode.CENTRALIZED).also { it.initialize() }
+        assertEquals(started.id, alertPrefs().getString(EndAnnouncementKey, null))
+
+        recovering.resetLocalAccount()
+
+        assertEquals("reset withdraws the announcement", 0, shadowOf(notifications()).size())
+        assertFalse("reset removes the persisted key", alertPrefs().contains(EndAnnouncementKey))
+    }
+
+    // R55-A02 L2: account deletion removes the persisted key and cancels the
+    // pending announcement notification.
+    @Test
+    fun deleteAccountRemovesEndAnnouncementKey() = runBlocking {
+        val (restarted, started) = rebootedPastPlannedEnd()
+        deliverTimerAlarm(restarted, started.id, systemNotifier(restarted, started.id))
+        assertEquals(1, shadowOf(notifications()).size())
+        assertEquals(started.id, alertPrefs().getString(EndAnnouncementKey, null))
+
+        restarted.deleteAccount("DELETE")
+
+        assertEquals("account delete withdraws the announcement", 0, shadowOf(notifications()).size())
+        assertFalse("account delete removes the persisted key", alertPrefs().contains(EndAnnouncementKey))
+    }
+
+    // R55-A02 L2: a stored key naming an unknown timer never blocks a later
+    // timer's announcement.
+    @Test
+    fun unknownEndAnnouncementKeyDoesNotBlockNextTimer() = runBlocking {
+        alertPrefs().edit().putString(EndAnnouncementKey, "unknown-timer").commit()
+        val (restarted, started) = rebootedPastPlannedEnd()
+
+        val result = deliverTimerAlarm(restarted, started.id, systemNotifier(restarted, started.id))
+
+        assertEquals(TimerAlarmDeliveryResult.EndedAwaitingTrustedTime, result)
+        assertEquals(1, shadowOf(notifications()).size())
+        assertEquals(started.id, alertPrefs().getString(EndAnnouncementKey, null))
+    }
+
+    // R55-A02 L2: when persisting the end-announcement mark fails, the
+    // notifier is not called.
+    @Test
+    fun failedEndAnnouncementMarkNeverCallsNotifier() = runBlocking {
+        val (restarted, started) = rebootedPastPlannedEnd()
+        retire(restarted)
+        context = failingAlertPreferencesContext(context)
+        val failing = repository(ReplicationMode.CENTRALIZED).also { it.initialize() }
+        var posted = 0
+
+        val shown = failing.showEndAwaitingTrustedTimeAlert(started.id) { posted++; true }
+
+        assertFalse("a failed persistence mark must not post an announcement", shown)
+        assertEquals(0, posted)
+    }
+
+    // R55-A02 L1: when trusted time returns, the completion notification
+    // replaces the announcement in place; the replacement is not withdrawn.
+    @Test
+    fun completionReplacesTheEndAnnouncementInPlace() = runBlocking {
+        val (restarted, started) = rebootedPastPlannedEnd()
+        deliverTimerAlarm(restarted, started.id, systemNotifier(restarted, started.id))
+        retire(restarted)
+        service.canonical = started
+        service.reachable = true
+        val online = repository(ReplicationMode.CENTRALIZED).also { it.initialize() }
+        awaitState(online, "restore") { it.authStatus == AuthStatus.SignedIn }
+
+        val result = deliverTimerAlarm(online, started.id, systemNotifier(online, started.id))
+
+        assertEquals(TimerAlarmDeliveryResult.CompletedAndNotified, result)
+        assertCompletedOnce(online, started)
+        val posted = shadowOf(notifications()).getNotification(SystemTimerCompletionNotifier.NotificationId)
+        assertNotNull("the completion notification stays posted", posted)
+        assertFalse("it offers Stop sound", posted.actions.isNullOrEmpty())
+        assertEquals(started.id, alertPrefs().getString(CompletionAlertKey, null))
+        assertFalse("completion replaces the end-announcement key", alertPrefs().contains(EndAnnouncementKey))
+    }
+
+    // R55-A02 L4: a room timer whose Iroh finish fails still carries a stale
+    // server clock offset from an earlier signed-in session; the room path
+    // never announces an end.
+    @Test
+    fun irohRefusalIsNotAnnounced() = runBlocking {
+        seedSignedInClockSample()
+        val replication = FailingIrohReplication()
+        val first = irohRepository(replication).also { it.initialize() }
+        val started = startFocus(first)
+        retire(first)
+        rebootOffline(pastEndMs = started.plannedDurationMs + PastEndMs)
+        replication.failAfterMutation = true
+        val restarted = irohRepository(replication).also { it.initialize() }
+
+        val result = deliverTimerAlarm(restarted, started.id, systemNotifier(restarted, started.id))
+
+        assertEquals(TimerAlarmDeliveryResult.NotExpired, result)
+        assertEquals(0, shadowOf(notifications()).size())
+    }
+
+    // R55-A02 L4: the presentation clock still places the timer before its
+    // end, so the alarm announces nothing.
+    @Test
+    fun presentationBeforeEndIsNotAnnounced() = runBlocking {
+        physicalMs = System.currentTimeMillis() - ServerOffsetMs - BeforeEndMs
+        val (restarted, started) = rebootedPastPlannedEnd()
+
+        val result = deliverTimerAlarm(restarted, started.id, systemNotifier(restarted, started.id))
+
+        assertEquals(TimerAlarmDeliveryResult.NotExpired, result)
+        assertEquals(0, shadowOf(notifications()).size())
+        assertEquals(TimerStatus.Running, restarted.state.value.timer?.status)
+    }
+
+    // R55-A02 L4: an alarm for another timer id announces nothing and does not
+    // use up the current timer's announcement.
+    @Test
+    fun staleAlarmIdIsNotAnnounced() = runBlocking {
+        val (restarted, started) = rebootedPastPlannedEnd()
+
+        val stale = deliverTimerAlarm(restarted, "stale-timer", systemNotifier(restarted, "stale-timer"))
+        assertEquals(TimerAlarmDeliveryResult.NotExpired, stale)
+        assertEquals(0, shadowOf(notifications()).size())
+
+        val current = deliverTimerAlarm(restarted, started.id, systemNotifier(restarted, started.id))
+        assertEquals(TimerAlarmDeliveryResult.EndedAwaitingTrustedTime, current)
+        assertEquals(1, shadowOf(notifications()).size())
+    }
+
+    // R55-A02 L4: a blocked workspace (here an unreadable credential) admits
+    // no announcement, the same as it admits no finish.
+    @Test
+    fun blockedAdmissionIsNotAnnounced() = runBlocking {
+        val (restarted, started) = rebootedPastPlannedEnd()
+        credentialOverride = AuthCredentialState.Unreadable
+
+        val result = deliverTimerAlarm(restarted, started.id, systemNotifier(restarted, started.id))
+
+        assertEquals(TimerAlarmDeliveryResult.NotExpired, result)
+        assertEquals(0, shadowOf(notifications()).size())
+        credentialOverride = null
+        assertEquals(
+            "the blocked alarm did not use up the announcement",
+            TimerAlarmDeliveryResult.EndedAwaitingTrustedTime,
+            deliverTimerAlarm(restarted, started.id, systemNotifier(restarted, started.id)),
+        )
     }
 
     @Test
@@ -357,6 +661,25 @@ class R54A17AutomaticCompletionTest {
             }
         } as SharedPreferences.Editor
 
+    private suspend fun rebootedPastPlannedEnd(): Pair<TimerRepository, CanonicalTimer> {
+        seedSignedInClockSample()
+        val first = readyRepository(ReplicationMode.CENTRALIZED)
+        val started = startFocus(first)
+        retire(first)
+        rebootOffline(pastEndMs = started.plannedDurationMs + PastEndMs)
+        val restarted = repository(ReplicationMode.CENTRALIZED).also { it.initialize() }
+        assertEquals(OfflineRestoreNotice, restarted.state.value.notice)
+        return restarted to started
+    }
+
+    private fun systemNotifier(repo: TimerRepository, timerId: String) =
+        SystemTimerCompletionNotifier(context, timerId) { CompletionNextPhases.from(repo.state.value) }
+
+    private fun notifications(): NotificationManager = context.getSystemService(NotificationManager::class.java)
+
+    private fun alertPrefs(): SharedPreferences =
+        context.getSharedPreferences(AlertPreferencesName, Context.MODE_PRIVATE)
+
     private suspend fun readyRepository(mode: ReplicationMode): TimerRepository {
         val repo = repository(mode)
         repo.initialize()
@@ -370,13 +693,26 @@ class R54A17AutomaticCompletionTest {
         context = context,
         dao = database.timerDao(),
         api = service,
-        auth = FakeAuth(signedIn = mode == ReplicationMode.CENTRALIZED),
+        auth = FakeAuth(signedIn = mode == ReplicationMode.CENTRALIZED) { credentialOverride },
         json = json,
         networkAvailable = { false },
         currentTimeMillis = { physicalMs },
         elapsedRealtimeMillis = { elapsedMs },
         bootId = { bootId },
         replication = FixedModeReplication(mode),
+    ).also(repositories::add)
+
+    private fun irohRepository(replication: IrohReplicationController): TimerRepository = TimerRepository(
+        context = context,
+        dao = database.timerDao(),
+        api = service,
+        auth = FakeAuth(signedIn = false) { credentialOverride },
+        json = json,
+        networkAvailable = { false },
+        currentTimeMillis = { physicalMs },
+        elapsedRealtimeMillis = { elapsedMs },
+        bootId = { bootId },
+        replication = replication,
     ).also(repositories::add)
 
     private suspend fun retire(repo: TimerRepository) {
@@ -460,14 +796,18 @@ class R54A17AutomaticCompletionTest {
         Thread.sleep(LooperPauseMs)
     }
 
-    private class FakeAuth(private val signedIn: Boolean) : AuthSession {
+    private class FakeAuth(
+        private val signedIn: Boolean,
+        private val credentialOverride: () -> AuthCredentialState?,
+    ) : AuthSession {
         override suspend fun signIn(credentialProvider: GoogleCredentialProvider, deviceId: String) =
             error("unused")
         override fun hasTokens() = signedIn
-        override fun credentialState() =
-            if (signedIn) AuthCredentialState.Active else AuthCredentialState.Empty
+        override fun credentialState() = credentialOverride()
+            ?: if (signedIn) AuthCredentialState.Active else AuthCredentialState.Empty
         override suspend fun <T> authorized(block: suspend (String) -> T) = block("token")
         override suspend fun logout() = Unit
+        override suspend fun deleteAccount(confirmation: String) = Unit
         override fun clear() = Unit
     }
 
@@ -485,6 +825,25 @@ class R54A17AutomaticCompletionTest {
         override fun onForeground() = Unit
     }
 
+    private class FailingIrohReplication : IrohReplicationController {
+        @Volatile var failAfterMutation = false
+        override val state: StateFlow<IrohNetworkState> =
+            MutableStateFlow(IrohNetworkState(mode = ReplicationMode.IROH))
+        override val mode: ReplicationMode = ReplicationMode.IROH
+        override suspend fun initialize() = Unit
+        override suspend fun setMode(mode: ReplicationMode) = error("unexpected mode change")
+        override suspend fun createRoom(name: String) = Unit
+        override suspend fun joinRoom(invite: String) = Unit
+        override suspend fun leaveRoom() = Unit
+        override suspend fun refreshInvite() = Unit
+        override suspend fun syncNow() = Unit
+        override suspend fun afterLocalMutation() {
+            if (failAfterMutation) throw IllegalStateException("room finish failed")
+        }
+        override suspend fun clearAccountData() = Unit
+        override fun onForeground() = Unit
+    }
+
     // The connectivity callback reports no network, but sign-in restore still
     // calls the service. Its clock matches the seeded offset. A sync would
     // project at trusted now and hide the defect, so each call is counted.
@@ -494,6 +853,7 @@ class R54A17AutomaticCompletionTest {
         @Volatile var calls = 0
         @Volatile var attempts = 0
         @Volatile var reachable = true
+        @Volatile var canonical: CanonicalTimer? = null
 
         private fun reach() {
             attempts += 1
@@ -507,7 +867,7 @@ class R54A17AutomaticCompletionTest {
             return SyncResponse(
                 acknowledgements = emptyList(),
                 revision = 0,
-                canonicalTimer = null,
+                canonicalTimer = canonical,
                 history = emptyList(),
                 serverTime = Instant.ofEpochMilli(serverMs).toString(),
                 serverHlcWallMs = serverMs,
@@ -559,6 +919,9 @@ class R54A17AutomaticCompletionTest {
         const val LooperStepMs = 50L
         const val LooperPauseMs = 5L
         const val LooperWaitMs = 5_000L
+        const val AlertPreferencesName = "completion-alert"
+        const val CompletionAlertKey = "timer-id"
+        const val EndAnnouncementKey = "end-announced-timer-id"
         val Account = User("account-1", "a1@example.test", "A", "")
     }
 }

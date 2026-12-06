@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -46,6 +45,7 @@ import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.DropdownMenu
@@ -84,7 +84,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -145,21 +144,35 @@ internal fun TimerHero(
     modifier: Modifier = Modifier,
 ) {
     val showContextLabel = true
+    if (landscape) {
+        LandscapeTimerSurface(modifier) { LandscapeTimerHero(state, actions, showContextLabel) }
+        return
+    }
     val card = timerHeroCardStyle(state)
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = if (landscape) Ink else card.containerColor,
-        contentColor = if (landscape) darkModeTextColor(Cloud) else card.textColor,
-        shape = if (landscape) RoundedCornerShape(24.dp) else card.shape,
+        color = card.containerColor,
+        contentColor = card.textColor,
+        shape = card.shape,
     ) {
-        if (landscape) {
-            LandscapeTimerHero(state, actions, showContextLabel)
-        } else {
-            PortraitTimerHero(
-                state, actions, card.palette, card.textColor, showContextLabel, orbitMaxSize, card.topStartCorner,
-            )
-        }
+        PortraitTimerHero(
+            state, actions, card.palette, card.textColor, showContextLabel, orbitMaxSize, card.topStartCorner,
+        )
     }
+}
+
+// R55-AV01: the landscape timer parts (readout, long-break dots, task selector,
+// actions) paint Butter and Cloud, which read only on Ink. This surface owns
+// that backdrop, so every layout that shows the parts places them through it.
+@Composable
+internal fun LandscapeTimerSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = Ink,
+        contentColor = darkModeTextColor(Cloud),
+        shape = RoundedCornerShape(24.dp),
+        content = content,
+    )
 }
 
 // The phase-coloured card of the dial heroes. The top-start and bottom-end
@@ -333,13 +346,16 @@ internal fun PortraitTimerActions(state: TimerHeroState, actions: TimerHeroActio
     // Finished terminal timers show the primary action only: the next
     // Start replaces them, so no Dismiss control is needed.
     if (controls.active) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            PortraitFinishAction(actions.onFinishTimer, state.ready)
-            PortraitCancelAction(actions.onCancelTimer, state.ready, palette)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val gap = maxWidth * PortraitActionsGapShare
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+                verticalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                PortraitFinishAction(actions.onFinishTimer, state.ready)
+                PortraitCancelAction(actions.onCancelTimer, state.ready, palette)
+            }
         }
     } else if (controls.hasActiveCompletionAlert) {
         PortraitStopSoundAction(actions.onStopSound, state.ready, palette)
@@ -362,7 +378,7 @@ private fun PortraitSkipAction(state: TimerHeroState, onSelectPhase: (String) ->
         enabled = state.ready,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         colors = outlinedHeroButtonColors(),
-        border = BorderStroke(1.5.dp, palette.onContainer.copy(alpha = 0.55f)),
+        border = BorderStroke(1.5.dp, palette.onContainer.copy(alpha = ControlOutlineAlpha)),
     ) { Text(stringResource(R.string.skip_to_phase, phaseLabel(destination).lowercase())) }
 }
 
@@ -370,8 +386,13 @@ private fun PortraitSkipAction(state: TimerHeroState, onSelectPhase: (String) ->
 // light focus card itself. The hero surface already provides the legible
 // content color for its container, so outlined text follows it.
 @Composable
-private fun outlinedHeroButtonColors() =
-    ButtonDefaults.outlinedButtonColors(contentColor = LocalContentColor.current)
+internal fun outlinedHeroButtonColors(): ButtonColors {
+    val content = LocalContentColor.current
+    return ButtonDefaults.outlinedButtonColors(
+        contentColor = content,
+        disabledContentColor = content.copy(alpha = DisabledControlAlpha),
+    )
+}
 
 @Composable
 private fun PortraitFinishAction(onClick: () -> Unit, enabled: Boolean) {
@@ -389,7 +410,7 @@ private fun PortraitCancelAction(onClick: () -> Unit, enabled: Boolean, palette:
         enabled = enabled,
         modifier = Modifier.heightIn(min = 48.dp),
         colors = outlinedHeroButtonColors(),
-        border = BorderStroke(1.5.dp, palette.onContainer.copy(alpha = 0.55f)),
+        border = BorderStroke(1.5.dp, palette.onContainer.copy(alpha = ControlOutlineAlpha)),
     ) { Text(stringResource(R.string.cancel)) }
 }
 
@@ -400,7 +421,7 @@ private fun PortraitStopSoundAction(onClick: () -> Unit, enabled: Boolean, palet
         enabled = enabled,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         colors = outlinedHeroButtonColors(),
-        border = BorderStroke(1.5.dp, palette.onContainer.copy(alpha = 0.55f)),
+        border = BorderStroke(1.5.dp, palette.onContainer.copy(alpha = ControlOutlineAlpha)),
     ) { Text(stringResource(R.string.stop_sound)) }
 }
 
@@ -411,29 +432,35 @@ internal fun LandscapeTimerHero(
     showContextLabel: Boolean,
 ) {
     // B1: the scrolling column reports no height, so the viewport is measured outside it.
-    BoxWithConstraints(Modifier.padding(14.dp)) {
-        val viewportHeight = maxHeight
-        val readoutFontSize = landscapeReadoutFontSize(maxHeight, maxWidth)
+    // R55-AV15: the surface is measured whole, and its inset and spacing derive from it.
+    BoxWithConstraints {
+        val spacing = landscapeHeroSpacing(maxWidth, maxHeight)
+        val inset = spacing.heroSurfaceInset
+        val viewportHeight = maxHeight - inset * 2
+        val readoutFontSize = landscapeReadoutFontSize(viewportHeight, maxWidth - inset * 2)
         Column(
-            modifier = Modifier.verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(LandscapeHeroSpacing),
+            modifier = Modifier.padding(inset).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(spacing.gap),
         ) {
             // Same order as portrait: the controls follow the countdown, so the
             // primary control shows with it before this column scrolls.
             LandscapeFirstViewport(
                 viewportHeight = viewportHeight,
-                spacing = LandscapeHeroSpacing,
+                spacing = spacing.gap,
                 label = { if (showContextLabel) LandscapeContextLabel() },
-                readout = { LandscapeReadoutCard(state, readoutFontSize) },
-                controls = { LandscapeTimerActions(state, actions) },
+                readout = { LandscapeReadoutCard(state, readoutFontSize, spacing) },
+                controls = { LandscapeTimerActions(state, actions, spacing) },
             )
-            LongBreakProgress(state.longBreakProgress, darkModeTextColor(Butter))
-            LandscapeTaskSelector(state.taskSelectorState, actions.onSelectTask)
+            LandscapeLongBreakProgress(state.longBreakProgress)
+            LandscapeTaskSelector(state.taskSelectorState, spacing, actions.onSelectTask)
         }
     }
 }
 
-private val LandscapeHeroSpacing = 10.dp
+@Composable
+internal fun LandscapeLongBreakProgress(progress: Int) {
+    LongBreakProgress(progress, darkModeTextColor(Butter))
+}
 
 // B1: the label stays on one line. A second line at the largest text, next to
 // a rail widened by its labels, pushed the primary control out of the first viewport.
@@ -489,7 +516,7 @@ internal fun landscapeReadoutLetterSpacing(fontScale: Float): androidx.compose.u
 }
 
 @Composable
-internal fun LandscapeTimerActions(state: TimerHeroState, actions: TimerHeroActions) {
+internal fun LandscapeTimerActions(state: TimerHeroState, actions: TimerHeroActions, spacing: LandscapeTimerSpacing) {
     val controls = timerControlState(state)
     // R50-A05: intrinsic wrap keeps full translated glyphs at large
     // font scale. FlowRow places actions side by side when the pane
@@ -498,8 +525,8 @@ internal fun LandscapeTimerActions(state: TimerHeroState, actions: TimerHeroActi
     // landscape column already scrolls, so growth never clips.
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(spacing.gap),
+        verticalArrangement = Arrangement.spacedBy(spacing.gap),
     ) {
         LandscapePrimaryTimerAction(state, actions.onToggleTimer, controls.status)
         if (controls.active) {
@@ -516,12 +543,11 @@ internal fun LandscapeTimerActions(state: TimerHeroState, actions: TimerHeroActi
 @Composable
 private fun LandscapeSkipAction(state: TimerHeroState, onSelectPhase: (String) -> Unit) {
     val destination = skipDestinationPhase(state) ?: return
-    OutlinedButton(
+    InkSurfaceOutlinedButton(
         onClick = { onSelectPhase(destination) },
         enabled = state.ready,
-        modifier = Modifier.heightIn(min = 48.dp),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = darkModeTextColor(Cloud)),
         border = BorderStroke(1.5.dp, Cloud.copy(alpha = 0.55f)),
+        modifier = Modifier.heightIn(min = 48.dp),
     ) { Text(stringResource(R.string.skip_to_phase, phaseLabel(destination).lowercase())) }
 }
 
@@ -549,29 +575,29 @@ private fun LandscapeFinishAction(onClick: () -> Unit, enabled: Boolean) {
 
 @Composable
 private fun LandscapeCancelAction(onClick: () -> Unit, enabled: Boolean) {
-    OutlinedButton(
+    InkSurfaceOutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.heightIn(min = 48.dp),
         border = BorderStroke(1.5.dp, Cloud.copy(alpha = 0.65f)),
-    ) { Text(stringResource(R.string.cancel), color = darkModeTextColor(Cloud)) }
+        modifier = Modifier.heightIn(min = 48.dp),
+    ) { Text(stringResource(R.string.cancel)) }
 }
 
 @Composable
 private fun LandscapeStopSoundAction(onClick: () -> Unit, enabled: Boolean) {
-    OutlinedButton(
+    InkSurfaceOutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.heightIn(min = 48.dp),
         border = BorderStroke(1.5.dp, Cloud.copy(alpha = 0.65f)),
+        modifier = Modifier.heightIn(min = 48.dp),
     ) {
-        Text(stringResource(R.string.stop_sound), color = darkModeTextColor(Cloud))
+        Text(stringResource(R.string.stop_sound))
     }
 }
 
 @Composable
 internal fun LongBreakProgress(progress: Int, color: Color) {
-    val progressDescription = stringResource(R.string.pomodoro_progress, progress)
+    val progressDescription = catalogStringResource(R.string.pomodoro_progress, progress)
     Text(
         text = "●".repeat(progress) + "○".repeat(4 - progress),
         modifier = Modifier
@@ -587,19 +613,25 @@ internal fun LongBreakProgress(progress: Int, color: Color) {
     )
 }
 
-// Fold panes scroll on their own, so their readout sizes itself from its own box.
+// R55-AV03: fold panes scroll on their own, so their content has no height
+// bound. The pane measures its viewport outside the scroll, and the readout
+// sizes the countdown from that viewport, as LandscapeTimerHero does.
 @Composable
 internal fun LandscapeTimerReadout(
     state: TimerHeroState,
-    modifier: Modifier = Modifier,
+    viewportWidth: Dp,
+    viewportHeight: Dp,
+    spacing: LandscapeTimerSpacing,
 ) {
-    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        LandscapeReadoutCard(state, landscapeReadoutFontSize(maxHeight, maxWidth))
-    }
+    LandscapeReadoutCard(state, landscapeReadoutFontSize(viewportHeight, viewportWidth), spacing)
 }
 
 @Composable
-private fun LandscapeReadoutCard(state: TimerHeroState, fontSize: androidx.compose.ui.unit.TextUnit) {
+private fun LandscapeReadoutCard(
+    state: TimerHeroState,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    spacing: LandscapeTimerSpacing,
+) {
     val textColor = Butter
     val readout = timerReadout(state, textColor, "Landscape timer progress")
     Column(
@@ -610,7 +642,7 @@ private fun LandscapeReadoutCard(state: TimerHeroState, fontSize: androidx.compo
                 progressBarRangeInfo = ProgressBarRangeInfo(readout.progress, 0f..1f)
                 contentDescription = readout.description
             }
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .padding(horizontal = spacing.readoutHorizontalPadding, vertical = spacing.readoutVerticalPadding),
     ) {
         LandscapeReadoutHeader(readout.phase, textColor)
         // Measured after the header and the bar, so it gets the height they leave.
@@ -715,43 +747,47 @@ private fun TimerProgressBar(progress: Float) {
 @Composable
 internal fun LandscapeTaskSelector(
     state: TaskSelectorState,
+    spacing: LandscapeTimerSpacing,
     onSelectTask: (String?) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val presentation = taskSelectorPresentation(state)
     Box {
-        LandscapeTaskSelectorButton(presentation) { expanded = true }
+        LandscapeTaskSelectorButton(presentation, spacing.selectorLabelGap) { expanded = true }
         TaskSelectionMenu(state, expanded, onSelectTask) { expanded = false }
     }
 }
 
 @Composable
-private fun LandscapeTaskSelectorButton(state: TaskSelectorPresentation, onClick: () -> Unit) {
-    OutlinedButton(
+private fun LandscapeTaskSelectorButton(state: TaskSelectorPresentation, labelGap: Dp, onClick: () -> Unit) {
+    InkSurfaceOutlinedButton(
         onClick = onClick,
         enabled = state.enabled,
+        border = BorderStroke(1.dp, Cloud.copy(alpha = 0.5f)),
         // R52-A05: minimum touch target only, same as the portrait
         // selector. The button grows with enlarged text instead of
         // clipping it inside a fixed height.
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        border = BorderStroke(1.dp, Cloud.copy(alpha = 0.5f)),
-    ) {
-        Text(
-            stringResource(R.string.focus_task),
-            color = darkModeTextColor(Cloud),
-            style = MaterialTheme.typography.labelMedium,
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(
-            state.title,
-            modifier = Modifier.weight(1f),
-            color = darkModeTextColor(Butter),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.End,
-        )
+    ) { pressed ->
+        LandscapeTaskSelectorLabels(labelGap, Modifier.weight(1f)) {
+            Text(
+                stringResource(R.string.focus_task),
+                style = MaterialTheme.typography.labelMedium,
+            )
+            Text(
+                state.title,
+                // A pressed selector fills with Cloud, where Butter fades; the title follows the label.
+                color = if (pressed) LocalContentColor.current else darkModeTextColor(Butter),
+                maxLines = LandscapeTaskTitleMaxLines,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
+
+// Below the label a long title wraps once, then ends in an ellipsis, so it
+// cannot push the timer actions out of a short pane.
+private const val LandscapeTaskTitleMaxLines = 2
 
 // B2 (AND-25): TimerDialLayout shows these parts as the ring, or stacked
 // when the ring cannot hold its labels.
@@ -936,7 +972,7 @@ private fun ServiceStatusChip(readout: TimerReadoutState) {
             Text(" · ", style = MaterialTheme.typography.labelMedium)
         }
         Text(
-            pluralStringResource(
+            catalogPluralStringResource(
                 R.plurals.minutes_short,
                 (readout.duration / 60_000).toInt(),
                 readout.duration / 60_000,

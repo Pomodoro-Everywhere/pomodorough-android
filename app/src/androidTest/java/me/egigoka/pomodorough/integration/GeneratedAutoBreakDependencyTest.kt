@@ -1009,6 +1009,8 @@ class GeneratedAutoBreakDependencyTest {
             PomodoroughDatabase.Migration14To15,
             PomodoroughDatabase.Migration15To16,
             PomodoroughDatabase.Migration16To17,
+            PomodoroughDatabase.Migration17To18,
+            PomodoroughDatabase.Migration18To19,
         ).build()
         val service = TestRepositoryService(profile).apply {
             bootstrapResponse = response(revision = 5)

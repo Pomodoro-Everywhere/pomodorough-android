@@ -92,7 +92,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -191,8 +190,8 @@ private fun TaskSelectorButton(state: TaskSelectorPresentation, onClick: () -> U
         // The hero surface supplies the legible color for its card (Cloud
         // on the navy focus card, Ink on Lavender breaks); the outlined
         // default primary would vanish on navy.
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = LocalContentColor.current),
-        border = BorderStroke(1.dp, LocalContentColor.current.copy(alpha = 0.35f)),
+        colors = outlinedHeroButtonColors(),
+        border = BorderStroke(1.dp, LocalContentColor.current.copy(alpha = ControlOutlineAlpha)),
     ) {
         Text(stringResource(R.string.focus_task), style = MaterialTheme.typography.labelMedium)
         Spacer(Modifier.width(10.dp))
@@ -289,7 +288,7 @@ private fun TaskBoardSummary(summaries: List<TaskDailySummary>) {
     Text(stringResource(R.string.task_board_2), style = MaterialTheme.typography.headlineMedium)
     Spacer(Modifier.height(6.dp))
     Text(
-        pluralStringResource(
+        catalogPluralStringResource(
             R.plurals.pomodoro_today,
             totalFinished,
             totalFinished,
@@ -502,7 +501,7 @@ private fun StackedTaskSummary(
                 style = MaterialTheme.typography.titleLarge,
             )
             Text(
-                pluralStringResource(
+                catalogPluralStringResource(
                     R.plurals.finished_today,
                     summary.finishedPomodoros,
                     summary.finishedPomodoros,

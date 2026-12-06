@@ -167,17 +167,29 @@ class R51A01IssuedHistoryExclusionTest {
     }
 
     private fun assertCompleteReturnEqualsRaw(expected: CoreProjectionResult) {
-        val index = captured.indexOfLast { it.first == "projection.apply.v2" }
+        val index = captured.indexOfLast { CoreProjectionDispatcher.isProjectionOperation(it.first) }
         assertTrue(index >= 0)
-        val raw = core.dispatch(captured[index].first, captured[index].second)
-        assertEquals(expected, json.decodeFromJsonElement(CoreProjectionResult.serializer(), raw))
+        val (op, payload) = captured[index]
+        val raw = core.dispatch(op, payload)
+        val decoded = if (op == CoreProjectionDispatcher.ProjectionDeltaOperation) {
+            val delta = json.decodeFromJsonElement(CoreProjectionDeltaResult.serializer(), raw)
+            CoreProjectionResult(
+                delta.canonicalTimer, delta.historyDelta, delta.tasks, delta.durationsMs,
+                delta.autoStartBreaks, delta.selectedTaskId, delta.timerOutcomes, delta.winningOperationIds,
+            )
+        } else {
+            json.decodeFromJsonElement(CoreProjectionResult.serializer(), raw)
+        }
+        assertEquals(expected, decoded)
     }
 
     private fun assertPendingCommandsContainOnly(
         calls: List<Pair<String, String>>,
         ids: List<String>,
     ) {
-        val input = Json.parseToJsonElement(calls.last { it.first == "projection.apply.v2" }.second)
+        val input = Json.parseToJsonElement(
+            calls.last { CoreProjectionDispatcher.isProjectionOperation(it.first) }.second,
+        )
         val pending = input.jsonObject.getValue("pending").jsonObject
             .getValue("commands").jsonArray.map { it.jsonObject.getValue("id").toString().trim('"') }
         assertEquals(ids, pending)

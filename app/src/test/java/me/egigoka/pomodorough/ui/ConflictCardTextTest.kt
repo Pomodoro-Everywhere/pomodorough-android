@@ -75,7 +75,7 @@ class ConflictCardTextTest {
 
     private companion object {
         const val RawReason = "Sync revision regressed from 5 to 4"
-        const val ImmutableConflict = "Iroh room has an immutable operation conflict."
+        const val ImmutableConflict = "Room has an immutable operation conflict."
         const val Title = "Changes resolved on another device"
         const val Sentence = "Some changes made here were not applied as they were, so Pomodorough kept " +
             "the saved version; check your timer and tasks before you go on."

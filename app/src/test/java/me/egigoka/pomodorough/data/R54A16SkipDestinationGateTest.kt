@@ -173,7 +173,7 @@ class R54A16SkipDestinationGateTest {
 
         fun dispatch(operation: String, input: String): JsonElement {
             operations.add(operation)
-            if (operation == ProjectionOperation && projectionsAllowed-- <= 0) {
+            if (CoreProjectionDispatcher.isProjectionOperation(operation) && projectionsAllowed-- <= 0) {
                 throw SharedCoreException.Operation(operation, ProjectionFailureDetail)
             }
             return core.dispatch(operation, input)
@@ -203,7 +203,7 @@ class R54A16SkipDestinationGateTest {
     }
 
     private companion object {
-        const val ProjectionOperation = "projection.apply.v2"
+        const val ProjectionOperation = CoreProjectionDispatcher.ProjectionDeltaOperation
         const val SkipDestinationOperation = "timer.completionState.v1"
         const val ProjectionFailureDetail = "r54 a16 projection"
         const val ProjectionFailure = "shared-core operation $ProjectionOperation failed: $ProjectionFailureDetail"

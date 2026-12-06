@@ -20,7 +20,7 @@ internal data class IrohIncomingRpcDependencies(
 )
 
 internal sealed interface IrohIncomingRpcEvent {
-    data class Unavailable(val message: String?) : IrohIncomingRpcEvent
+    data class Unavailable(val failure: IrohRouteFailure?) : IrohIncomingRpcEvent
 }
 
 internal class IrohIncomingRpcHandler(
@@ -42,7 +42,7 @@ internal class IrohIncomingRpcHandler(
                 throw error
             } catch (error: Exception) {
                 // expected-silent: listener socket closed or failed; loop ends via Unavailable event, not a crash.
-                onEvent(IrohIncomingRpcEvent.Unavailable("Iroh endpoint stopped accepting peers"))
+                onEvent(IrohIncomingRpcEvent.Unavailable(IrohRouteFailure.PEER_ACCEPT_STOPPED))
                 return@supervisorScope
             } ?: return@supervisorScope
             launch {

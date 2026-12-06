@@ -7,6 +7,14 @@ object CrashReportingConsent {
     const val KEY_ENABLED = "crash_reporting_enabled"
     const val DEFAULT_ENABLED = true
 
+    // R55-L04: the packaged-release smoke sets this system property on its CI
+    // emulator with `adb shell setprop` before it starts any app process, because
+    // `am start` and `am instrument` give the app process no CI environment.
+    // Only an emulator honours it, so on a user device the consent switch alone
+    // decides.
+    const val CRASH_REPORTING_PROPERTY = "debug.pomodorough.crash_reporting"
+    const val CRASH_REPORTING_OFF = "off"
+
     fun isEnabled(context: Context): Boolean = context
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         .getBoolean(KEY_ENABLED, DEFAULT_ENABLED)
@@ -24,7 +32,7 @@ object CrashReportingConsent {
             dsn,
             enabled,
             isInstrumentedTest = isRunningInstrumentedTest(),
-            isCiOnEmulator = isCiOnEmulator(),
+            isCiOnEmulator = isCiOnEmulator(System.getenv("CI")),
         )
 
     fun shouldStart(
@@ -76,22 +84,34 @@ object CrashReportingConsent {
         false
     }
 
-    private fun isCiOnEmulator(): Boolean {
-        if (!isCiBuild(System.getenv("CI"))) return false
-        return try {
-            isEmulatorBuild(
-                buildField("FINGERPRINT"),
-                buildField("HARDWARE"),
-                buildField("MODEL"),
-                buildField("MANUFACTURER"),
-                buildField("BRAND"),
-                buildField("DEVICE"),
-                buildField("PRODUCT"),
-            )
-            // expected-silent: emulator probe fails closed to real-device reporting
-        } catch (_: Throwable) {
-            false
-        }
+    internal fun isCiOnEmulator(ciValue: String?): Boolean {
+        val ciRequest = isCiBuild(ciValue) ||
+            systemProperty(CRASH_REPORTING_PROPERTY) == CRASH_REPORTING_OFF
+        return ciRequest && isEmulatorDevice()
+    }
+
+    private fun isEmulatorDevice(): Boolean = try {
+        isEmulatorBuild(
+            buildField("FINGERPRINT"),
+            buildField("HARDWARE"),
+            buildField("MODEL"),
+            buildField("MANUFACTURER"),
+            buildField("BRAND"),
+            buildField("DEVICE"),
+            buildField("PRODUCT"),
+        )
+        // expected-silent: emulator probe fails closed to real-device reporting
+    } catch (_: Throwable) {
+        false
+    }
+
+    private fun systemProperty(name: String): String? = try {
+        Class.forName("android.os.SystemProperties")
+            .getMethod("get", String::class.java)
+            .invoke(null, name) as? String
+        // expected-silent: an unreadable property is no CI request, so reporting follows consent
+    } catch (_: Throwable) {
+        null
     }
 
     private fun buildField(name: String): String? = try {

@@ -27,7 +27,7 @@ class IrohReplicationServiceTest {
     fun transformStateDerivesTheChangeFromTheCurrentState() {
         // R54-A10: the invite collector's change applies to the state current at write time.
         val service = IrohReplicationService(store = FakeStore(), binding = NoopBinding(), onProjection = {})
-        val newer = IrohNetworkState(roomId = "room-test0001", message = "newer notice")
+        val newer = IrohNetworkState(roomId = "room-test0001", failure = IrohRouteFailure.PEER_SYNC)
         service.replaceState(newer)
         service.transformState { current -> current.copy(invite = "invite-1") }
         assertEquals(newer.copy(invite = "invite-1"), service.state.value)
@@ -38,15 +38,15 @@ class IrohReplicationServiceTest {
         // R54-A10: a write that lands while the change is computed survives, because the change
         // is computed again on the newer state.
         val service = IrohReplicationService(store = FakeStore(), binding = NoopBinding(), onProjection = {})
-        service.replaceState(IrohNetworkState(roomId = "room-test0001", message = "older notice"))
+        service.replaceState(IrohNetworkState(roomId = "room-test0001", failure = IrohRouteFailure.INVITE_REFRESH))
         var calls = 0
         service.transformState { current ->
             calls += 1
-            if (calls == 1) service.replaceState(current.copy(message = "newer notice"))
+            if (calls == 1) service.replaceState(current.copy(failure = IrohRouteFailure.PEER_SYNC))
             current.copy(invite = "invite-1")
         }
         assertEquals(
-            IrohNetworkState(roomId = "room-test0001", message = "newer notice", invite = "invite-1"),
+            IrohNetworkState(roomId = "room-test0001", failure = IrohRouteFailure.PEER_SYNC, invite = "invite-1"),
             service.state.value,
         )
         assertEquals(2, calls)
@@ -67,16 +67,31 @@ class IrohReplicationServiceTest {
                 IrohConnectionStatus.LISTENING,
                 roomId = "room-test0001",
                 endpointMark = "mark-1",
-                message = "hello",
+                failure = IrohRouteFailure.SAVED_PEERS_READ,
             )
             assertTrue(reported.isEmpty())
             assertEquals(IrohConnectionStatus.LISTENING, service.state.value.status)
             assertEquals("room-test0001", service.state.value.roomId)
             assertEquals("mark-1", service.state.value.endpointMark)
-            assertEquals("hello", service.state.value.message)
+            assertEquals(IrohRouteFailure.SAVED_PEERS_READ, service.state.value.failure)
         } finally {
             CrashReporter.delegate = previous
         }
+    }
+
+    @Test
+    fun nextStatusWithoutAFailureEndsTheEarlierFailure() = runTest {
+        // R55-AV06: the route card shows a failure only until the next status event without one.
+        val service = IrohReplicationService(store = FakeStore(), binding = NoopBinding(), onProjection = {})
+        service.replaceState(
+            IrohNetworkState(
+                status = IrohConnectionStatus.UNAVAILABLE,
+                failure = IrohRouteFailure.PEER_ACCEPT_STOPPED,
+            ),
+        )
+        service.updateState(IrohConnectionStatus.LISTENING, roomId = null)
+        assertEquals(IrohConnectionStatus.LISTENING, service.state.value.status)
+        assertEquals(null, service.state.value.failure)
     }
 
     @Test
@@ -124,6 +139,33 @@ class IrohReplicationServiceTest {
         service.updateState(IrohConnectionStatus.LISTENING, roomId = "room-test0001")
         assertEquals(IrohConnectionStatus.CONFLICT, service.state.value.status)
         assertEquals("room-test0001", service.state.value.roomId)
+    }
+
+    @Test
+    fun recoveryRequiredReplacesAFailureRecordedWhileTheEndpointBinds() = runTest {
+        // R55-AV06, R55-AV28AV29 VL1: the recovery card is the latest word on the route, so a
+        // failure written before the vault refused the identity must not stay beside it.
+        lateinit var service: IrohReplicationService
+        val binding = object : IrohEndpointBinding {
+            override suspend fun bind(): Endpoint {
+                service.transformState { it.copy(failure = IrohRouteFailure.PEER_SYNC) }
+                throw IrohSecretVaultException(IrohIdentityRecoveryKind.KEY_INVALIDATED_OR_MISSING)
+            }
+
+            override fun ticket(endpoint: Endpoint): String = error("unreachable")
+        }
+        service = IrohReplicationService(store = FakeStore(), binding = binding, onProjection = {})
+        try {
+            val failure = runCatching {
+                service.start(IrohServiceContext("room-test0001", ByteArray(32) { 7 }, "device", null))
+            }.exceptionOrNull()
+            assertTrue(failure is IrohSecretVaultException)
+            assertEquals(null, service.state.value.failure)
+            assertEquals(IrohIdentityRecoveryKind.KEY_INVALIDATED_OR_MISSING, service.state.value.identityRecovery)
+            assertEquals(IrohConnectionStatus.UNAVAILABLE, service.state.value.status)
+        } finally {
+            service.close()
+        }
     }
 
     private class FakeStore(

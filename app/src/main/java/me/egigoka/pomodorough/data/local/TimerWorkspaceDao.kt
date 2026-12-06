@@ -142,6 +142,15 @@ interface TimerWorkspaceDao {
     @Delete
     suspend fun deleteSelectedTaskOperations(operations: List<PendingSelectedTaskOperationEntity>)
 
+    @Query("SELECT * FROM projection_checkpoint WHERE id = 0")
+    suspend fun projectionCheckpoint(): ProjectionCheckpointEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProjectionCheckpoint(checkpoint: ProjectionCheckpointEntity)
+
+    @Query("DELETE FROM projection_checkpoint")
+    suspend fun deleteProjectionCheckpoint()
+
     @Query("UPDATE pending_commands SET neverSent = 0 WHERE id IN (:ids)")
     suspend fun clearCommandNeverSent(ids: List<String>)
 
