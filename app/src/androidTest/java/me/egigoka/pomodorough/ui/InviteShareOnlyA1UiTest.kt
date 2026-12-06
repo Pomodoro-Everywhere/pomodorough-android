@@ -51,8 +51,8 @@ class InviteShareOnlyA1UiTest {
 
     private fun setInviteSection(invite: String, onShare: (String) -> Unit, onRefresh: () -> Unit) {
         composeRule.setContent {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                PomodoroughTheme {
+            PomodoroughTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     LazyColumn {
                         item {
                             NetworkSection(

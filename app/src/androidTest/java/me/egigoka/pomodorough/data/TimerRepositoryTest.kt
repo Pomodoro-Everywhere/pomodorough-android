@@ -188,7 +188,7 @@ class TimerRepositoryTest {
         val saved = database.timerDao().pendingTaskOperations().single().toModel()
         val selected = database.timerDao().pendingSelectedTaskOperations().single().toModel()
         assertEquals(
-            listOf("task.identity.v1", "hlc.tick.v1", "hlc.tick.v1", "projection.apply.v2"),
+            listOf("task.identity.v1", "hlc.tick.v1", "hlc.tick.v1", "projection.applyDelta.v1"),
             calls.map { it.first },
         )
         assertTrue(
@@ -258,7 +258,7 @@ class TimerRepositoryTest {
             FakeService(account),
             networkAvailable = { false },
             sharedCoreDispatch = { operation, input ->
-                if (failProjection && operation == "projection.apply.v2") {
+                if (failProjection && (operation == "projection.apply.v2" || operation == "projection.applyDelta.v1")) {
                     throw SharedCoreException.Load("core unavailable")
                 }
                 core.dispatch(operation, input)
@@ -296,7 +296,7 @@ class TimerRepositoryTest {
             FakeService(account),
             networkAvailable = { false },
             sharedCoreDispatch = { operation, input ->
-                if (failProjection && operation == "projection.apply.v2") {
+                if (failProjection && (operation == "projection.apply.v2" || operation == "projection.applyDelta.v1")) {
                     throw SharedCoreException.Load("core unavailable")
                 }
                 core.dispatch(operation, input)

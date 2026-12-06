@@ -166,18 +166,19 @@ class R49A04FoldNoticesTest {
             CompositionLocalProvider(
                 LocalConfiguration provides configuration,
                 LocalDensity provides Density(density, fontScale),
-                LocalLayoutDirection provides direction,
             ) {
                 PomodoroughTheme {
-                    AutoDismissNotice(appState.notice, testActions().onDismissNotice)
-                    Box(Modifier.fillMaxHeight(heightFraction).absolutePadding(
-                        left = 13.dp, top = 17.dp, right = 19.dp, bottom = 11.dp,
-                    )) {
-                        HalfOpenTimerScreen(
-                            appState, true, testActions(),
-                            FoldWindowState(FoldPosture.HalfOpen, orientation, hinge),
-                            MainTab.Timer, {},
-                        )
+                    CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                        AutoDismissNotice(appState.notice, testActions().onDismissNotice)
+                        Box(Modifier.fillMaxHeight(heightFraction).absolutePadding(
+                            left = 13.dp, top = 17.dp, right = 19.dp, bottom = 11.dp,
+                        )) {
+                            HalfOpenTimerScreen(
+                                appState, true, testActions(),
+                                FoldWindowState(FoldPosture.HalfOpen, orientation, hinge),
+                                MainTab.Timer, {},
+                            )
+                        }
                     }
                 }
             }

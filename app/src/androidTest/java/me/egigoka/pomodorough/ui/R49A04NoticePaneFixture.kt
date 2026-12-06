@@ -89,17 +89,18 @@ internal class R49A04NoticePaneFixture(
             CompositionLocalProvider(
                 LocalConfiguration provides configuration,
                 LocalDensity provides Density(environment.density, environment.fontScale),
-                LocalLayoutDirection provides environment.direction,
                 LocalAccessibilityManager provides (timeout ?: LocalAccessibilityManager.current),
             ) {
                 PomodoroughTheme {
-                    if (timeout != null) AutoDismissNotice(state.notice, actions().onDismissNotice)
-                    Box(Modifier.fillMaxHeight(environment.heightFraction)
-                        .absolutePadding(left = 13.dp, top = 17.dp, right = 29.dp, bottom = 31.dp)) {
-                        HalfOpenTimerScreen(
-                            state, true, actions(),
-                            FoldWindowState(FoldPosture.HalfOpen, environment.orientation, hinge), MainTab.Timer, {},
-                        )
+                    CompositionLocalProvider(LocalLayoutDirection provides environment.direction) {
+                        if (timeout != null) AutoDismissNotice(state.notice, actions().onDismissNotice)
+                        Box(Modifier.fillMaxHeight(environment.heightFraction)
+                            .absolutePadding(left = 13.dp, top = 17.dp, right = 29.dp, bottom = 31.dp)) {
+                            HalfOpenTimerScreen(
+                                state, true, actions(),
+                                FoldWindowState(FoldPosture.HalfOpen, environment.orientation, hinge), MainTab.Timer, {},
+                            )
+                        }
                     }
                 }
             }

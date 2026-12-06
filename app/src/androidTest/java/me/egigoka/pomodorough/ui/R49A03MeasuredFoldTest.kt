@@ -66,24 +66,24 @@ class R49A03MeasuredFoldTest(
 
     private fun showFold() {
         composeRule.setContent {
-            CompositionLocalProvider(
-                LocalDensity provides Density(density), LocalLayoutDirection provides direction,
-            ) {
+            CompositionLocalProvider(LocalDensity provides Density(density)) {
                 PomodoroughTheme {
-                    Box(Modifier.fillMaxSize().onGloballyPositioned {
-                        windowBounds = it.boundsInWindow()
-                        originalHinge = physicalHinge(requireNotNull(windowBounds))
-                    }) {
-                        Box(Modifier.fillMaxSize().absolutePadding(
-                            left = if (shifted) 31.dp else 19.dp,
-                            top = if (shifted) 41.dp else 23.dp,
-                            right = 43.dp, bottom = if (shifted) 29.dp else 67.dp,
-                        )) {
-                            HalfOpenTimerScreen(
-                                AppState(ready = true, authStatus = AuthStatus.SignedOut), true, actions(),
-                                FoldWindowState(FoldPosture.HalfOpen, orientation, originalHinge),
-                                MainTab.Timer, {},
-                            )
+                    CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                        Box(Modifier.fillMaxSize().onGloballyPositioned {
+                            windowBounds = it.boundsInWindow()
+                            originalHinge = physicalHinge(requireNotNull(windowBounds))
+                        }) {
+                            Box(Modifier.fillMaxSize().absolutePadding(
+                                left = if (shifted) 31.dp else 19.dp,
+                                top = if (shifted) 41.dp else 23.dp,
+                                right = 43.dp, bottom = if (shifted) 29.dp else 67.dp,
+                            )) {
+                                HalfOpenTimerScreen(
+                                    AppState(ready = true, authStatus = AuthStatus.SignedOut), true, actions(),
+                                    FoldWindowState(FoldPosture.HalfOpen, orientation, originalHinge),
+                                    MainTab.Timer, {},
+                                )
+                            }
                         }
                     }
                 }

@@ -192,8 +192,10 @@ class R48A04SwitchSemanticsTest {
         c.fontScale = s
         val density = Density(LocalDensity.current.density, s)
         CompositionLocalProvider(LocalConfiguration provides c, LocalDensity provides density) {
-            CompositionLocalProvider(LocalLayoutDirection provides d) {
-                PomodoroughTheme { Box(Modifier.size(400.dp, 900.dp)) { content() } }
+            PomodoroughTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides d) {
+                    Box(Modifier.size(400.dp, 900.dp)) { content() }
+                }
             }
         }
     }

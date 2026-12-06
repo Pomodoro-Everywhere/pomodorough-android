@@ -717,7 +717,7 @@ class IrohRoomStoreTest {
         database.timerDao(),
         IrohSecretVault(context),
         { operation, input ->
-            if (failProjection && operation == "projection.apply.v2") {
+            if (failProjection && (operation == "projection.apply.v2" || operation == "projection.applyDelta.v1")) {
                 throw IllegalStateException("projection unavailable")
             }
             core.dispatch(operation, input)

@@ -80,11 +80,13 @@ class R49A03FoldBoundaryTest(
     private fun show() {
         rule.runOnUiThread { WindowCompat.setDecorFitsSystemWindows(rule.activity.window, false) }
         rule.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(density), LocalLayoutDirection provides direction) {
+            CompositionLocalProvider(LocalDensity provides Density(density)) {
                 PomodoroughTheme {
-                    Box(Modifier.fillMaxSize().absolutePadding(left = 19.dp, top = 23.dp, right = 43.dp, bottom = 67.dp)) {
-                        HalfOpenTimerScreen(state, enabled, actions(),
-                            FoldWindowState(FoldPosture.HalfOpen, orientation, hinge), MainTab.Timer, {})
+                    CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                        Box(Modifier.fillMaxSize().absolutePadding(left = 19.dp, top = 23.dp, right = 43.dp, bottom = 67.dp)) {
+                            HalfOpenTimerScreen(state, enabled, actions(),
+                                FoldWindowState(FoldPosture.HalfOpen, orientation, hinge), MainTab.Timer, {})
+                        }
                     }
                 }
             }
