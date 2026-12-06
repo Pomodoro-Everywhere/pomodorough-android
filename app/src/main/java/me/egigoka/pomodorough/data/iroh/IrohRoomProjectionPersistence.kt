@@ -63,9 +63,12 @@ internal class IrohRoomProjectionPersistence(
         pendingEntities: List<IrohOperationEntity>,
         baseSnapshot: LocalWorkspaceSnapshot? = null,
     ): IrohRoomProjection {
-        val cpDao = checkpoints ?: return project(
-            roomId, records.loadOperationsBounded(roomId) + pendingEntities, baseSnapshot,
-        )
+        val cpDao = checkpoints
+        if (cpDao == null || pendingEntities.any { it.domain == IrohDomain.genesis.name }) {
+            return project(
+                roomId, records.loadOperationsBounded(roomId) + pendingEntities, baseSnapshot,
+            )
+        }
         val folder = checkNotNull(checkpointFolder)
         val room = checkNotNull(rooms.irohRoom(roomId)) { "Iroh room is missing" }
         val (genesisRecord, genesis) = loadGenesis(roomId)
