@@ -2002,7 +2002,6 @@ class TimerRepository(
         } else if (runningFocusTimer != null && retargetNeeded) {
             if (!commitRetarget(runningFocusTimer, taskId)) return false
         }
-        publish()
         return true
     }
 
@@ -2022,6 +2021,7 @@ class TimerRepository(
                     selectedTaskOperations = neverSentProof.selectedTaskOperations + event.plan.operation.id,
                 )
                 installCoreProjection(event.plan.projection)
+                publish()
             }
         } catch (error: CancellationException) {
             throw error
@@ -2111,6 +2111,7 @@ class TimerRepository(
             selectedTaskOperations = neverSentProof.selectedTaskOperations + mutation.selectionOperation.id,
         )
         installCoreProjection(mutation.projection)
+        publish()
         scheduleAlarm()
     }
 
