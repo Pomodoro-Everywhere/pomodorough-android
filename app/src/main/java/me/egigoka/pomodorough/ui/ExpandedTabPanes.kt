@@ -123,7 +123,7 @@ private fun RowScope.TimerPanes(tabs: MainTabInputs) {
                     TaskSelector(heroState.taskSelectorState, heroActions.onSelectTask)
                 }
             }
-            taskTab(state, tabs.actions, tabs.mutationsEnabled, tabs.ui.taskDraft)
+            taskTab(state, tabs.actions, tabs.mutationsEnabled, tabs.ui)
         }
     }
 }

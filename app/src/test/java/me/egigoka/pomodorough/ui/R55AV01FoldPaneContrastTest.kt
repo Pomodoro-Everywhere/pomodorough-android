@@ -28,6 +28,8 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
@@ -122,7 +124,15 @@ class R55AV01FoldPaneContrastTest {
     @Config(qualifiers = PhoneLandscape)
     fun lightPhoneLandscapeHeroReads() {
         show(darkTheme = false) { case -> StaticPomodoroughScreen(appState(case)) }
-        assertEveryTimerCaseReads { case -> assertEquals("$case half-open layout", 0, tagCount("timer_half_open")) }
+        assertEveryTimerCaseReads { case ->
+            assertEquals("$case half-open layout", 0, tagCount("timer_half_open"))
+            if (case == TimerCase.Running) {
+                compose.onNodeWithText(SelectorLabels.first()).assertDoesNotExist()
+                measure(case, immersive = true)
+                compose.onNodeWithText(FocusedTask.title).performTouchInput { click() }
+                compose.waitForIdle()
+            }
+        }
     }
 
     @Test
@@ -210,11 +220,12 @@ class R55AV01FoldPaneContrastTest {
             "at ($x, $y) is ${hex(above)}, not ${hex(pageColor)}", contrastRatio(above, pageColor) < SameColour)
     }
 
-    private fun measure(case: TimerCase) {
+    private fun measure(case: TimerCase, immersive: Boolean = false) {
         val frame = renderedFrame()
         // A label is judged by its resolved colour and by what was painted in its
         // text box, so a draw-time fade that keeps the colour cannot pass.
-        (case.labels + SelectorLabels).forEach { label ->
+        val taskLabels = if (immersive) listOf(FocusedTask.title) else SelectorLabels
+        (case.labels + taskLabels).forEach { label ->
             val node = compose.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode()
             val box = frameBox(frame, node)
             val backdrop = dominantColor(frame, box)
@@ -227,7 +238,8 @@ class R55AV01FoldPaneContrastTest {
         // A button the scrolling hero cuts off is clipped to its visible slice,
         // whose middle rows miss the curved outline, so each one is scrolled into
         // view first.
-        (case.outlined + SelectorLabels.first()).forEach { label ->
+        val outlines = if (immersive) case.outlined else case.outlined + SelectorLabels.first()
+        outlines.forEach { label ->
             val matcher = hasText(label) and hasClickAction()
             compose.onNode(matcher).performScrollTo()
             val scrolled = renderedFrame()
@@ -322,7 +334,7 @@ class R55AV01FoldPaneContrastTest {
     }
 
     private fun renderedFrame(): Bitmap {
-        val view = (compose.onNodeWithText(SelectorLabels.first()).fetchSemanticsNode().root as ViewRootForTest).view
+        val view = (compose.onNodeWithText(FocusedTask.title).fetchSemanticsNode().root as ViewRootForTest).view
         val frame = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         compose.runOnUiThread { view.draw(Canvas(frame)) }
         return frame

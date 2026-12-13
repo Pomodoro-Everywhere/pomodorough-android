@@ -150,10 +150,24 @@ import me.egigoka.pomodorough.data.iroh.IrohConnectionStatus
 import me.egigoka.pomodorough.data.iroh.ReplicationMode
 
 @Composable
+internal fun RunningTaskTitle(state: TaskSelectorState, color: androidx.compose.ui.graphics.Color) {
+    state.tasks.firstOrNull { it.id == state.selectedTaskId }?.let {
+        Text(
+            it.title, Modifier.fillMaxWidth(), color = color, maxLines = 1,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 internal fun TaskSelector(
     state: TaskSelectorState,
     onSelectTask: (String?) -> Unit,
 ) {
+    if (LocalTimerImmersive.current) {
+        RunningTaskTitle(state, androidx.compose.material3.LocalContentColor.current)
+        return
+    }
     var expanded by remember { mutableStateOf(false) }
     val presentation = taskSelectorPresentation(state)
     Box(Modifier.fillMaxWidth()) {
@@ -397,6 +411,9 @@ internal data class TaskRowActions(
     val onBeginRename: () -> Unit = {},
     val onCancelRename: () -> Unit = {},
     val onRename: (String) -> Unit = {},
+    val completed: Boolean = false,
+    val onComplete: (() -> Unit)? = null,
+    val onStart: (() -> Unit)? = null,
 )
 
 @Composable
@@ -645,6 +662,14 @@ private fun TaskRowButtons(
     modifier: Modifier,
 ) {
     FlowRow(modifier, horizontalArrangement = Arrangement.End, itemVerticalAlignment = Alignment.CenterVertically) {
+        actions.onStart?.let { start ->
+            Button(onClick = start, enabled = enabled) { Text(stringResource(R.string.widget_start)) }
+        }
+        actions.onComplete?.let { complete ->
+            TextButton(onClick = complete) {
+                Text(stringResource(if (actions.completed) R.string.undo else R.string.done))
+            }
+        }
         TaskFocusButton(summary.task.title, actions.onSelectFocus, enabled, isFocusTask)
         RenameTaskButton(summary.task.title, actions.onBeginRename, enabled)
         DeleteTaskButton(summary.task.title, actions.onDelete, enabled, Modifier)

@@ -1,6 +1,12 @@
 package me.egigoka.pomodorough.ui
 
 import android.app.Activity
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -85,6 +91,13 @@ import me.egigoka.pomodorough.data.TimerStatus
 @Composable
 internal fun TimerScreen(state: AppState, actions: TimerScreenActions) {
     val ui = rememberTimerScreenUiState(state)
+    val feedback = LocalHapticFeedback.current
+    var previousAlert by remember { mutableStateOf(state.completionAlertTimerId) }
+    LaunchedEffect(state.completionAlertTimerId) {
+        val id = state.completionAlertTimerId
+        if (id != null && id != previousAlert) feedback.performHapticFeedback(HapticFeedbackType.LongPress)
+        previousAlert = id
+    }
     val mutationsEnabled = mutationsEnabled(state)
     val recentHistory = remember(state.history) { sortedRecentHistory(state.history) }
     // AND-32: Back from another tab returns to Timer first. Back on Timer
@@ -171,6 +184,7 @@ internal data class TimerScreenUiState(
     // secondary lists add it to their end padding so the undo snackbar,
     // which has no time limit, never keeps the last rows out of reach.
     val snackbarHeightPx: MutableIntState,
+    val board: TaskBoard,
 )
 
 @Composable
@@ -184,6 +198,8 @@ private fun rememberTimerScreenUiState(state: AppState): TimerScreenUiState {
     val snackbarHost = remember { SnackbarHostState() }
     val snackbarHeightPx = remember { mutableIntStateOf(0) }
     val tasks = rememberLazyListState()
+    val context = LocalContext.current
+    val board = remember(tasks, context) { TaskBoard(context, tasks) }
     val pattern = rememberLazyListState()
     val arrivals = rememberLazyListState()
     val network = rememberLazyListState()
@@ -201,9 +217,9 @@ private fun rememberTimerScreenUiState(state: AppState): TimerScreenUiState {
         state.historyResolution?.pendingStrategy,
         state.historyResolution?.recovery,
     ) { mutableStateOf<BootstrapStrategy?>(null) }
-    return remember(dialogs, navigation, confirmation, taskDraft, roomNameDraft, snackbarHost) {
+    return remember(dialogs, navigation, confirmation, taskDraft, roomNameDraft, snackbarHost, board) {
         TimerScreenUiState(
-            dialogs, navigation, confirmation, taskDraft, roomNameDraft, snackbarHost, snackbarHeightPx,
+            dialogs, navigation, confirmation, taskDraft, roomNameDraft, snackbarHost, snackbarHeightPx, board,
         )
     }
 }
@@ -308,9 +324,30 @@ private fun MainScreenScaffold(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val navigation = ui.navigation
-    val subdued = isNavigationSubdued(running, navigation.activeTab)
+    var revealed by remember(running, navigation.activeTab) { mutableStateOf(false) }
+    val subdued = isNavigationSubdued(running, navigation.activeTab) && !revealed
+    BackHandler(enabled = subdued) { revealed = true }
+    val reveal = if (subdued) Modifier.pointerInput(Unit) {
+        detectTapGestures { revealed = true }
+    } else Modifier
+    CompositionLocalProvider(LocalTimerImmersive provides subdued) {
+        TimerScaffold(navigationStyle, ui, subdued, reveal, content)
+    }
+}
+
+internal val LocalTimerImmersive = compositionLocalOf { false }
+
+@Composable
+private fun TimerScaffold(
+    navigationStyle: MainNavigationStyle,
+    ui: TimerScreenUiState,
+    subdued: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable (PaddingValues) -> Unit,
+) {
+    val navigation = ui.navigation
     Scaffold(
-        modifier = Modifier.fillMaxSize().systemBarsPadding(),
+        modifier = modifier.fillMaxSize().systemBarsPadding(),
         bottomBar = {
             if (navigationStyle == MainNavigationStyle.Bar) {
                 MainNavigationBar(navigation.activeTab, subdued = subdued) { navigation.activeTab = it }
@@ -707,7 +744,7 @@ private fun SecondaryTabList(
                     secondaryHeader(state, contentActions)
                     when (activeTab) {
                         MainTab.Timer -> Unit
-                        MainTab.Tasks -> taskTab(state, actions, mutationsEnabled, ui.taskDraft)
+                        MainTab.Tasks -> taskTab(state, actions, mutationsEnabled, ui)
                         MainTab.Pattern -> patternTab(state, actions, mutationsEnabled)
                         MainTab.Arrivals -> arrivalsTab(state, recentHistory, knownTaskTitles)
                         MainTab.Network -> networkTab(state, actions, mutationsEnabled, ui.roomNameDraft)
@@ -744,7 +781,7 @@ internal fun LazyListScope.taskTab(
     state: AppState,
     actions: TimerScreenActions,
     mutationsEnabled: Boolean,
-    taskDraft: TaskDraftUiState,
+    ui: TimerScreenUiState,
 ) {
     val editing = actions.taskEditing
     val summaries = visibleTaskSummaries(state.taskSummaries, editing.pendingDeletion)
@@ -753,7 +790,7 @@ internal fun LazyListScope.taskTab(
             summaries,
             mutationsEnabled,
             actions.onAddTask,
-            taskDraft,
+            ui.taskDraft,
             Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
         )
     }
@@ -767,12 +804,16 @@ internal fun LazyListScope.taskTab(
         }
     } else {
         item { TaskColumnLabels(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
-        items(summaries, key = { it.task.id }) { summary ->
+        val board = ui.board
+        val ordered = board.visibleTasks(summaries)
+        board.completedToggle(this, summaries)
+        items(ordered, key = { it.task.id }) { summary ->
             TaskSummaryRow(
                 summary,
                 mutationsEnabled,
-                taskRowActions(actions, summary.task.id),
-                Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
+                taskRowActions(actions, summary.task.id, ui, state.timer?.status),
+                with(board) { Modifier.dragTask(summary.task.id, ordered) }
+                    .padding(horizontal = 16.dp, vertical = 5.dp),
                 isFocusTask = state.selectedTaskId == summary.task.id,
                 editing = editing.editingTaskId == summary.task.id,
             )
@@ -780,7 +821,19 @@ internal fun LazyListScope.taskTab(
     }
 }
 
-private fun taskRowActions(actions: TimerScreenActions, taskId: String) = TaskRowActions(
+private fun taskRowActions(
+    actions: TimerScreenActions, taskId: String, ui: TimerScreenUiState, status: String?,
+) = TaskRowActions(
+    completed = ui.board.isDone(taskId),
+    onComplete = { ui.board.toggle(taskId) },
+    onStart = actions.taskEditing.onStartFocus?.takeUnless {
+        status == TimerStatus.Running || status == TimerStatus.Paused || ui.board.isDone(taskId)
+    }?.let { start ->
+        {
+            start(taskId)
+            ui.navigation.activeTab = MainTab.Timer
+        }
+    },
     onDelete = { actions.onDeleteTask(taskId) },
     onSelectFocus = { actions.onSelectTask(taskId) },
     onBeginRename = { actions.taskEditing.onBeginRename(taskId) },

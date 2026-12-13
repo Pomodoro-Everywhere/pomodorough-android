@@ -128,6 +128,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun taskEditingActions() = TaskEditingActions(
+        onStartFocus = viewModel.startFocusTask,
         editingTaskId = viewModel.editingTaskId,
         onBeginRename = viewModel::beginTaskRename,
         onCancelRename = viewModel::cancelTaskRename,

@@ -61,6 +61,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -76,10 +78,12 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -255,6 +259,9 @@ private fun PortraitTimerHero(
     // PortraitTimerScreen owns scrolling for the header, messages, and hero together.
     Column(Modifier.padding(PortraitHeroPadding)) {
         TimerOrbit(state, palette, orbitMaxSize)
+        if (LocalTimerImmersive.current) {
+            RunningTaskTitle(state.taskSelectorState, textColor)
+        }
         Spacer(Modifier.height(6.dp))
         // The controls come straight after the countdown, so Start, Pause or
         // Resume is on screen together with it before any scrolling. Progress,
@@ -265,7 +272,7 @@ private fun PortraitTimerHero(
         Spacer(Modifier.height(6.dp))
         LongBreakProgress(state.longBreakProgress, textColor)
         Spacer(Modifier.height(6.dp))
-        TaskSelector(state.taskSelectorState, actions.onSelectTask)
+        if (!LocalTimerImmersive.current) TaskSelector(state.taskSelectorState, actions.onSelectTask)
         if (timerOutcomeMessage(state.timer?.status) != null) {
             Spacer(Modifier.height(8.dp))
             TimerOutcome(state.timer?.status, textColor)
@@ -567,13 +574,13 @@ private fun LandscapeStopSoundAction(onClick: () -> Unit, enabled: Boolean) {
 internal fun LongBreakProgress(progress: Int, color: Color) {
     val progressDescription = catalogStringResource(R.string.pomodoro_progress, progress)
     Text(
-        text = "●".repeat(progress) + "○".repeat(4 - progress),
+        text = "●".repeat(progress) + "○".repeat(4 - progress) + if (progress > 0) "  $progress / 4" else "",
         modifier = Modifier
             .fillMaxWidth()
             .clearAndSetSemantics {
                 contentDescription = progressDescription
             },
-        color = color.copy(alpha = 0.78f),
+        color = color,
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Bold,
         style = MaterialTheme.typography.labelMedium,
@@ -641,7 +648,8 @@ private fun LandscapeReadoutTime(
     val captionSize = MaterialTheme.typography.labelMedium.fontSize
     Text(
         text = timerTimeText(minutes, seconds, paused, textColor),
-        modifier = modifier.fillMaxWidth().shrinkIntoHeight(minScale = captionSize.value / fontSize.value),
+        modifier = modifier.fillMaxWidth().digitTransition(seconds, paused)
+            .shrinkIntoHeight(minScale = captionSize.value / fontSize.value),
         color = textColor,
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Black,
@@ -651,6 +659,18 @@ private fun LandscapeReadoutTime(
         overflow = TextOverflow.Ellipsis,
         textAlign = TextAlign.Center,
     )
+}
+
+@Composable
+private fun Modifier.digitTransition(seconds: Long, paused: Boolean): Modifier {
+    val opacity = remember { Animatable(1f) }
+    LaunchedEffect(seconds) {
+        if (!paused && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            opacity.snapTo(0.92f)
+            opacity.animateTo(1f, tween(160))
+        } else opacity.snapTo(1f)
+    }
+    return graphicsLayer { alpha = opacity.value }
 }
 
 private data class TimerReadoutState(
@@ -803,6 +823,10 @@ internal fun LandscapeTaskSelector(
     spacing: LandscapeTimerSpacing,
     onSelectTask: (String?) -> Unit,
 ) {
+    if (LocalTimerImmersive.current) {
+        RunningTaskTitle(state, Cloud)
+        return
+    }
     var expanded by remember { mutableStateOf(false) }
     val presentation = taskSelectorPresentation(state)
     Box {
@@ -871,7 +895,9 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
         ringStroke = orbitRingClearInset(safeOrbitSize),
         content = TimerDialContent(
             backdrop = { TimerDialBackdrop(readout.phase, readout.status, readout.progressState) },
-            sky = { TimerDialSky(readout.phase, readout.status, readout.progressState) },
+            sky = {
+                TimerDialSky(readout.phase, readout.status, readout.progressState, state.activeCompletionAlertTimerId)
+            },
             ring = {
                 TimerOrbitCanvas(
                     readout.progressState,
@@ -918,7 +944,13 @@ private fun TimerDialBackdrop(phase: String, status: String, progressState: Stat
 }
 
 @Composable
-private fun TimerDialSky(phase: String, status: String, progressState: State<Float>) {
+private fun TimerDialSky(
+    phase: String,
+    status: String,
+    progressState: State<Float>,
+    completionAlertTimerId: String?,
+) {
+    val light = completionSunrise(completionAlertTimerId)
     Box(
         Modifier
             .fillMaxSize()
@@ -926,9 +958,31 @@ private fun TimerDialSky(phase: String, status: String, progressState: State<Flo
                 val sky = PhaseSky(size.minDimension, phase)
                 onDrawBehind {
                     sky.paint(this, dialSkyProgress(status, progressState.value))
+                    if (light.value > 0f) {
+                        drawRect(
+                            Brush.radialGradient(
+                                listOf(Butter.copy(alpha = light.value), Color.Transparent),
+                                center = Offset(size.width / 2, size.height * 0.74f),
+                                radius = size.height * 0.48f,
+                            ),
+                        )
+                    }
                 }
             },
     )
+}
+
+@Composable
+private fun completionSunrise(alert: String?): Animatable<Float, androidx.compose.animation.core.AnimationVector1D> {
+    val light = remember { Animatable(0f) }
+    LaunchedEffect(alert) {
+        light.snapTo(0f)
+        if (alert != null && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            light.animateTo(0.42f, tween(450))
+            light.animateTo(0f, tween(900))
+        }
+    }
+    return light
 }
 
 internal const val TimerDialTag = "timer_dial"
@@ -1097,6 +1151,29 @@ internal fun dialBackdrop(phase: String) = if (phase == TimerPhase.Focus) Color(
 
 internal fun dialLabelColor(phase: String) = if (phase == TimerPhase.Focus) Midnight else Cloud
 
+// A feathered halo keeps the center readable on stacked cards and over snow.
+// Cache the gradient by measured text size, independent of the timer tick.
+private fun Modifier.dialHalo(phase: String) = drawWithCache {
+    if (size.isEmpty()) return@drawWithCache onDrawBehind {}
+    val color = dialBackdrop(phase)
+    val radius = size.height * 0.72f
+    val spread = size.height * 0.4f
+    val halo = Brush.radialGradient(
+        0f to color,
+        0.69f to color,
+        0.78f to color.copy(alpha = color.alpha * 0.70f),
+        0.9f to color.copy(alpha = color.alpha * 0.22f),
+        1f to color.copy(alpha = 0f),
+        center = Offset(size.width / 2, size.height / 2),
+        radius = radius,
+    )
+    onDrawBehind {
+        scale(scaleX = (size.width / 2 + spread) / radius, scaleY = 1f) {
+            drawCircle(halo, radius)
+        }
+    }
+}
+
 // Padding follows the dial so the board never pushes the digits past
 // the ring at large font scales.
 @Composable
@@ -1107,12 +1184,14 @@ private fun DepartureBoard(minutes: Long, seconds: Long, paused: Boolean, orbitS
     Text(
         text = timerTimeText(minutes, seconds, paused, digits),
         modifier = Modifier
-            .background(dialBackdrop(phase), DialLabelShape)
+            .dialHalo(phase)
+            .digitTransition(seconds, paused)
             .padding(horizontal = safeOrbitSize * 0.035f, vertical = safeOrbitSize * 0.01f),
         color = digits,
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Black,
-        fontSize = orbitTimeFontSize(safeOrbitSize, fontScale),
+        fontSize = orbitTimeFontSize(safeOrbitSize, fontScale) *
+            if (LocalTimerImmersive.current && fontScale <= 1f) 1.08f else 1f,
         letterSpacing = orbitTimeLetterSpacing(fontScale),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -1126,7 +1205,7 @@ internal fun TimerDialPhase(phase: String, orbitSize: Dp) {
     Text(
         text = phaseLabel(phase),
         modifier = Modifier
-            .background(dialBackdrop(phase), DialLabelShape)
+            .dialHalo(phase)
             .padding(horizontal = safeOrbitSize * 0.035f, vertical = safeOrbitSize * 0.01f),
         color = dialLabelColor(phase),
         style = MaterialTheme.typography.titleLarge,
@@ -1135,17 +1214,17 @@ internal fun TimerDialPhase(phase: String, orbitSize: Dp) {
 
 @Composable
 private fun TimerDialStatusChip(status: String, duration: Long, phase: String) {
+    if (status != TimerStatus.Paused && status != TimerStatus.Running) {
+        // Keep the dial layout slot. Start already signals readiness.
+        Box(Modifier)
+        return
+    }
     Surface(
-        color = dialBackdrop(phase),
+        modifier = Modifier.dialHalo(phase),
+        color = Color.Transparent,
         contentColor = dialLabelColor(phase),
-        shape = CircleShape,
     ) {
-        if (status == TimerStatus.Paused || status == TimerStatus.Running) {
-            ServiceStatusChip(status, duration)
-        } else {
-            // Keep the dial layout slot. Start already signals readiness.
-            Box(Modifier)
-        }
+        ServiceStatusChip(status, duration)
     }
 }
 

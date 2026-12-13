@@ -69,6 +69,11 @@ class PomodoroughViewModel(
     fun resetLocalAccount() = launch { repository.resetLocalAccount() }
     fun deleteAccount(confirmation: String) = launch { repository.deleteAccount(confirmation) }
     fun refresh() = repository.refresh()
+    internal val startFocusTask: ((String) -> Unit)? =
+        (repository as? me.egigoka.pomodorough.data.TaskFocusStarter)?.let { starter ->
+            { id -> launch { starter.startFocusTask(id) } }
+        }
+
     fun toggleTimer() = launch { repository.toggleTimer() }
     fun finishTimer() = launch { repository.finishTimer() }
     fun cancelTimer() = launch { repository.cancelAndClearTimer() }
