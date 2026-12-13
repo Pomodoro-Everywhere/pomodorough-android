@@ -293,6 +293,9 @@ private fun MainTabContent(timerLayout: TimerLayoutDecision, panes: WindowPaneLa
     }
 }
 
+internal fun isNavigationSubdued(running: Boolean, activeTab: MainTab): Boolean =
+    running && activeTab == MainTab.Timer
+
 // AND-26: every tab shares one scaffold, so the navigation keeps its place
 // when the user switches tabs. mainNavigationStyle picks a side rail or a
 // bottom bar from the window size; both surfaces share MainTab so every
@@ -305,7 +308,7 @@ private fun MainScreenScaffold(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val navigation = ui.navigation
-    val subdued = running && navigation.activeTab == MainTab.Timer
+    val subdued = isNavigationSubdued(running, navigation.activeTab)
     Scaffold(
         modifier = Modifier.fillMaxSize().systemBarsPadding(),
         bottomBar = {
@@ -385,10 +388,13 @@ internal fun HalfOpenTimerScreen(
     onSelectTab: (MainTab) -> Unit,
     snackbarHost: SnackbarHostState = remember { SnackbarHostState() },
 ) {
+    val subdued = isNavigationSubdued(state.timer?.status == TimerStatus.Running, activeTab)
     Scaffold(
         modifier = Modifier.fillMaxSize().systemBarsPadding(),
         bottomBar = {
-            Box(Modifier.testTag("timer_fold_navigation")) { MainNavigationBar(activeTab, onSelect = onSelectTab) }
+            Box(Modifier.testTag("timer_fold_navigation")) {
+                MainNavigationBar(activeTab, subdued = subdued, onSelect = onSelectTab)
+            }
         },
         snackbarHost = { UndoSnackbarHost(snackbarHost) },
     ) { padding ->
