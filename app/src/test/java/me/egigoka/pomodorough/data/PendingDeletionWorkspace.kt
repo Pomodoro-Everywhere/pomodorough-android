@@ -27,6 +27,7 @@ import me.egigoka.pomodorough.data.auth.GoogleCredentialProvider
 import me.egigoka.pomodorough.data.iroh.IrohReplicationController
 import me.egigoka.pomodorough.data.iroh.ReplicationMode
 import me.egigoka.pomodorough.data.local.LocalStateEntity
+import me.egigoka.pomodorough.data.local.LocalWorkspaceCoordinator
 import me.egigoka.pomodorough.data.local.PendingBootstrapResolutionEntity
 import me.egigoka.pomodorough.data.local.PomodoroughDatabase
 import org.junit.Assert.assertTrue
@@ -46,6 +47,7 @@ internal class PendingDeletionWorkspace(
     )
     val auth = RecordingAuth(signedIn = account != null)
     val service = AccountService()
+    val coordinator = LocalWorkspaceCoordinator()
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     private val database = Room.inMemoryDatabaseBuilder(context, PomodoroughDatabase::class.java)
         .allowMainThreadQueries().build()
@@ -82,6 +84,7 @@ internal class PendingDeletionWorkspace(
             networkAvailable = { online },
             sharedCoreDispatch = ::dispatch,
             replication = replication,
+            workspaceCoordinator = coordinator,
         ).also(repositories::add)
         repository.initialize()
         return repository
@@ -134,6 +137,12 @@ internal class PendingDeletionWorkspace(
 
     /** The stored local workspace row, as the next process reads it. */
     suspend fun storedLocal(): LocalStateEntity = requireNotNull(database.timerDao().localState())
+
+    /** Updates the stored local owner row, standing in for a workspace owner swap in storage. */
+    suspend fun replaceStoredOwner(owner: User) {
+        val current = storedLocal()
+        database.timerDao().insertState(current.copy(ownerUserId = owner.id, userJson = json.encodeToString(owner)))
+    }
 
     /** Saves a history resolution of [owner] that the next process cannot decode, so it asks to review it again. */
     suspend fun saveCorruptedResolution(owner: User) = database.timerDao().upsertBootstrapResolution(
