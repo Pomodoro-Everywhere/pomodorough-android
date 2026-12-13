@@ -293,7 +293,12 @@ internal fun PrimaryTimerButton(state: TimerHeroState, onClick: () -> Unit) {
 // A ticket-gold button on the navy focus card in both themes: the one
 // bright control on the screen. Ink on Butter reads at 11.7:1.
 @Composable
-private fun primaryTimerButtonColors() = ButtonDefaults.buttonColors(containerColor = Butter, contentColor = Ink)
+internal fun primaryTimerButtonColors(): ButtonColors = ButtonDefaults.buttonColors(
+    containerColor = Butter,
+    contentColor = Ink,
+    disabledContainerColor = disabledFilledContainerColor(),
+    disabledContentColor = disabledFilledContentColor(),
+)
 
 @Composable
 private fun timerToggleLabel(status: String, selectedPhase: String): String = when (status) {
@@ -363,11 +368,18 @@ internal fun outlinedHeroButtonColors(): ButtonColors {
 }
 
 @Composable
+internal fun finishTimerButtonColors(): ButtonColors = ButtonDefaults.filledTonalButtonColors(
+    disabledContainerColor = disabledFilledContainerColor(),
+    disabledContentColor = disabledFilledContentColor(),
+)
+
+@Composable
 private fun PortraitFinishAction(onClick: () -> Unit, enabled: Boolean) {
     FilledTonalButton(
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier.heightIn(min = 48.dp),
+        colors = finishTimerButtonColors(),
     ) { Text(stringResource(R.string.finish)) }
 }
 
@@ -502,15 +514,20 @@ private fun LandscapeSkipAction(state: TimerHeroState, onSelectPhase: (String) -
 }
 
 @Composable
+internal fun landscapePrimaryTimerButtonColors(): ButtonColors = ButtonDefaults.buttonColors(
+    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+    contentColor = darkModeTextColor(Ink),
+    disabledContainerColor = disabledFilledContainerColor(),
+    disabledContentColor = disabledFilledContentColor(),
+)
+
+@Composable
 private fun LandscapePrimaryTimerAction(state: TimerHeroState, onClick: () -> Unit, status: String) {
     Button(
         onClick = onClick,
         enabled = state.ready,
         modifier = Modifier.marksPrimaryTimerControlBottom().heightIn(min = 48.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-            contentColor = darkModeTextColor(Ink),
-        ),
+        colors = landscapePrimaryTimerButtonColors(),
     ) { Text(timerToggleLabel(status, state.settings.selectedPhase)) }
 }
 
@@ -520,6 +537,7 @@ private fun LandscapeFinishAction(onClick: () -> Unit, enabled: Boolean) {
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier.heightIn(min = 48.dp),
+        colors = finishTimerButtonColors(),
     ) { Text(stringResource(R.string.finish)) }
 }
 
