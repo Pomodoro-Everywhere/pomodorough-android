@@ -301,7 +301,7 @@ private fun IdentityRecoveryCard(
             Button(
                 onClick = onReview,
                 enabled = enabled,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
                 Text(identityRecoveryReviewLabel(kind))
             }
@@ -532,7 +532,7 @@ private fun JoinRoomCard(
             Button(
                 onClick = onJoin,
                 enabled = enabled && joinCode.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().height(54.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = darkModeTextColor(Cloud)),
             ) { Text(stringResource(R.string.join_room)) }
         }

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -370,9 +371,12 @@ internal fun PhaseDurationControls(
     }
     Text(
         "$minutes",
-        modifier = Modifier.width(56.dp).clearAndSetSemantics {
-            contentDescription = durationDescription
-        },
+        modifier = Modifier
+            .clearAndSetSemantics {
+                contentDescription = durationDescription
+            }
+            .widthIn(min = 48.dp)
+            .padding(horizontal = 8.dp),
         color = if (selected) selectedTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Black,
@@ -402,9 +406,9 @@ internal fun StepButton(
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier
-            .size(48.dp)
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .semantics { contentDescription = description },
-        contentPadding = PaddingValues(0.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
     ) {
         Text(text, fontSize = 22.sp, fontWeight = FontWeight.Black)
     }
@@ -566,12 +570,15 @@ private fun HistoryRowContent(
 @Composable
 private fun HistoryPhaseStamp(phase: String, palette: PhasePalette) {
     Surface(
-        modifier = Modifier.size(48.dp),
+        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
         color = palette.container,
         contentColor = contentColorForContainer(palette.container),
         shape = RoundedCornerShape(16.dp),
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             Text(phaseStamp(phase), fontWeight = FontWeight.Black)
         }
     }
