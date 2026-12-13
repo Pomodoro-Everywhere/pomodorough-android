@@ -5155,8 +5155,8 @@ class TimerRepository(
     // The idle hero offers "Skip to <phase>". Shared Core owns the destination
     // through timer.completionState.v1, so the long-break cadence is never
     // recomputed here. Publish runs often; the memo keeps one core call per
-    // distinct (selected phase, history, local day). A core failure hides the
-    // control instead of guessing.
+    // distinct (selected phase, history, local day, time zone). A core failure
+    // hides the control instead of guessing.
     private fun skipDestinationPhase(): String? {
         if (!initialized.isCompleted || projection.timer?.status in activeStatuses) return null
         // R54-A16: without a workspace or after a recorded projection failure, the control hides
@@ -5166,7 +5166,7 @@ class TimerRepository(
         val zoneId = ZoneId.systemDefault()
         val day = reference.atZone(zoneId).toLocalDate()
         val memo = skipDestinationMemo
-        if (memo != null && memo.matches(settings.selectedPhase, projection.history, day)) return memo.phase
+        if (memo != null && memo.matches(settings.selectedPhase, projection.history, day, zoneId)) return memo.phase
         val phase = try {
             coreSkipDestination.destination(
                 CoreSkipDestinationInput(settings.selectedPhase, projection.history, reference, zoneId),
@@ -5177,7 +5177,7 @@ class TimerRepository(
             CrashReporter.report(error)
             null
         }
-        skipDestinationMemo = SkipDestinationMemo(settings.selectedPhase, projection.history, day, phase)
+        skipDestinationMemo = SkipDestinationMemo(settings.selectedPhase, projection.history, day, zoneId, phase)
         return phase
     }
 
@@ -5241,8 +5241,12 @@ private data class SkipDestinationMemo(
     val sourcePhase: String,
     val history: List<HistoryItem>,
     val day: LocalDate,
+    val zoneId: ZoneId,
     val phase: String?,
 ) {
-    fun matches(sourcePhase: String, history: List<HistoryItem>, day: LocalDate): Boolean =
-        this.sourcePhase == sourcePhase && (this.history === history || this.history == history) && this.day == day
+    fun matches(sourcePhase: String, history: List<HistoryItem>, day: LocalDate, zoneId: ZoneId): Boolean =
+        this.sourcePhase == sourcePhase &&
+            (this.history === history || this.history == history) &&
+            this.day == day &&
+            this.zoneId == zoneId
 }

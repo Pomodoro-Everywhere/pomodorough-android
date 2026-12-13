@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import java.time.Instant
+import java.util.TimeZone
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
@@ -148,7 +150,27 @@ class R54A16SkipDestinationGateTest {
         assertEquals(listOf(ProjectionFailure), reported.map { it.message })
     }
 
-    private suspend fun startedRepository(): TimerRepository {
+    // R56-A03: changing time zone on the same local date must still invalidate the skip memo.
+    @Test
+    fun timezoneChangeOnSameCalendarDateInvalidatesSkipDestinationMemo() = runBlocking {
+        val originalZone = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            val fixedNowMs = Instant.parse("2026-06-01T12:00:00Z").toEpochMilli()
+            val repo = startedRepository(currentTimeMillis = { fixedNowMs })
+            assertEquals(1, core.skipDestinationCalls())
+
+            TimeZone.setDefault(TimeZone.getTimeZone("America/Los_Angeles"))
+            repo.dismissNotice()
+            assertEquals(2, core.skipDestinationCalls())
+        } finally {
+            TimeZone.setDefault(originalZone)
+        }
+    }
+
+    private suspend fun startedRepository(
+        currentTimeMillis: () -> Long = System::currentTimeMillis,
+    ): TimerRepository {
         val repo = TimerRepository(
             context = context,
             dao = database.timerDao(),
@@ -156,6 +178,7 @@ class R54A16SkipDestinationGateTest {
             auth = SignedOutAuth(),
             json = json,
             networkAvailable = { false },
+            currentTimeMillis = currentTimeMillis,
             sharedCoreDispatch = core::dispatch,
         ).also(repositories::add)
         repo.initialize()

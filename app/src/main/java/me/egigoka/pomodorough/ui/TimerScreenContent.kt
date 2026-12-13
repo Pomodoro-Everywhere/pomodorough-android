@@ -1,5 +1,9 @@
 package me.egigoka.pomodorough.ui
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -65,12 +69,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,8 +90,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.unit.takeOrElse
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -110,6 +122,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -283,12 +296,64 @@ internal data class TimerContentActions(
 internal fun noticeRetry(state: AppState, actions: TimerContentActions): (() -> Unit)? =
     state.noticeAction?.let { retry -> { actions.onRetryNotice(retry) } }
 
-internal fun timerHeroState(state: AppState, mutationsEnabled: Boolean) = TimerHeroState(
+internal data class LocalDayKey(val day: LocalDate, val zone: ZoneId) {
+    fun startOfDayInstant(): Instant = day.atStartOfDay(zone).toInstant()
+
+    companion object {
+        fun current(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()) =
+            LocalDayKey(now.atZone(zone).toLocalDate(), zone)
+    }
+}
+
+// Tracks local calendar date and time zone so day-scoped memos invalidate across
+// midnight or zone changes even while state.history is unchanged (R56-A03).
+@Composable
+internal fun rememberLocalDayKey(
+    now: () -> Instant = Instant::now,
+    zoneId: () -> ZoneId = ZoneId::systemDefault,
+): LocalDayKey {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentNow by rememberUpdatedState(now)
+    val currentZone by rememberUpdatedState(zoneId)
+    val observed = remember { mutableStateOf(LocalDayKey.current(now(), zoneId())) }
+    DisposableEffect(context, lifecycleOwner) {
+        val refresh = { observed.value = LocalDayKey.current(currentNow(), currentZone()) }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context, intent: Intent) = refresh()
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_DATE_CHANGED)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) refresh()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            context.unregisterReceiver(receiver)
+        }
+    }
+    val current = LocalDayKey.current(now(), zoneId())
+    SideEffect { if (observed.value != current) observed.value = current }
+    // Reading observed.value subscribes this composition scope to broadcast and resume updates.
+    return if (observed.value == current) observed.value else current
+}
+
+internal fun timerHeroState(
+    state: AppState,
+    mutationsEnabled: Boolean,
+    reference: Instant = Instant.now(),
+    zoneId: ZoneId = ZoneId.systemDefault(),
+) = TimerHeroState(
     timer = state.timer,
     activeCompletionAlertTimerId = state.completionAlertTimerId,
     settings = state.settings,
     longBreakProgress = TimerPresentation.longBreakProgress(
-        TimerPresentation.completedFocusCountForDay(state.history),
+        TimerPresentation.completedFocusCountForDay(state.history, reference, zoneId),
     ),
     ready = state.ready && mutationsEnabled,
     tasks = state.tasks,
@@ -298,10 +363,20 @@ internal fun timerHeroState(state: AppState, mutationsEnabled: Boolean) = TimerH
 )
 
 @Composable
-internal fun rememberTimerHeroState(state: AppState, mutationsEnabled: Boolean): TimerHeroState {
-    val longBreakProgress = remember(state.history) {
+internal fun rememberTimerHeroState(
+    state: AppState,
+    mutationsEnabled: Boolean,
+    now: () -> Instant = Instant::now,
+    zoneId: () -> ZoneId = ZoneId::systemDefault,
+): TimerHeroState {
+    val dayKey = rememberLocalDayKey(now, zoneId)
+    val longBreakProgress = remember(state.history, dayKey) {
         TimerPresentation.longBreakProgress(
-            TimerPresentation.completedFocusCountForDay(state.history),
+            TimerPresentation.completedFocusCountForDay(
+                state.history,
+                dayKey.startOfDayInstant(),
+                dayKey.zone,
+            ),
         )
     }
     return remember(
