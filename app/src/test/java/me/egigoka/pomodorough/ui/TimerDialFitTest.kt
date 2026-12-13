@@ -3,6 +3,7 @@ package me.egigoka.pomodorough.ui
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -69,5 +70,22 @@ class TimerDialFitTest {
         assertEquals(phoneInset * (450f / 318f), tabletInset, 0.01f)
         assertEquals(RoundedCornerShape(12.dp), DialLabelShape)
         assertNotEquals(RoundedCornerShape(12), DialLabelShape)
+    }
+
+    @Test
+    fun orbitTimeFontSizeScalesProportionallyForCompactRings() {
+        val standard = orbitTimeFontSize(318.dp, 1f)
+        val belowThreshold = orbitTimeFontSize(260.dp, 1f)
+        val smallPortrait = orbitTimeFontSize(183.dp, 1f)
+        val minimumRing = orbitTimeFontSize(132.dp, 1f)
+        val zeroRing = orbitTimeFontSize(0.dp, 1f)
+        assertTrue("compact ring $smallPortrait should be smaller than $belowThreshold", smallPortrait < belowThreshold)
+        assertTrue("260dp ring $belowThreshold should be smaller than 318dp $standard", belowThreshold < standard)
+        assertTrue("132dp ring $minimumRing should be smaller than 183dp $smallPortrait", minimumRing < smallPortrait)
+        assertEquals(standard.value * (183f / 318f), smallPortrait.value, 0.05f)
+        assertTrue(
+            "zero/negative rings keep a readable floor",
+            zeroRing >= 24.sp && zeroRing == orbitTimeFontSize((-28).dp, 1f),
+        )
     }
 }

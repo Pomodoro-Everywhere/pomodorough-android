@@ -462,7 +462,14 @@ internal fun landscapeReadoutFontSize(availableHeight: Dp, availableWidth: Dp): 
 // scales with the system, so the base shrinks to compensate.
 internal fun orbitTimeFontSize(orbitSize: Dp, fontScale: Float): androidx.compose.ui.unit.TextUnit {
     // AND-29: a dial larger than the phone maximum scales its digits with the ring.
-    val base = if (orbitSize < 280.dp) 48f else 62f * maxOf(1f, orbitSize / PhoneOrbitMaxSize)
+    // Compact dials below 280 dp scale down at the same ratio so the digits keep
+    // their corners clear of the inscribed ticks instead of forcing stacked mode.
+    val proportional = PhoneOrbitBaseFontSize * (orbitSize / PhoneOrbitMaxSize)
+    val base = if (orbitSize < CompactOrbitFontThreshold) {
+        proportional.coerceIn(MinOrbitBaseFontSize, CompactOrbitMaxFontSize)
+    } else {
+        maxOf(PhoneOrbitBaseFontSize, proportional)
+    }
     val compensation = when {
         fontScale >= 2f -> 0.6f
         fontScale >= 1.3f -> 0.75f
@@ -990,6 +997,10 @@ internal const val TimerDialTag = "timer_dial"
 // The largest dial a phone layout asks for. Phone layouts keep it; it is
 // also the size at which the countdown digits have their base size.
 private val PhoneOrbitMaxSize = 318.dp
+private val CompactOrbitFontThreshold = 280.dp
+private const val PhoneOrbitBaseFontSize = 62f
+private const val CompactOrbitMaxFontSize = 48f
+private const val MinOrbitBaseFontSize = 24f
 
 private const val OrbitArcStrokeRatio = 0.023f
 private const val OrbitTickStrokeRatio = 0.004f
