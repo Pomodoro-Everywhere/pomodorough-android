@@ -9,8 +9,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
@@ -50,7 +50,7 @@ class TaskRenameRowTest {
         val focus = compose.onNodeWithContentDescription("Focus task, Alpha")
         val bounds = focus.fetchSemanticsNode().boundsInRoot
         focus.performClick()
-        focus.assertIsSelected().assertIsNotEnabled()
+        focus.assertIsSelected().assertIsEnabled()
         assertEquals(bounds, focus.fetchSemanticsNode().boundsInRoot)
         compose.onNodeWithContentDescription("Rename Alpha").performClick()
         focus.assertDoesNotExist()

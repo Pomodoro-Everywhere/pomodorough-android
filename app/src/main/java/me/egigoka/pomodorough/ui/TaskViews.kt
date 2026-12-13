@@ -47,8 +47,11 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonColors
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.DropdownMenu
@@ -94,11 +97,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -641,25 +646,61 @@ private fun TaskRowButtons(
     }
 }
 
+private const val DisabledFocusAlpha = 0.38f
+
+// R56-A05: light surfaceVariant and primaryContainer are both Lavender (1.00:1),
+// and dark primaryContainer sits at 1.29:1 against surfaceVariant. primary/onPrimary
+// keeps the active focus pill distinct in both themes (5.48:1 light, 6.79:1 dark)
+// with readable content (11.76:1 light, 9.02:1 dark), while disabled states dim
+// consistently at Material's 0.38 alpha alongside the inner RadioButton.
+@Composable
+internal fun taskFocusButtonColors(isFocusTask: Boolean): ButtonColors {
+    val container = if (isFocusTask) MaterialTheme.colorScheme.primary else Color.Transparent
+    val content = if (isFocusTask) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        darkModeTextColor(MaterialTheme.colorScheme.primary)
+    }
+    return ButtonDefaults.textButtonColors(
+        containerColor = container,
+        contentColor = content,
+        disabledContainerColor = container,
+        disabledContentColor = content.copy(alpha = DisabledFocusAlpha),
+    )
+}
+
+@Composable
+internal fun taskFocusRadioColors(): RadioButtonColors {
+    val selected = MaterialTheme.colorScheme.onPrimary
+    val unselected = darkModeTextColor(MaterialTheme.colorScheme.primary)
+    return RadioButtonDefaults.colors(
+        selectedColor = selected,
+        unselectedColor = unselected,
+        disabledSelectedColor = selected.copy(alpha = DisabledFocusAlpha),
+        disabledUnselectedColor = unselected.copy(alpha = DisabledFocusAlpha),
+    )
+}
+
 @Composable
 private fun TaskFocusButton(title: String, onSelect: () -> Unit, enabled: Boolean, isFocusTask: Boolean) {
     val label = stringResource(R.string.focus_task_named, title)
-    val accent = darkModeTextColor(MaterialTheme.colorScheme.primary)
     TextButton(
-        onClick = onSelect,
-        enabled = enabled && !isFocusTask,
-        colors = ButtonDefaults.textButtonColors(
-            contentColor = accent,
-            disabledContainerColor = if (isFocusTask) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-            disabledContentColor = if (isFocusTask) MaterialTheme.colorScheme.onPrimaryContainer else LocalContentColor.current,
-        ),
+        onClick = { if (!isFocusTask) onSelect() },
+        enabled = enabled,
+        colors = taskFocusButtonColors(isFocusTask),
         modifier = Modifier.semantics {
             contentDescription = label
             selected = isFocusTask
+            role = Role.RadioButton
         },
     ) {
         // Keep the control the same width so Rename and Delete stay put.
-        RadioButton(selected = isFocusTask, onClick = null, enabled = enabled)
+        RadioButton(
+            selected = isFocusTask,
+            onClick = null,
+            enabled = enabled,
+            colors = taskFocusRadioColors(),
+        )
         Spacer(Modifier.width(ButtonDefaults.IconSpacing))
         Text(stringResource(R.string.focus))
     }
