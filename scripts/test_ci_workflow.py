@@ -40,11 +40,11 @@ class CIWorkflowTests(unittest.TestCase):
         workflow = CI_WORKFLOW.read_text(encoding="utf-8")
 
         self.assertIn(
-            'CORE_COMMIT: "7bd3d769e1b3c2c1bd40c3eccefc779c37a53f82"',
+            'CORE_COMMIT: "3680bc814377307213d4f1b87e67ebdb8c7e3f0c"',
             workflow,
         )
         self.assertIn(
-            'CORE_SHA256: "9b5241e700f24ffb2c9f547753d37197865ec1469de36e5f2e0054520cbdc19f"',
+            'CORE_SHA256: "e85cd407ec3fdbdd252f4c1de5012971942e83921e84c39a60b971062f2dc629"',
             workflow,
         )
         self.assertIn("repository: Pomodoro-Everywhere/pomodorough-core", workflow)
