@@ -5,6 +5,7 @@ package me.egigoka.pomodorough.ui
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -13,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.DeviceFontFamilyName
 import androidx.compose.ui.text.font.Font
@@ -202,3 +204,26 @@ fun PomodoroughTheme(
         }
     }
 }
+
+// R56-A07: Material's default disabled filled-button colours use onSurface at
+// 12% and 38% alpha, which collapses to Ink on Ink (1.00:1) or Ink on Violet
+// (1.10:1) on dark timer hero surfaces in light theme, and 1.38:1 on Lavender
+// in dark theme. Opaque theme-matched fills stay distinct from enabled states
+// and keep labels above WCAG AA (4.5:1) over every hero surface in both themes.
+@Composable
+internal fun disabledFilledContainerColor(): Color =
+    if (LocalPomodoroughDarkTheme.current) {
+        MaterialTheme.colorScheme.outlineVariant
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHighest
+    }
+
+@Composable
+internal fun disabledFilledContentColor(): Color {
+    val container = disabledFilledContainerColor()
+    return MaterialTheme.colorScheme.onSurface
+        .copy(alpha = DisabledFilledContentAlpha)
+        .compositeOver(container)
+}
+
+private const val DisabledFilledContentAlpha = 0.75f
