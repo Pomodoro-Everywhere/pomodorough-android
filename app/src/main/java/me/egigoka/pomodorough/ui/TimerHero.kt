@@ -838,6 +838,7 @@ internal fun TimerOrbit(
 // maximum; AND-29: the expanded Timer pane passes the diameter its space allows.
 @Composable
 internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitSize: Dp) {
+    val safeOrbitSize = orbitSize.coerceAtLeast(0.dp)
     val readout = timerReadout(state, "Timer progress")
     val accent = when (readout.phase) {
         TimerPhase.ShortBreak -> Color(0xFFA8D9CB)
@@ -845,7 +846,7 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
         else -> Danger
     }
     TimerDialLayout(
-        ringSize = orbitSize,
+        ringSize = safeOrbitSize,
         ringStroke = OrbitStrokeWidth,
         content = TimerDialContent(
             ring = {
@@ -867,7 +868,7 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
                     }
                 })
             },
-            countdown = { DepartureBoard(readout.minutes, readout.seconds, readout.paused, orbitSize, readout.phase) },
+            countdown = { DepartureBoard(readout.minutes, readout.seconds, readout.paused, safeOrbitSize, readout.phase) },
             phase = { TimerDialPhase(readout.phase) },
             statusChip = { TimerDialStatusChip(readout.status, readout.duration, readout.phase) },
             progressBar = { StackedDialProgress(readout.progressState, readout.animationLabel, palette) },
@@ -1015,17 +1016,18 @@ internal fun dialLabelColor(phase: String) = if (phase == TimerPhase.Focus) Midn
 // the ring at large font scales.
 @Composable
 private fun DepartureBoard(minutes: Long, seconds: Long, paused: Boolean, orbitSize: Dp, phase: String) {
+    val safeOrbitSize = orbitSize.coerceAtLeast(0.dp)
     val digits = if (phase == TimerPhase.Focus) Midnight else Butter
     val fontScale = LocalConfiguration.current.fontScale
     Text(
         text = timerTimeText(minutes, seconds, paused, digits),
         modifier = Modifier
             .background(dialBackdrop(phase), DepartureBoardShape)
-            .padding(horizontal = orbitSize * 0.035f, vertical = orbitSize * 0.01f),
+            .padding(horizontal = safeOrbitSize * 0.035f, vertical = safeOrbitSize * 0.01f),
         color = digits,
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Black,
-        fontSize = orbitTimeFontSize(orbitSize, fontScale),
+        fontSize = orbitTimeFontSize(safeOrbitSize, fontScale),
         letterSpacing = orbitTimeLetterSpacing(fontScale),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,

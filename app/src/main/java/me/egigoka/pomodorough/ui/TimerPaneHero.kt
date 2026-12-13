@@ -34,7 +34,7 @@ internal fun TimerPaneHero(
         shape = card.shape,
     ) {
         TimerPaneHeroLayout(
-            viewportHeight = viewportHeight - PortraitHeroPadding * 2,
+            viewportHeight = (viewportHeight - PortraitHeroPadding * 2).coerceAtLeast(0.dp),
             modifier = Modifier.padding(PortraitHeroPadding),
             dial = { diameter -> TimerOrbitDial(state, card.palette, diameter) },
             controls = { TimerPaneControls(state, actions, card) },
@@ -74,8 +74,11 @@ private fun TimerPaneHeroLayout(
  * dial keeps half of the shorter pane side and the pane scrolls.
  */
 internal fun timerPaneDialDiameter(paneWidth: Int, viewportHeight: Int, chromeHeight: Int): Int {
-    val smallest = minOf(paneWidth, viewportHeight) / 2
-    return minOf(paneWidth, maxOf(viewportHeight - chromeHeight, smallest))
+    val safeWidth = paneWidth.coerceAtLeast(0)
+    val safeViewport = viewportHeight.coerceAtLeast(0)
+    val safeChrome = chromeHeight.coerceAtLeast(0)
+    val smallest = minOf(safeWidth, safeViewport) / 2
+    return minOf(safeWidth, maxOf(safeViewport - safeChrome, smallest)).coerceAtLeast(0)
 }
 
 @Composable
