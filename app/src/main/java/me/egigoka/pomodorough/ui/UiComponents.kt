@@ -87,6 +87,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -248,6 +249,7 @@ internal fun BrandMark(
         Spacer(Modifier.width(if (compact) 10.dp else 14.dp))
         Text(
             stringResource(R.string.pomodorough),
+            modifier = Modifier.semantics { heading() },
             color = darkModeTextColor(Cloud),
             style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
             maxLines = labelMaxLines,
@@ -273,8 +275,13 @@ internal fun BrandOrb(size: androidx.compose.ui.unit.Dp) {
 }
 
 @Composable
-internal fun SectionLabel(text: String) {
-    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+internal fun SectionLabel(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        modifier = modifier,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.labelMedium,
+    )
 }
 
 @Composable

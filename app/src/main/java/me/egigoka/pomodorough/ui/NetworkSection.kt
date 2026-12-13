@@ -83,6 +83,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -295,7 +296,11 @@ private fun IdentityRecoveryCard(
         shape = MaterialTheme.shapes.large,
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(identityRecoveryTitle(kind), style = MaterialTheme.typography.titleLarge)
+            Text(
+                identityRecoveryTitle(kind),
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleLarge,
+            )
             Text(identityRecoveryDescription(kind))
             if (previousAttemptFailed) Text(stringResource(R.string.iroh_identity_recovery_failed))
             Button(
@@ -383,7 +388,11 @@ private fun identityRecoveryConfirmLabel(kind: IrohIdentityRecoveryKind): String
 @Composable
 private fun NetworkSectionHeader() {
     SectionLabel(stringResource(R.string.network_route))
-    Text(stringResource(R.string.choose_where_time_travels), style = MaterialTheme.typography.headlineMedium)
+    Text(
+        stringResource(R.string.choose_where_time_travels),
+        modifier = Modifier.semantics { heading() },
+        style = MaterialTheme.typography.headlineMedium,
+    )
     Text(
         stringResource(R.string.your_clock_always_works_on_this_device_routes),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -400,7 +409,11 @@ private fun NetworkStatusCard(
 ) {
     Surface(color = Ink, contentColor = darkModeTextColor(Cloud), shape = MaterialTheme.shapes.large) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(networkStatusTitle(network.status), style = MaterialTheme.typography.titleLarge)
+            Text(
+                networkStatusTitle(network.status),
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleLarge,
+            )
             Text(
                 network.failure?.let { stringResource(routeFailureDescription(it)) }
                     ?: networkStatusDescription(network.status),
@@ -470,7 +483,11 @@ private fun CreateRoomCard(
         shape = MaterialTheme.shapes.large,
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(stringResource(R.string.create_a_room), style = MaterialTheme.typography.titleLarge)
+            Text(
+                stringResource(R.string.create_a_room),
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleLarge,
+            )
             OutlinedTextField(
                 value = roomName,
                 onValueChange = onNameChange,
@@ -513,7 +530,11 @@ private fun JoinRoomCard(
         shape = MaterialTheme.shapes.large,
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(stringResource(R.string.join_a_room), style = MaterialTheme.typography.titleLarge)
+            Text(
+                stringResource(R.string.join_a_room),
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleLarge,
+            )
             OutlinedTextField(
                 value = joinCode,
                 onValueChange = onCodeChange,
@@ -556,7 +577,11 @@ private fun RoomInviteCard(invite: String, enabled: Boolean, actions: NetworkAct
         shape = MaterialTheme.shapes.large,
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(stringResource(R.string.room_pass), style = MaterialTheme.typography.titleLarge)
+            Text(
+                stringResource(R.string.room_pass),
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleLarge,
+            )
             Text(
                 invite,
                 maxLines = 4,
@@ -592,7 +617,7 @@ private fun NetworkPrivacyCard() {
         shape = MaterialTheme.shapes.large,
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionLabel(stringResource(R.string.privacy_access))
+            SectionLabel(stringResource(R.string.privacy_access), Modifier.semantics { heading() })
             Text(stringResource(R.string.room_invites_grant_full_read_and_write_access))
             Text(
                 stringResource(R.string.direct_connections_reveal_peer_ip_addresses_relay_traffic),
