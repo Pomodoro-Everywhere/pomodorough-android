@@ -100,6 +100,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -290,7 +291,11 @@ private fun TaskBoardSummary(summaries: List<TaskDailySummary>) {
     val totalFinished = summaries.sumOf(TaskDailySummary::finishedPomodoros)
     val totalTime = summaries.sumOf(TaskDailySummary::timeSpentMs)
     SectionLabel(stringResource(R.string.task_board))
-    Text(stringResource(R.string.task_board_2), style = MaterialTheme.typography.headlineMedium)
+    Text(
+        stringResource(R.string.task_board_2),
+        modifier = Modifier.semantics { heading() },
+        style = MaterialTheme.typography.headlineMedium,
+    )
     Spacer(Modifier.height(6.dp))
     Text(
         catalogPluralStringResource(

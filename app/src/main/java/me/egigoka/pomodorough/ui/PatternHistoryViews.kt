@@ -86,6 +86,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -191,7 +192,11 @@ internal fun PatternWideSettings(
 @Composable
 private fun PatternHeader() {
     SectionLabel(stringResource(R.string.route))
-    Text(stringResource(R.string.service_pattern), style = MaterialTheme.typography.headlineMedium)
+    Text(
+        stringResource(R.string.service_pattern),
+        modifier = Modifier.semantics { heading() },
+        style = MaterialTheme.typography.headlineMedium,
+    )
     Spacer(Modifier.height(6.dp))
     Text(
         stringResource(R.string.choose_a_mode_and_duration),
@@ -423,13 +428,11 @@ internal fun CompletedFocusBreakdown(
     val totals = completedFocusTotals(history, tasks)
     val summaryDescription = completedFocusDescription(totals)
     Surface(
-        modifier = modifier.fillMaxWidth().clearAndSetSemantics {
-            contentDescription = summaryDescription
-        },
+        modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.tertiaryContainer,
         shape = MaterialTheme.shapes.large,
     ) {
-        CompletedFocusContent(totals)
+        CompletedFocusContent(totals, summaryDescription)
     }
 }
 
@@ -472,15 +475,26 @@ private fun completedFocusDescription(totals: List<CompletedFocusTotal>): String
 }
 
 @Composable
-private fun CompletedFocusContent(totals: List<CompletedFocusTotal>) {
+private fun CompletedFocusContent(totals: List<CompletedFocusTotal>, summaryDescription: String) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(stringResource(R.string.completed_focus), style = MaterialTheme.typography.titleLarge)
-        if (totals.isEmpty()) {
-            Text(stringResource(R.string.no_completed_focus_sessions_yet))
-        } else totals.forEach { total ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(total.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(catalogStringResource(R.string.count_and_duration, total.count, formatTaskDuration(total.duration)))
+        Text(
+            stringResource(R.string.completed_focus),
+            modifier = Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleLarge,
+        )
+        // Keep the heading outside the cleared summary node so TalkBack heading
+        // navigation lands on "Completed focus" before reading the summary body.
+        Column(
+            modifier = Modifier.clearAndSetSemantics { contentDescription = summaryDescription },
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (totals.isEmpty()) {
+                Text(stringResource(R.string.no_completed_focus_sessions_yet))
+            } else totals.forEach { total ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(total.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(catalogStringResource(R.string.count_and_duration, total.count, formatTaskDuration(total.duration)))
+                }
             }
         }
     }
@@ -506,7 +520,11 @@ internal fun HistoryTitle(count: Int, @StringRes runLogLabel: Int, modifier: Mod
         // large font scales instead of being pushed past the trailing edge.
         Column(modifier = Modifier.weight(1f, fill = false)) {
             SectionLabel(stringResource(runLogLabel))
-            Text(stringResource(R.string.recent_arrivals), style = MaterialTheme.typography.headlineMedium)
+            Text(
+                stringResource(R.string.recent_arrivals),
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.headlineMedium,
+            )
         }
         Surface(
             color = Violet,
