@@ -42,6 +42,21 @@ class R55AV24TaskEditRaceTest {
     }
 
     @Test
+    fun queuedTaskStartsCannotRetargetTheFirstRun() = runBlocking {
+        val repository = workspace.startProcess("Write", "Plan")
+        repository.selectPhase(TimerPhase.ShortBreak)
+        val target = repository.taskId("Write")
+        val next = repository.taskId("Plan")
+
+        burstBehindBusyLock({ repository.startFocusTask(target) }, { repository.startFocusTask(next) })
+
+        val timer = repository.state.value.timer
+        assertEquals(TimerStatus.Running, timer?.status)
+        assertEquals(TimerPhase.Focus, timer?.phase)
+        assertEquals(target, timer?.taskId)
+    }
+
+    @Test
     fun theSameTitleAddedTwiceWhileTheLockIsBusyQueuesOneUpsert() = runBlocking {
         val repository = workspace.startProcess("Plan")
         val oneByOne = sequential.startProcess("Plan")

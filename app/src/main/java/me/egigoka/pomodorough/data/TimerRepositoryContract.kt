@@ -75,3 +75,7 @@ interface LocalAccountResetTimerRepositoryContract : TimerRepositoryContract {
 
 private const val LocalAccountResetUnsupportedMessage =
     "Local account reset is not supported by this repository"
+
+internal interface TaskFocusStarter {
+    suspend fun startFocusTask(taskId: String)
+}

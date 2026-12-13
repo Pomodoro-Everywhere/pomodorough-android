@@ -45,6 +45,7 @@ import me.egigoka.pomodorough.data.TaskDailySummary
 
 /** Rename and undo-delete state hoisted from the view model to the task board. */
 data class TaskEditingActions(
+    val onStartFocus: ((String) -> Unit)? = null,
     val editingTaskId: String? = null,
     val onBeginRename: (String) -> Unit = {},
     val onCancelRename: () -> Unit = {},

@@ -167,7 +167,7 @@ class TimerRepository(
     workspaceCoordinator: LocalWorkspaceCoordinator =
         (replication as? me.egigoka.pomodorough.data.iroh.IrohReplicationRepository)
             ?.workspaceCoordinator ?: LocalWorkspaceCoordinator(),
-) : TimerRepositoryContract {
+) : TimerRepositoryContract, TaskFocusStarter {
     private val appContext = context.applicationContext
     private val strictJson = Json(from = json) { ignoreUnknownKeys = false }
     private val timerStore by lazy {
@@ -1742,6 +1742,22 @@ class TimerRepository(
         // state from before an earlier tap's command, and two quick taps would both Start.
         val saved = mutationLock.withLock {
             finishPendingTaskDeletionThen { commitTimerCommand(toggleCommandType(), startingPhase = null) }
+        }
+        if (saved) afterLocalMutation()
+    }
+
+    override suspend fun startFocusTask(taskId: String) {
+        initialize()
+        val saved = mutationLock.withLock {
+            finishPendingTaskDeletionThen {
+                if (mutationsBlocked() || projection.timer?.status in activeStatuses ||
+                    tasks.none { it.id == taskId }
+                ) return@finishPendingTaskDeletionThen false
+                val changed = selectedTaskId != taskId
+                if (changed && !selectTaskLocked(taskId)) return@finishPendingTaskDeletionThen false
+                if (selectedTaskId != taskId) return@finishPendingTaskDeletionThen changed
+                commitTimerCommand(CommandType.Start, startingPhase = TimerPhase.Focus) || changed
+            }
         }
         if (saved) afterLocalMutation()
     }
