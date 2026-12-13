@@ -177,9 +177,9 @@ class TimerRepository(
         RepositoryTransitionCommitter.forTimerStore(timerStore)
     }
     private val pendingTaskDeletionWindow = PendingTaskDeletionWindow(
-        PendingTaskDeletionMarkerStore(
-            appContext.getSharedPreferences(PendingTaskDeletionMarkerStore.PreferencesName, Context.MODE_PRIVATE),
-        ),
+        PendingTaskDeletionMarkerStore {
+            appContext.getSharedPreferences(PendingTaskDeletionMarkerStore.PreferencesName, Context.MODE_PRIVATE)
+        },
     )
     private val trustedClock = TrustedClock(currentTimeMillis, elapsedRealtimeMillis, bootId)
     private val statePublisher = RepositoryStatePublisher()
@@ -188,26 +188,29 @@ class TimerRepository(
     )
     private val accountWorkspaceController: AccountWorkspaceController
         get() = centralizedAccountSync.workspace
-    private val completionAlertPreferences =
+    private val completionAlertPreferences by lazy {
         appContext.getSharedPreferences(CompletionAlertPreferences, Context.MODE_PRIVATE)
-    private val alarmCoordinator = AlarmCoordinator(
-        scheduler = TimerAlarmSchedulerPort(TimerAlarmScheduler(appContext)),
-        alertStore = SharedPreferencesCompletionAlertStore(completionAlertPreferences, CompletionAlertTimerId),
-        notificationCanceller = CompletionNotificationCanceller {
-            SystemTimerCompletionNotifier.cancel(appContext)
-        },
-        completionAlertPolicy = CompletionAlertPolicy { alertTimerId, nextTimer ->
-            alertTimerId != null && (
-                nextTimer == null || nextTimer.id != alertTimerId ||
-                    nextTimer.status != TimerStatus.Completed
-            )
-        },
-        eventSink = AlarmCoordinatorEventSink(::acceptAlarmCoordinatorEvent),
-        endAnnouncementStore = SharedPreferencesCompletionAlertStore(
-            completionAlertPreferences,
-            EndAnnouncementTimerId,
-        ),
-    )
+    }
+    private val alarmCoordinator by lazy {
+        AlarmCoordinator(
+            scheduler = TimerAlarmSchedulerPort(TimerAlarmScheduler(appContext)),
+            alertStore = SharedPreferencesCompletionAlertStore(completionAlertPreferences, CompletionAlertTimerId),
+            notificationCanceller = CompletionNotificationCanceller {
+                SystemTimerCompletionNotifier.cancel(appContext)
+            },
+            completionAlertPolicy = CompletionAlertPolicy { alertTimerId, nextTimer ->
+                alertTimerId != null && (
+                    nextTimer == null || nextTimer.id != alertTimerId ||
+                        nextTimer.status != TimerStatus.Completed
+                )
+            },
+            eventSink = AlarmCoordinatorEventSink(::acceptAlarmCoordinatorEvent),
+            endAnnouncementStore = SharedPreferencesCompletionAlertStore(
+                completionAlertPreferences,
+                EndAnnouncementTimerId,
+            ),
+        )
+    }
     private val sharedCore by lazy { SharedCore.fromAssets(appContext.assets) }
     private val coreDispatch: (String, String) -> JsonElement = { operation, input ->
         sharedCoreDispatch?.invoke(operation, input) ?: sharedCore.dispatch(operation, input)
@@ -2418,11 +2421,11 @@ class TimerRepository(
             if (localWorkspaceAdmissionBlocked()) return@withLock null
             expirableTimer()?.takeIf { expectedTimerId == null || it.id == expectedTimerId }
         } ?: return false
-        if (!initializeReplication()) return false
-        if (replicationMode() != ReplicationMode.CENTRALIZED) reloadWorkspace(replicationMode())
         if (timer.status != TimerStatus.Running ||
             TimerPresentation.elapsedAt(timer) < timer.plannedDurationMs
         ) return false
+        if (!initializeReplication()) return false
+        if (replicationMode() != ReplicationMode.CENTRALIZED) reloadWorkspace(replicationMode())
         if (replicationMode() == ReplicationMode.IROH) return finishExpiredIrohTimer(timer)
         return finishLocalTimer(
             onlyIfExpired = true,
@@ -5241,5 +5244,5 @@ private data class SkipDestinationMemo(
     val phase: String?,
 ) {
     fun matches(sourcePhase: String, history: List<HistoryItem>, day: LocalDate): Boolean =
-        this.sourcePhase == sourcePhase && this.history == history && this.day == day
+        this.sourcePhase == sourcePhase && (this.history === history || this.history == history) && this.day == day
 }

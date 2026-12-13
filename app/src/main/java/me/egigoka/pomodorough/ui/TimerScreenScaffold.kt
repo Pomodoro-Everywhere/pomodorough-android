@@ -79,13 +79,14 @@ import me.egigoka.pomodorough.data.NoticeAction
 import me.egigoka.pomodorough.data.PendingTaskDeletion
 import me.egigoka.pomodorough.data.ResolutionRecovery
 import me.egigoka.pomodorough.data.SyncStatus
+import me.egigoka.pomodorough.data.TimerStatus
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TimerScreen(state: AppState, actions: TimerScreenActions) {
     val ui = rememberTimerScreenUiState(state)
     val mutationsEnabled = mutationsEnabled(state)
-    val recentHistory = remember(state.history) { state.history.sortedByDescending(::historyEpoch) }
+    val recentHistory = remember(state.history) { sortedRecentHistory(state.history) }
     // AND-32: Back from another tab returns to Timer first. Back on Timer
     // leaves the app as usual. The rename editor registers its own handler
     // deeper in the tree, so its Back still cancels the rename first.
@@ -222,7 +223,7 @@ private fun TimerScreenLayout(
     mutationsEnabled: Boolean,
     recentHistory: List<HistoryItem>,
 ) {
-    val contentActions = timerContentActions(actions, ui.dialogs)
+    val contentActions = remember(actions, ui.dialogs) { timerContentActions(actions, ui.dialogs) }
     val foldState = rememberFoldWindowState()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Unavailable window info stays Flat; timerLayoutDecision then picks
@@ -252,7 +253,10 @@ private fun TimerScreenLayout(
             )
             return@BoxWithConstraints
         }
-        MainScreenScaffold(mainNavigationStyle(maxWidth, maxHeight, foldSplit), ui) { padding ->
+        MainScreenScaffold(
+            mainNavigationStyle(maxWidth, maxHeight, foldSplit), ui,
+            running = state.timer?.status == TimerStatus.Running,
+        ) { padding ->
             val tabs = MainTabInputs(state, actions, contentActions, ui, mutationsEnabled, recentHistory, padding)
             MainTabContent(timerLayout, panes, tabs)
         }
@@ -297,14 +301,16 @@ private fun MainTabContent(timerLayout: TimerLayoutDecision, panes: WindowPaneLa
 private fun MainScreenScaffold(
     navigationStyle: MainNavigationStyle,
     ui: TimerScreenUiState,
+    running: Boolean,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val navigation = ui.navigation
+    val subdued = running && navigation.activeTab == MainTab.Timer
     Scaffold(
         modifier = Modifier.fillMaxSize().systemBarsPadding(),
         bottomBar = {
             if (navigationStyle == MainNavigationStyle.Bar) {
-                MainNavigationBar(navigation.activeTab) { navigation.activeTab = it }
+                MainNavigationBar(navigation.activeTab, subdued = subdued) { navigation.activeTab = it }
             }
         },
         snackbarHost = {
@@ -315,7 +321,7 @@ private fun MainScreenScaffold(
             // R55-AV04: the padding already holds the display cutout. Consuming
             // it keeps the rail's own window insets from adding it again.
             Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-                MainNavigationRail(navigation.activeTab) { navigation.activeTab = it }
+                MainNavigationRail(navigation.activeTab, subdued = subdued) { navigation.activeTab = it }
                 Box(Modifier.weight(1f).fillMaxHeight()) { content(PaddingValues()) }
             }
         } else {
@@ -382,7 +388,7 @@ internal fun HalfOpenTimerScreen(
     Scaffold(
         modifier = Modifier.fillMaxSize().systemBarsPadding(),
         bottomBar = {
-            Box(Modifier.testTag("timer_fold_navigation")) { MainNavigationBar(activeTab, onSelectTab) }
+            Box(Modifier.testTag("timer_fold_navigation")) { MainNavigationBar(activeTab, onSelect = onSelectTab) }
         },
         snackbarHost = { UndoSnackbarHost(snackbarHost) },
     ) { padding ->
@@ -426,7 +432,7 @@ private fun FoldPhysicalPanes(
     contentLayout: FoldContentLayout,
     spacing: LandscapeTimerSpacing,
 ) {
-    val hero = timerHeroState(state, mutationsEnabled)
+    val hero = rememberTimerHeroState(state, mutationsEnabled)
     val regions = when (contentLayout) {
         is FoldContentLayout.Split -> listOf(contentLayout.panes.first, contentLayout.panes.second)
         is FoldContentLayout.Single -> listOf(contentLayout.region)
@@ -680,23 +686,26 @@ private fun SecondaryTabList(
 ) {
     val navigation = ui.navigation
     val activeTab = navigation.activeTab
+    val knownTaskTitles = remember(state.knownTasks) { state.knownTasks.associateBy({ it.id }, { it.title }) }
     key(activeTab) {
-        Box(
-            modifier = Modifier.fillMaxSize().scaffoldContentAboveKeyboard(padding),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            LazyColumn(
-                state = navigation.listState(),
-                modifier = Modifier.widthIn(max = SecondaryTabMaxWidth).fillMaxSize(),
-                contentPadding = PaddingValues(bottom = tabListBottomPadding(ui)),
+        ProvideTaskTableColumnNeeds {
+            Box(
+                modifier = Modifier.fillMaxSize().scaffoldContentAboveKeyboard(padding),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                secondaryHeader(state, contentActions)
-                when (activeTab) {
-                    MainTab.Timer -> Unit
-                    MainTab.Tasks -> taskTab(state, actions, mutationsEnabled, ui.taskDraft)
-                    MainTab.Pattern -> patternTab(state, actions, mutationsEnabled)
-                    MainTab.Arrivals -> arrivalsTab(state, recentHistory)
-                    MainTab.Network -> networkTab(state, actions, mutationsEnabled, ui.roomNameDraft)
+                LazyColumn(
+                    state = navigation.listState(),
+                    modifier = Modifier.widthIn(max = SecondaryTabMaxWidth).fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = tabListBottomPadding(ui)),
+                ) {
+                    secondaryHeader(state, contentActions)
+                    when (activeTab) {
+                        MainTab.Timer -> Unit
+                        MainTab.Tasks -> taskTab(state, actions, mutationsEnabled, ui.taskDraft)
+                        MainTab.Pattern -> patternTab(state, actions, mutationsEnabled)
+                        MainTab.Arrivals -> arrivalsTab(state, recentHistory, knownTaskTitles)
+                        MainTab.Network -> networkTab(state, actions, mutationsEnabled, ui.roomNameDraft)
+                    }
                 }
             }
         }
@@ -758,6 +767,7 @@ internal fun LazyListScope.taskTab(
                 mutationsEnabled,
                 taskRowActions(actions, summary.task.id),
                 Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
+                isFocusTask = state.selectedTaskId == summary.task.id,
                 editing = editing.editingTaskId == summary.task.id,
             )
         }
@@ -766,6 +776,7 @@ internal fun LazyListScope.taskTab(
 
 private fun taskRowActions(actions: TimerScreenActions, taskId: String) = TaskRowActions(
     onDelete = { actions.onDeleteTask(taskId) },
+    onSelectFocus = { actions.onSelectTask(taskId) },
     onBeginRename = { actions.taskEditing.onBeginRename(taskId) },
     onCancelRename = actions.taskEditing.onCancelRename,
     onRename = { title -> actions.taskEditing.onRename(taskId, title) },
@@ -789,9 +800,21 @@ private fun LazyListScope.patternTab(
     }
 }
 
-private fun LazyListScope.arrivalsTab(state: AppState, history: List<HistoryItem>) {
+private fun sortedRecentHistory(history: List<HistoryItem>): List<HistoryItem> {
+    if (history.size <= 1) return history
+    return history
+        .map { item -> item to historyEpoch(item) }
+        .sortedByDescending { it.second }
+        .map { it.first }
+}
+
+private fun LazyListScope.arrivalsTab(
+    state: AppState,
+    history: List<HistoryItem>,
+    knownTaskTitles: Map<String, String>,
+) {
     arrivalsSummary(state, history)
-    arrivalsRunLog(state, history)
+    arrivalsRunLog(state, history, knownTaskTitles = knownTaskTitles)
 }
 
 // The summary title sits this far below the top of its list. Beside it, the
@@ -823,6 +846,7 @@ internal fun LazyListScope.arrivalsRunLog(
     state: AppState,
     history: List<HistoryItem>,
     rowVerticalPadding: Dp = RunLogRowVerticalPadding,
+    knownTaskTitles: Map<String, String> = state.knownTasks.associateBy({ it.id }, { it.title }),
 ) {
     if (history.isEmpty()) {
         item {
@@ -836,7 +860,7 @@ internal fun LazyListScope.arrivalsRunLog(
         items(history, key = { it.id }) { historyItem ->
             HistoryRow(
                 historyItem,
-                historyItem.taskId?.let { taskId -> state.knownTasks.firstOrNull { it.id == taskId }?.title },
+                historyItem.taskId?.let { knownTaskTitles[it] },
                 state.authStatus == AuthStatus.SignedIn,
                 Modifier.padding(horizontal = 16.dp, vertical = rowVerticalPadding),
             )

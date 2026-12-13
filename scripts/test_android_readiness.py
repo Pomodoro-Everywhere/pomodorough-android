@@ -37,6 +37,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -312,13 +313,25 @@ def input_snapshot(api):
                        "  AppLaunchShortcutManager:\n  InputGestureManager:\n    System Shortcuts:\n    Custom Gestures:\n")
 
 
+_CAT = shutil.which("cat") or "/bin/cat"
+_SLEEP = shutil.which("sleep") or "/bin/sleep"
+_US = "\x1f"
+
+
 class FakeDevice:
     def __init__(self, root: Path, api: str = "35"):
         self.root = root
         self.bin = root / "bin"
         self.bin.mkdir()
+        self._rule_dir = root / "rule-data"
+        self._rule_dir.mkdir()
+        self._rule_ids: dict[str, int] = {}
+        (self.root / "fake-adb.py").write_text(FAKE_ADB)
         executable = self.bin / "adb"
-        executable.write_text(f"#!{sys.executable}\n{FAKE_ADB}")
+        executable.write_text(
+            f"#!/bin/sh\nus='{_US}'\nk=''\nfor a in \"$@\"; do k=\"$k$a$us\"; done\n"
+            '. "$FAKE_ADB_ROOT/dispatch.sh"\n'
+        )
         executable.chmod(0o700)
         self.rules = {}
         self.add(["shell", "getprop", "ro.build.version.sdk"], api)
@@ -339,8 +352,39 @@ class FakeDevice:
 
     def add(self, command, content="", **options):
         encoded = content if isinstance(content, bytes) else content.encode()
-        self.rules[json.dumps(command)] = {"bytes": encoded.hex(), **options}
+        key = json.dumps(command)
+        self.rules[key] = {"bytes": encoded.hex(), **options}
         (self.root / "rules.json").write_text(json.dumps(self.rules))
+        rule_id = self._rule_ids.setdefault(key, len(self._rule_ids) + 1)
+        (self._rule_dir / f"{rule_id}.out").write_bytes(encoded)
+        stderr = options.get("stderr", "")
+        if stderr:
+            (self._rule_dir / f"{rule_id}.err").write_text(stderr)
+        self._write_dispatch()
+
+    def _write_dispatch(self):
+        lines = ['case "$k" in']
+        for key, rule_id in self._rule_ids.items():
+            args = json.loads(key)
+            if any(_US in a for a in args):
+                continue
+            rule = self.rules[key]
+            pattern = shlex.quote("".join(a + _US for a in args))
+            body = [f'printf \'%s\\n\' {shlex.quote(key)} >> "$FAKE_ADB_ROOT/trace.jsonl"']
+            if rule.get("stream"):
+                body.append("printf 'Synthetic retained boot log\\n'")
+            if rule.get("hang") or rule.get("stream"):
+                body.append(f"exec {shlex.quote(_SLEEP)} 60")
+            else:
+                if rule.get("bytes"):
+                    body.append(f'{shlex.quote(_CAT)} "$FAKE_ADB_ROOT/rule-data/{rule_id}.out"')
+                if rule.get("stderr"):
+                    body.append(f'{shlex.quote(_CAT)} "$FAKE_ADB_ROOT/rule-data/{rule_id}.err" >&2')
+                body.append(f'exit {int(rule.get("status", 0))}')
+            lines.append(f"{pattern})\n  " + "\n  ".join(body) + "\n  ;;")
+        lines.append(f'*)\n  exec {shlex.quote(sys.executable)} "$FAKE_ADB_ROOT/fake-adb.py" "$@"\n  ;;')
+        lines.append("esac\n")
+        (self.root / "dispatch.sh").write_text("\n".join(lines))
 
     def environment(self):
         return {"PATH": str(self.bin), "FAKE_ADB_ROOT": str(self.root),
@@ -1008,12 +1052,12 @@ class BoundedAdapterTests(unittest.TestCase):
                     with self.subTest(branch=branch), self.assertRaisesRegex(READINESS.HealthFailure, "process error"):
                         READINESS.health_sample(self.session(), HOME)
 
-    def test_startup_requires_eighty_seconds_of_healthy_observations(self):
+    def test_startup_requires_twelve_seconds_of_healthy_observations(self):
         clock = Clock()
         with mock.patch.object(READINESS, "time", clock):
             session = self.session(600)
             READINESS.wait_for_health(session, "HOME", True)
-            self.assertEqual(clock.now, 80)
+            self.assertEqual(clock.now, 12)
             self.assertEqual(len(list(session.directory.glob("sample-*.json"))), 5)
 
     def test_original_hosted_resolver_uses_raw_snapshot_and_rejects_failed_capture(self):
@@ -1038,14 +1082,14 @@ class BoundedAdapterTests(unittest.TestCase):
         original_resolver = READINESS.resolve_home
 
         def resolve(session):
-            self.device.add(command, HOSTED_SETUP if clock.now < 40 else HOSTED_LAUNCHER)
+            self.device.add(command, HOSTED_SETUP if clock.now < 6 else HOSTED_LAUNCHER)
             return original_resolver(session)
 
         with mock.patch.object(READINESS, "time", clock), mock.patch.object(READINESS, "resolve_home", side_effect=resolve):
             with mock.patch.object(READINESS, "health_sample", return_value=True) as sample:
                 session = self.session(600)
                 READINESS.wait_for_health(session, "HOME", True)
-        self.assertEqual(clock.now, 120)
+        self.assertEqual(clock.now, 18)
         self.assertEqual(session.deadline, 600)
         self.assertEqual([call.args[1] for call in sample.call_args_list], [setup] * 2 + [launcher] * 5)
         observations = [json.loads(path.read_text()) for path in sorted(session.directory.glob("sample-*.json"))]
@@ -1059,12 +1103,12 @@ class BoundedAdapterTests(unittest.TestCase):
             current = [HOME]
 
             def resolve(session):
-                if not during_sample and clock.now >= 80:
+                if not during_sample and clock.now >= 12:
                     current[0] = alternate
                 return current[0]
 
             def sample(session, expected):
-                if during_sample and clock.now == 80:
+                if during_sample and clock.now == 12:
                     current[0] = alternate
                 return True
 
@@ -1073,7 +1117,7 @@ class BoundedAdapterTests(unittest.TestCase):
                     with mock.patch.object(READINESS, "health_sample", side_effect=sample):
                         session = self.session(600)
                         READINESS.wait_for_health(session, "HOME", True)
-                self.assertEqual(clock.now, 180 if during_sample else 160)
+                self.assertEqual(clock.now, 27 if during_sample else 24)
                 self.assertEqual(session.deadline, 600)
 
     def test_persistent_setup_and_fallback_home_exhaust_deadline_without_bypassing_health(self):
@@ -1119,7 +1163,7 @@ class BoundedAdapterTests(unittest.TestCase):
         with mock.patch.object(READINESS, "time", clock):
             with mock.patch.object(READINESS, "health_sample", side_effect=[True, False] + [True] * 5):
                 READINESS.wait_for_health(self.session(600), HOME, True)
-        self.assertEqual(clock.now, 120)
+        self.assertEqual(clock.now, 18)
 
     def test_complete_inline_no_focus_resets_real_sample_stability(self):
         clock = Clock()
@@ -1128,13 +1172,13 @@ class BoundedAdapterTests(unittest.TestCase):
                                  "  FocusedWindows: <none>")
 
         def sample(session, expected):
-            self.device.add(["shell", "dumpsys", "input"], no_focus if clock.now == 20 else INPUT)
+            self.device.add(["shell", "dumpsys", "input"], no_focus if clock.now == 3 else INPUT)
             return healthy_sample(session, expected)
 
         with mock.patch.object(READINESS, "time", clock), mock.patch.object(READINESS, "health_sample", side_effect=sample):
             session = self.session(600)
             READINESS.wait_for_health(session, HOME, True)
-        self.assertEqual(clock.now, 120)
+        self.assertEqual(clock.now, 18)
         observations = [json.loads(path.read_text())["healthy"] for path in sorted(session.directory.glob("sample-*.json"))]
         self.assertEqual(observations, [True, False] + [True] * 5)
 
@@ -1350,7 +1394,7 @@ class FocusRequestResultTests(unittest.TestCase):
         granted = focus_requests(INPUT, home_request("OK"))
 
         def sample(session, expected):
-            self.device.add(["shell", "dumpsys", "input"], waiting if clock.now < 40 else granted)
+            self.device.add(["shell", "dumpsys", "input"], waiting if clock.now < 6 else granted)
             return healthy_sample(session, expected)
 
         with mock.patch.object(READINESS, "time", clock), mock.patch.object(READINESS, "health_sample", side_effect=sample):
@@ -1358,7 +1402,7 @@ class FocusRequestResultTests(unittest.TestCase):
             READINESS.wait_for_health(session, HOME, True)
         observations = [json.loads(path.read_text())["healthy"] for path in sorted(session.directory.glob("sample-*.json"))]
         self.assertEqual(observations, [False, False] + [True] * 5)
-        self.assertEqual(clock.now, 120)
+        self.assertEqual(clock.now, 18)
 
     def test_launcher_that_never_becomes_focusable_hits_deadline_not_malformed(self):
         for focused in (FOCUSED_HOME, "  FocusedWindows: <none>"):
@@ -1537,7 +1581,7 @@ exit {original}
         self.assertEqual(json.loads((boot / "result.json").read_text()), {"status": "passed"})
         self.assertEqual(json.loads((boot / "phase.json").read_text())["budget"], 600)
         samples = [json.loads(member.read_text()) for member in sorted(boot.glob("sample-*.json"))]
-        self.assertEqual([sample["monotonic"] for sample in samples], [0, 20, 40, 60, 80])
+        self.assertEqual([sample["monotonic"] for sample in samples], [0, 3, 6, 9, 12])
         self.assertEqual([sample["healthy"] for sample in samples], [True] * 5)
         self.assertEqual([sample["expected"] for sample in samples], [HOME] * 5)
         original_font, = diagnostics.glob("original-font-*")

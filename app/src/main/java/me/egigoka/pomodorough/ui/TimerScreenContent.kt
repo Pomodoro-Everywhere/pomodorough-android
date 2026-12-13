@@ -37,12 +37,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Checklist
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -187,7 +181,7 @@ private fun PortraitHero(state: AppState, mutationsEnabled: Boolean, actions: Ti
         contentAlignment = Alignment.Center,
     ) {
         TimerHero(
-            state = timerHeroState(state, mutationsEnabled),
+            state = rememberTimerHeroState(state, mutationsEnabled),
             actions = actions.hero,
             orbitMaxSize = orbitSize,
         )
@@ -238,7 +232,7 @@ internal fun LandscapeTimerScreen(
             Modifier.weight(LandscapeSidePanelWidthShare).fillMaxHeight(),
         )
         TimerHero(
-            state = timerHeroState(state, mutationsEnabled),
+            state = rememberTimerHeroState(state, mutationsEnabled),
             actions = actions.hero,
             landscape = true,
             modifier = Modifier
@@ -302,6 +296,38 @@ internal fun timerHeroState(state: AppState, mutationsEnabled: Boolean) = TimerH
     mutationsEnabled = mutationsEnabled,
     skipDestinationPhase = state.skipDestinationPhase,
 )
+
+@Composable
+internal fun rememberTimerHeroState(state: AppState, mutationsEnabled: Boolean): TimerHeroState {
+    val longBreakProgress = remember(state.history) {
+        TimerPresentation.longBreakProgress(
+            TimerPresentation.completedFocusCountForDay(state.history),
+        )
+    }
+    return remember(
+        state.timer,
+        state.completionAlertTimerId,
+        state.settings,
+        longBreakProgress,
+        state.ready,
+        state.tasks,
+        state.selectedTaskId,
+        mutationsEnabled,
+        state.skipDestinationPhase,
+    ) {
+        TimerHeroState(
+            timer = state.timer,
+            activeCompletionAlertTimerId = state.completionAlertTimerId,
+            settings = state.settings,
+            longBreakProgress = longBreakProgress,
+            ready = state.ready && mutationsEnabled,
+            tasks = state.tasks,
+            selectedTaskId = state.selectedTaskId,
+            mutationsEnabled = mutationsEnabled,
+            skipDestinationPhase = state.skipDestinationPhase,
+        )
+    }
+}
 
 @Composable
 internal fun TimerScreenMessages(state: AppState, actions: TimerContentActions, modifier: Modifier = Modifier) {
@@ -473,11 +499,11 @@ internal fun navLabelFontSize(fontScale: Float): androidx.compose.ui.unit.TextUn
     if (shouldCompactNavLabels(fontScale)) 10.sp else androidx.compose.ui.unit.TextUnit.Unspecified
 
 private fun mainTabIcon(tab: MainTab): ImageVector = when (tab) {
-    MainTab.Timer -> Icons.Outlined.Timer
-    MainTab.Tasks -> Icons.Outlined.Checklist
-    MainTab.Pattern -> Icons.Outlined.Tune
-    MainTab.Arrivals -> Icons.Outlined.History
-    MainTab.Network -> Icons.Outlined.Hub
+    MainTab.Timer -> TabIcons.Timer
+    MainTab.Tasks -> TabIcons.Checklist
+    MainTab.Pattern -> TabIcons.Tune
+    MainTab.Arrivals -> TabIcons.History
+    MainTab.Network -> TabIcons.Hub
 }
 
 internal const val RailListTag = "landscapeRailList"
@@ -485,19 +511,19 @@ internal const val RailListTag = "landscapeRailList"
 // Station chrome: bar and rail share the header's Ink so the screen is
 // framed top and bottom, and the live destination lights in ticket gold.
 @Composable
-private fun stationBarItemColors() = NavigationBarItemDefaults.colors(
-    selectedIconColor = Ink,
-    selectedTextColor = Butter,
-    indicatorColor = Butter,
+private fun stationBarItemColors(subdued: Boolean) = NavigationBarItemDefaults.colors(
+    selectedIconColor = if (subdued) Cloud else Ink,
+    selectedTextColor = if (subdued) Cloud else Butter,
+    indicatorColor = if (subdued) Cloud.copy(alpha = 0.14f) else Butter,
     unselectedIconColor = Lavender,
     unselectedTextColor = Lavender,
 )
 
 @Composable
-private fun stationRailItemColors() = NavigationRailItemDefaults.colors(
-    selectedIconColor = Ink,
-    selectedTextColor = Butter,
-    indicatorColor = Butter,
+private fun stationRailItemColors(subdued: Boolean) = NavigationRailItemDefaults.colors(
+    selectedIconColor = if (subdued) Cloud else Ink,
+    selectedTextColor = if (subdued) Cloud else Butter,
+    indicatorColor = if (subdued) Cloud.copy(alpha = 0.14f) else Butter,
     unselectedIconColor = Lavender,
     unselectedTextColor = Lavender,
 )
@@ -505,6 +531,7 @@ private fun stationRailItemColors() = NavigationRailItemDefaults.colors(
 @Composable
 internal fun MainNavigationRail(
     active: MainTab,
+    subdued: Boolean = false,
     onSelect: (MainTab) -> Unit,
 ) {
     val fontScale = LocalConfiguration.current.fontScale
@@ -519,7 +546,7 @@ internal fun MainNavigationRail(
                 NavigationRailItem(
                     selected = tab == active,
                     onClick = { onSelect(tab) },
-                    colors = stationRailItemColors(),
+                    colors = stationRailItemColors(subdued),
                     icon = {
                         Icon(
                             imageVector = mainTabIcon(tab),
@@ -536,6 +563,7 @@ internal fun MainNavigationRail(
 @Composable
 internal fun MainNavigationBar(
     active: MainTab,
+    subdued: Boolean = false,
     onSelect: (MainTab) -> Unit,
 ) {
     val fontScale = LocalConfiguration.current.fontScale
@@ -545,7 +573,7 @@ internal fun MainNavigationBar(
             NavigationBarItem(
                 selected = tab == active,
                 onClick = { onSelect(tab) },
-                colors = stationBarItemColors(),
+                colors = stationBarItemColors(subdued),
                 icon = {
                     Icon(
                         imageVector = mainTabIcon(tab),

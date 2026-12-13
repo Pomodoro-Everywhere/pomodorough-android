@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,15 +44,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.DropdownMenu
@@ -73,7 +70,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -250,7 +249,8 @@ internal fun TaskBoardHeader(
     draftState: TaskDraftUiState,
     modifier: Modifier = Modifier,
 ) {
-    val validationErrorKey = TaskDraftPolicy.validate(draftState.draft, summaries.map { it.task.title })
+    val existingTitles = remember(summaries) { summaries.map { it.task.title } }
+    val validationErrorKey = TaskDraftPolicy.validate(draftState.draft, existingTitles)
     val validationError = if (validationErrorKey == null) null else stringResource(validationErrorKey.messageRes)
     val submissionFailureCopy = stringResource(R.string.task_could_not_be_saved_try_again)
     val focusManager = LocalFocusManager.current
@@ -383,6 +383,7 @@ private fun TaskColumnLabel(text: String, modifier: Modifier, textAlign: TextAli
 /** Row callbacks the task board hands each summary row. */
 internal data class TaskRowActions(
     val onDelete: () -> Unit,
+    val onSelectFocus: () -> Unit = {},
     val onBeginRename: () -> Unit = {},
     val onCancelRename: () -> Unit = {},
     val onRename: (String) -> Unit = {},
@@ -395,6 +396,7 @@ internal fun TaskSummaryRow(
     actions: TaskRowActions,
     modifier: Modifier = Modifier,
     editing: Boolean = false,
+    isFocusTask: Boolean = false,
 ) {
     val summaryDescription = taskSummaryDescription(summary)
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -413,8 +415,8 @@ internal fun TaskSummaryRow(
                     Modifier.padding(horizontal = TaskRowHorizontalPadding, vertical = 12.dp),
                 )
                 layout == TaskRowLayout.Stacked ->
-                    StackedTaskSummary(summary, summaryDescription, mutationsEnabled, actions)
-                else -> WideTaskSummary(summary, summaryDescription, mutationsEnabled, actions)
+                    StackedTaskSummary(summary, summaryDescription, mutationsEnabled, actions, isFocusTask)
+                else -> WideTaskSummary(summary, summaryDescription, mutationsEnabled, actions, isFocusTask)
             }
         }
     }
@@ -446,6 +448,14 @@ internal fun taskRowLayout(rowWidth: Dp, needs: TaskTableColumnNeeds, fontScale:
 /** The width each table column needs to show its content on one line. */
 internal data class TaskTableColumnNeeds(val title: Dp, val finished: Dp, val time: Dp, val action: Dp)
 
+internal val LocalTaskTableColumnNeeds = compositionLocalOf<TaskTableColumnNeeds?> { null }
+
+@Composable
+internal fun ProvideTaskTableColumnNeeds(content: @Composable () -> Unit) {
+    val needs = measureTaskTableColumnNeeds()
+    CompositionLocalProvider(LocalTaskTableColumnNeeds provides needs, content = content)
+}
+
 @Composable
 private fun rememberTaskRowLayout(rowWidth: Dp): TaskRowLayout =
     taskRowLayout(rowWidth, rememberTaskTableColumnNeeds(), LocalConfiguration.current.fontScale)
@@ -454,7 +464,11 @@ private fun rememberTaskRowLayout(rowWidth: Dp): TaskRowLayout =
 // label style, so the decision follows the font, the display density, the
 // user's font scale and the language.
 @Composable
-private fun rememberTaskTableColumnNeeds(): TaskTableColumnNeeds {
+private fun rememberTaskTableColumnNeeds(): TaskTableColumnNeeds =
+    LocalTaskTableColumnNeeds.current ?: measureTaskTableColumnNeeds()
+
+@Composable
+private fun measureTaskTableColumnNeeds(): TaskTableColumnNeeds {
     val measurer = rememberTextMeasurer()
     val titleStyle = MaterialTheme.typography.titleLarge
     val headingStyle = MaterialTheme.typography.labelMedium
@@ -491,6 +505,7 @@ private fun StackedTaskSummary(
     description: String,
     enabled: Boolean,
     actions: TaskRowActions,
+    isFocusTask: Boolean,
 ) {
     Column(Modifier.padding(horizontal = TaskRowHorizontalPadding, vertical = 12.dp)) {
         Column(Modifier.clearAndSetSemantics { contentDescription = description }) {
@@ -511,7 +526,7 @@ private fun StackedTaskSummary(
                 style = MaterialTheme.typography.labelLarge,
             )
         }
-        TaskRowButtons(summary, actions, enabled, Modifier.align(Alignment.End))
+        TaskRowButtons(summary, actions, enabled, isFocusTask, Modifier.align(Alignment.End))
     }
 }
 
@@ -521,6 +536,7 @@ private fun WideTaskSummary(
     description: String,
     enabled: Boolean,
     actions: TaskRowActions,
+    isFocusTask: Boolean,
 ) {
     val weights = TableTaskRowWeights
     Box(Modifier.padding(horizontal = TaskRowHorizontalPadding, vertical = 12.dp)) {
@@ -549,7 +565,7 @@ private fun WideTaskSummary(
                     false,
                 )
             }
-            TaskRowButtons(summary, actions, enabled, Modifier.weight(weights.action).widthIn(min = 64.dp))
+            TaskRowButtons(summary, actions, enabled, isFocusTask, Modifier.weight(weights.action).widthIn(min = 64.dp))
         }
     }
 }
@@ -573,9 +589,8 @@ internal data class TaskRowWeights(
 }
 
 // AND-15: the title takes the largest share of a table row. The counts keep
-// minimum widths so they never squeeze. The action column holds the rename
-// icon and the Delete text side by side, so it takes a larger share than a
-// lone Delete button needed.
+// minimum widths so they never squeeze. The action column wraps Focus, Rename and Delete
+// together when the labels need more room.
 internal val TableTaskRowWeights =
     TaskRowWeights(content = 1f, title = 2f, finished = 0.55f, time = 0.65f, action = 0.7f)
 
@@ -610,12 +625,43 @@ private fun TaskSummaryMetric(text: String, modifier: Modifier, monospace: Boole
 internal fun deleteTaskAccessibilityLabel(template: String, taskTitle: String): String =
     template.format(taskTitle)
 
-// Rename sits beside Delete so both task mutations share one enable rule.
+// Let the actions wrap together when larger text needs another line.
 @Composable
-private fun TaskRowButtons(summary: TaskDailySummary, actions: TaskRowActions, enabled: Boolean, modifier: Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+private fun TaskRowButtons(
+    summary: TaskDailySummary,
+    actions: TaskRowActions,
+    enabled: Boolean,
+    isFocusTask: Boolean,
+    modifier: Modifier,
+) {
+    FlowRow(modifier, horizontalArrangement = Arrangement.End, itemVerticalAlignment = Alignment.CenterVertically) {
+        TaskFocusButton(summary.task.title, actions.onSelectFocus, enabled, isFocusTask)
         RenameTaskButton(summary.task.title, actions.onBeginRename, enabled)
         DeleteTaskButton(summary.task.title, actions.onDelete, enabled, Modifier)
+    }
+}
+
+@Composable
+private fun TaskFocusButton(title: String, onSelect: () -> Unit, enabled: Boolean, isFocusTask: Boolean) {
+    val label = stringResource(R.string.focus_task_named, title)
+    val accent = darkModeTextColor(MaterialTheme.colorScheme.primary)
+    TextButton(
+        onClick = onSelect,
+        enabled = enabled && !isFocusTask,
+        colors = ButtonDefaults.textButtonColors(
+            contentColor = accent,
+            disabledContainerColor = if (isFocusTask) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+            disabledContentColor = if (isFocusTask) MaterialTheme.colorScheme.onPrimaryContainer else LocalContentColor.current,
+        ),
+        modifier = Modifier.semantics {
+            contentDescription = label
+            selected = isFocusTask
+        },
+    ) {
+        // Keep the control the same width so Rename and Delete stay put.
+        RadioButton(selected = isFocusTask, onClick = null, enabled = enabled)
+        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+        Text(stringResource(R.string.focus))
     }
 }
 

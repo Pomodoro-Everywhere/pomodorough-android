@@ -31,6 +31,10 @@ class CIWorkflowTests(unittest.TestCase):
         lock = DEPENDENCY_LOCK.read_text(encoding="utf-8")
         self.assertIn("com.dylibso.chicory:runtime:1.7.5", lock)
         self.assertIn("com.dylibso.chicory:wasm:1.7.5", lock)
+        compiler_lines = [line for line in lock.splitlines() if line.startswith("com.dylibso.chicory:compiler:1.7.5=")]
+        self.assertEqual(len(compiler_lines), 1)
+        self.assertNotIn("releaseRuntimeClasspath", compiler_lines[0])
+        self.assertNotIn("debugRuntimeClasspath", compiler_lines[0])
 
     def test_pinned_shared_core_is_rebuilt_and_contract_verified(self) -> None:
         workflow = CI_WORKFLOW.read_text(encoding="utf-8")
@@ -100,7 +104,7 @@ class CIWorkflowTests(unittest.TestCase):
             "\n  release-smoke:", 1
         )[0]
 
-        self.assertEqual(connected_job.count('locale: "en-US"'), 44)
+        self.assertEqual(connected_job.count('locale: "en-US"'), 16)
         self.assertEqual(connected_job.count('locale: "ar-XB"'), 4)
         self.assertIn('test-class: ""', connected_job)
         self.assertEqual(
@@ -213,8 +217,9 @@ class CIWorkflowTests(unittest.TestCase):
         self.assertIn(":app:lint${{ matrix.variant }}", verify_lint)
         self.assertNotIn(":app:assembleDebug", verify_lint)
         self.assertIn("variant: [Debug, Release]", verify_unit)
-        self.assertIn("shard: [1, 2, 3, 4, 5, 6]", verify_unit)
-        self.assertIn("-PunitTestShard=${{ matrix.shard }}/6", verify_unit)
+        self.assertIn("shard: [1, 2, 3]", verify_unit)
+        self.assertIn("-PunitTestShard=${{ matrix.shard }}/3", verify_unit)
+        self.assertIn("-Dorg.gradle.vfs.watch=false", verify_unit)
         self.assertIn("path: pomodorough-core-source", verify_unit)
         self.assertIn(":app:test${{ matrix.variant }}UnitTest", verify_unit)
         self.assertEqual(assembly.count("./gradlew --no-daemon --stacktrace"), 1)
@@ -235,7 +240,8 @@ class CIWorkflowTests(unittest.TestCase):
         self.assertLess(script.index("trap cleanup EXIT"), script.index('original_font_scale="$(device_command'))
         self.assertLess(script.index("adb logcat -b all -v threadtime"), script.index("require_android_health boot"))
         self.assertIn("require_android_health boot HOME --startup", script)
-        self.assertIn("require_android_health configured HOME --startup", script)
+        self.assertIn("require_android_health configured HOME\n", script)
+        self.assertNotIn("require_android_health configured HOME --startup", script)
         self.assertIn("require_android_health launched me.egigoka.pomodorough/.MainActivity", script)
         self.assertIn('require_android_health "$phase-home" HOME', script)
         self.assertLess(script.index('prepare_instrumentation "$output_file"'),
@@ -572,15 +578,90 @@ class CIWorkflowTests(unittest.TestCase):
             self.assertIn(key, workflow)
 
         connected = workflow.split("  connected:", 1)[1].split("\n  release-smoke:", 1)[0]
+        self.assertIn("/usr/local/lib/android/sdk/cmdline-tools/14742923", connected)
         self.assertIn("/usr/local/lib/android/sdk/build-tools/37.0.0", connected)
         self.assertIn("android-emulator-${{ runner.os }}-img", connected)
-        self.assertIn("-x86_64-build37.0.0", connected)
+        self.assertIn("-x86_64-build37.0.0-cmd14742923", connected)
+        self.assertIn('sudo chown -R "$(id -u):$(id -g)" /usr/local/lib/android/sdk', connected)
+        self.assertEqual(connected.count("uses: actions/cache@"), 1)
+        self.assertEqual(connected.count("uses: actions/cache/restore@"), 1)
         release_job = workflow.split("  release-smoke:", 1)[1].split(
             "\n  dependency-review:", 1
         )[0]
+        self.assertIn("/usr/local/lib/android/sdk/cmdline-tools/14742923", release_job)
         self.assertIn("/usr/local/lib/android/sdk/build-tools/37.0.0", release_job)
         self.assertIn("/usr/local/lib/android/sdk/build-tools/${{ env.ANDROID_BUILD_TOOLS_VERSION }}", release_job)
-        self.assertIn("-build37.0.0-tools${{ env.ANDROID_BUILD_TOOLS_VERSION }}", release_job)
+        self.assertIn("-build37.0.0-tools${{ env.ANDROID_BUILD_TOOLS_VERSION }}-cmd14742923", release_job)
+        self.assertIn('sudo chown -R "$(id -u):$(id -g)" /usr/local/lib/android/sdk', release_job)
+        self.assertEqual(release_job.count("uses: actions/cache@"), 1)
+        self.assertEqual(release_job.count("uses: actions/cache/restore@"), 1)
+
+    def test_gradle_cache_writers_and_duplicate_lint_vital_are_bounded(self) -> None:
+        workflow = CI_WORKFLOW.read_text(encoding="utf-8")
+        verify = workflow.split("  verify:", 1)[1].split("\n  connected:", 1)[0]
+        verify_lint = workflow.split("  verify-lint:", 1)[1].split("\n  verify-unit:", 1)[0]
+        verify_unit = workflow.split("  verify-unit:", 1)[1].split("\n  package-release:", 1)[0]
+        package_release = workflow.split("  package-release:", 1)[1].split("\n  verify-connected-inventory:", 1)[0]
+
+        self.assertIn("gradle-home-cache-cleanup: true", verify)
+        self.assertIn("cache-read-only: true", verify_lint)
+        self.assertIn("cache-read-only: ${{ matrix.variant != 'Debug' || matrix.shard != 1 }}", verify_unit)
+        self.assertIn("gradle-home-cache-cleanup: true", verify_unit)
+        self.assertIn("Restore Android SDK packages cache", verify_unit)
+        self.assertEqual(verify_unit.count("uses: actions/cache/restore@"), 3)
+        self.assertEqual(verify_unit.count("uses: actions/cache@"), 2)
+        self.assertIn("cache-read-only: true", package_release)
+        self.assertIn(":app:assembleRelease -x lintVitalRelease", verify)
+        self.assertEqual(package_release.count("-x lintVitalRelease"), 2)
+
+    def test_heavy_unit_test_shard_list_matches_real_sources(self) -> None:
+        build = BUILD_FILE.read_text(encoding="utf-8")
+        section = build.split("val heavyClassRanks = listOf(", 1)[1].split(").withIndex()", 1)[0]
+        paths = re.findall(r'"([^"]+)"', section)
+        self.assertTrue(paths)
+        self.assertEqual(len(paths), len(set(paths)), "duplicate class in heavyClassRanks")
+        test_root = ROOT / "app" / "src" / "test" / "java"
+        for class_path in paths:
+            self.assertTrue((test_root / f"{class_path}.kt").is_file(), f"missing test source for {class_path}")
+
+    def test_material_icons_extended_is_not_bundled(self) -> None:
+        build = BUILD_FILE.read_text(encoding="utf-8")
+        lock = DEPENDENCY_LOCK.read_text(encoding="utf-8")
+        self.assertNotIn("material-icons-extended", build)
+        self.assertNotIn("material-icons-extended", lock)
+
+    def test_desktop_native_libraries_are_excluded_from_android_packaging(self) -> None:
+        build = BUILD_FILE.read_text(encoding="utf-8")
+        for pattern in ('"win32-*/**"', '"darwin-*/**"', '"linux-*/**"'):
+            self.assertIn(pattern, build)
+
+    def test_chicory_aot_is_wired_only_to_debug_android_test(self) -> None:
+        build = BUILD_FILE.read_text(encoding="utf-8")
+        aot_script = ROOT / "scripts" / "CompileSharedCoreAot.java"
+        provider = (
+            ROOT / "app" / "src" / "androidTest" / "java" / "me" / "egigoka" / "pomodorough"
+            / "core" / "AotSharedCoreMachineFactoryProvider.kt"
+        )
+        service = (
+            ROOT / "app" / "src" / "androidTest" / "resources" / "META-INF" / "services"
+            / "me.egigoka.pomodorough.core.SharedCoreMachineFactoryProvider"
+        )
+        self.assertTrue(aot_script.is_file())
+        self.assertTrue(provider.is_file())
+        self.assertEqual(
+            service.read_text(encoding="utf-8").strip(),
+            "me.egigoka.pomodorough.core.AotSharedCoreMachineFactoryProvider",
+        )
+        self.assertIn("compileSharedCoreAot", build)
+        self.assertIn("androidTestImplementation(files(compileSharedCoreAot.flatMap { it.outputJar }))", build)
+        self.assertIn("if (!isReleaseSmokeTestBuild)", build)
+
+    def test_release_android_test_excludes_debug_kotlin_suite_and_ui_dependencies(self) -> None:
+        build = BUILD_FILE.read_text(encoding="utf-8")
+        self.assertIn('getByName("androidTest").kotlin.directories.clear()', build)
+        self.assertIn('getByName("androidTest").resources.directories.clear()', build)
+        self.assertIn('it.name == "compileReleaseAndroidTestKotlin"', build)
+        self.assertIn('it.name == "kspReleaseAndroidTestKotlin"', build)
 
 
 if __name__ == "__main__":

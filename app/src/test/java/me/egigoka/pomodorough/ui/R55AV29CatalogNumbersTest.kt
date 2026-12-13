@@ -10,6 +10,7 @@ import androidx.test.core.app.ApplicationProvider
 import java.util.TimeZone
 import me.egigoka.pomodorough.data.AppState
 import me.egigoka.pomodorough.data.AuthStatus
+import me.egigoka.pomodorough.data.CanonicalTimer
 import me.egigoka.pomodorough.data.HistoryItem
 import me.egigoka.pomodorough.data.SyncStatus
 import me.egigoka.pomodorough.data.TimerPhase
@@ -136,7 +137,18 @@ class R55AV29CatalogNumbersTest {
 
     @Test
     fun timerChipShowsLatinMinutes() {
-        val state = AppState(ready = true, authStatus = AuthStatus.SignedOut)
+        val state = AppState(
+            ready = true,
+            authStatus = AuthStatus.SignedOut,
+            timer = CanonicalTimer(
+                id = "timer-1",
+                phase = TimerPhase.Focus,
+                status = TimerStatus.Paused,
+                plannedDurationMs = 1_500_000L,
+                elapsedAtAnchorMs = 0L,
+                anchorAt = "2026-01-01T00:00:00Z",
+            ),
+        )
         compose.setContent {
             PomodoroughTheme(darkTheme = false) {
                 PomodoroughScreen(

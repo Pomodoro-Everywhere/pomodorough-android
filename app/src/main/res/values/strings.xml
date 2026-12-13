@@ -144,6 +144,7 @@
     <string name="action">Action</string>
     <string name="delete">Delete</string>
     <string name="delete_task">Delete %1$s</string>
+    <string name="focus_task_named">Focus task, %1$s</string>
     <string name="rename_task">Rename %1$s</string>
     <string name="rename_task_field">Rename task</string>
     <string name="cancel_rename">Cancel rename</string>

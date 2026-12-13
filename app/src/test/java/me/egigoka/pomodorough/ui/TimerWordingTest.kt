@@ -21,8 +21,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * AND-24: the timer screen uses one word per state. The landscape header
- * names the phase only, the dial chip says "Ready" whenever a phase can be
- * started, and the Network headings use the same "room" as their buttons.
+ * names the phase only, the dial omits redundant idle labels, and the Network headings use the same "room" as their buttons.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class, qualifiers = "en-w360dp-h640dp")
@@ -41,13 +40,13 @@ class TimerWordingTest {
     }
 
     @Test
-    fun completedTimerChipSaysReady() = assertChipWord(timer(TimerStatus.Completed), "Ready")
+    fun completedTimerOmitsIdleChip() = assertChipWord(timer(TimerStatus.Completed), null)
 
     @Test
-    fun cancelledTimerChipSaysReady() = assertChipWord(timer(TimerStatus.Cancelled), "Ready")
+    fun cancelledTimerOmitsIdleChip() = assertChipWord(timer(TimerStatus.Cancelled), null)
 
     @Test
-    fun timerThatNeverRanChipSaysReady() = assertChipWord(null, "Ready")
+    fun timerThatNeverRanOmitsIdleChip() = assertChipWord(null, null)
 
     @Test
     fun pausedTimerChipSaysPaused() = assertChipWord(timer(TimerStatus.Paused), "Paused")
@@ -61,10 +60,16 @@ class TimerWordingTest {
         assertEquals("JOIN ROOM", context.getString(R.string.join_room))
     }
 
-    private fun assertChipWord(timer: CanonicalTimer?, expected: String) {
+    private fun assertChipWord(timer: CanonicalTimer?, expected: String?) {
         compose.setContent { PomodoroughTheme(darkTheme = false) { TimerHero(heroState(timer), noActions) } }
 
-        compose.onNodeWithText(expected, useUnmergedTree = true).assertExists()
+        if (expected != null) {
+            compose.onNodeWithText(expected, useUnmergedTree = true).assertExists()
+        } else {
+            compose.onNodeWithText("25 min", useUnmergedTree = true).assertDoesNotExist()
+            val countdown = if (timer?.status == TimerStatus.Cancelled) "24:00" else "25:00"
+            compose.onNodeWithText(countdown, useUnmergedTree = true).assertExists()
+        }
         listOf("Ready", "Paused", "Idle", "Next", "Completed", "Cancelled").filter { it != expected }.forEach { word ->
             assertEquals(word, 0, compose.onAllNodes(hasText(word), useUnmergedTree = true).fetchSemanticsNodes().size)
         }

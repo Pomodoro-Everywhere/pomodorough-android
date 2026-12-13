@@ -167,17 +167,17 @@ class R55AV15LandscapeSpacingTest {
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
 
-    // The phone hero as laid out: the surface inset (the context label's top
+    // The phone hero as laid out: the surface inset (the readout's top
     // below the hero's 8 dp padding), the gaps around the long-break dots,
     // the gap between the two action buttons and the readout card padding.
     private fun phoneSpacing(): Map<String, Float> {
         compose.waitForIdle()
-        val label = node(hasText(ContextLabel)).box()
+        val readout = node(hasContentDescription(ReadoutDescription, substring = true)).box()
         val dots = node(hasContentDescription(DotsDescription, substring = true)).box()
         val selector = node(hasText(SelectorLabel) and hasClickAction()).box()
         val actions = IdleActions.map { node(hasText(it) and hasClickAction()).box() }
         return mapOf(
-            "surface inset" to label.top - HeroTopPaddingPx,
+            "surface inset" to readout.top - HeroTopPaddingPx,
             "actions to dots" to dots.top - actions.maxOf { it.bottom },
             "dots to selector" to selector.top - dots.bottom,
             "between actions" to gapBetween(actions[0], actions[1]),
@@ -311,7 +311,6 @@ class R55AV15LandscapeSpacingTest {
         const val PhoneLandscape = "en-w923dp-h411dp-land-420dpi"
         const val Fold = "en-w673dp-h841dp-420dpi"
         const val FutureAnchor = "2999-01-01T00:00:00Z"
-        const val ContextLabel = "CURRENT SERVICE"
         const val SelectorLabel = "FOCUS TASK"
         const val DotsDescription = "Pomodoro progress"
         const val ReadoutDescription = "remaining"

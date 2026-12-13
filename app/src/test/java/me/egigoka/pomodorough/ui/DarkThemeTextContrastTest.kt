@@ -55,6 +55,20 @@ class DarkThemeTextContrastTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
+    fun dialLabelsStayReadableOverEverySkyAndStackedCard() {
+        for (phase in listOf(TimerPhase.Focus, TimerPhase.ShortBreak, TimerPhase.LongBreak)) {
+            val digits = if (phase == TimerPhase.Focus) Midnight else Butter
+            for (sky in listOf(Color.White, Color.Black)) {
+                val background = dialBackdrop(phase).compositeOver(sky)
+                for (ink in listOf(dialLabelColor(phase), digits, digits.copy(alpha = 0.8f))) {
+                    val ratio = contrastRatio(ink.compositeOver(background), background)
+                    assertTrue("$phase over $sky gave $ratio", ratio >= AaBodyContrast)
+                }
+            }
+        }
+    }
+
+    @Test
     fun darkPrimaryTimerButtonLabelReadsOnItsContainer() {
         render(darkTheme = true, phase = TimerPhase.Focus)
         assertReadable("Start focus")
@@ -234,11 +248,13 @@ class DarkThemeTextContrastTest {
         val frame = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         compose.runOnUiThread { view.draw(Canvas(frame)) }
         val box = node.boundsInRoot
-        val counts = HashMap<Int, Int>()
-        for (y in box.top.toInt() until box.bottom.toInt()) {
-            for (x in box.left.toInt() until box.right.toInt()) counts.merge(frame.getPixel(x, y), 1, Int::plus)
-        }
-        return Color(counts.maxBy { it.value }.key)
+        val rect = androidx.compose.ui.unit.IntRect(
+            box.left.toInt(),
+            box.top.toInt(),
+            box.right.toInt(),
+            box.bottom.toInt(),
+        )
+        return dominantColorInBox(frame, rect)
     }
 
     private fun hex(color: Color) = "#%08X".format(color.value.shr(32).toLong())
@@ -302,7 +318,7 @@ class DarkThemeTextContrastTest {
             invite = "pomodorough-invite-abcdefghijklmnopqrstuvwxyz",
         )
         val deletedTask = PendingTaskDeletion("task-alpha", "Alpha")
-        val breakCardLabels = listOf("Start short break", "FOCUS TASK", "No task", "Ready", "5 min")
+        val breakCardLabels = listOf("Start short break", "FOCUS TASK", "No task", "Short break", "05:00")
         val snackbarLabels = listOf("Deleted “Alpha”", "Undo")
     }
 }

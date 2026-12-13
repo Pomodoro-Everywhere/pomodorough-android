@@ -40,12 +40,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Checklist
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -439,16 +433,21 @@ private data class CompletedFocusTotal(val title: String, val count: Int, val du
 
 @Composable
 private fun completedFocusTotals(history: List<HistoryItem>, tasks: List<FocusTask>): List<CompletedFocusTotal> {
-    val taskNames = tasks.associate { it.id to it.title }
-    val completed = history.filter { it.phase == TimerPhase.Focus && it.status == TimerStatus.Completed }
-    return completed.groupBy { it.taskId }.map { (taskId, items) ->
-        val title = when {
-            taskId == null -> stringResource(R.string.unassigned)
-            taskNames[taskId] != null -> taskNames.getValue(taskId)
-            else -> stringResource(R.string.deleted_task)
-        }
-        CompletedFocusTotal(title, items.size, items.sumOf { it.countedElapsedMs() })
-    }.sortedBy { it.title.lowercase(Locale.getDefault()) }
+    val unassignedLabel = stringResource(R.string.unassigned)
+    val deletedTaskLabel = stringResource(R.string.deleted_task)
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    return remember(history, tasks, unassignedLabel, deletedTaskLabel, locale) {
+        val taskNames = tasks.associate { it.id to it.title }
+        val completed = history.filter { it.phase == TimerPhase.Focus && it.status == TimerStatus.Completed }
+        completed.groupBy { it.taskId }.map { (taskId, items) ->
+            val title = when {
+                taskId == null -> unassignedLabel
+                taskNames[taskId] != null -> taskNames.getValue(taskId)
+                else -> deletedTaskLabel
+            }
+            CompletedFocusTotal(title, items.size, items.sumOf { it.countedElapsedMs() })
+        }.sortedBy { it.title.lowercase(locale) }
+    }
 }
 
 @Composable
@@ -531,7 +530,8 @@ internal fun HistoryRow(
     modifier: Modifier = Modifier,
 ) {
     val palette = phasePalette(item.phase)
-    val description = historyDescription(item, taskTitle, showPending)
+    val formattedDate = formatHistoryDate(item)
+    val description = historyDescription(item, taskTitle, showPending, formattedDate)
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -542,7 +542,7 @@ internal fun HistoryRow(
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         shape = MaterialTheme.shapes.large,
     ) {
-        HistoryRowContent(item, taskTitle, showPending, palette)
+        HistoryRowContent(item, taskTitle, showPending, palette, formattedDate)
     }
 }
 
@@ -552,10 +552,11 @@ private fun HistoryRowContent(
     taskTitle: String?,
     showPending: Boolean,
     palette: PhasePalette,
+    formattedDate: String,
 ) {
     HistoryRowLayout(
         stamp = { HistoryPhaseStamp(item.phase, palette) },
-        details = { HistoryDetails(item, taskTitle, showPending) },
+        details = { HistoryDetails(item, taskTitle, showPending, formattedDate) },
         duration = { HistoryDuration(item) },
         stampGap = 13.dp,
         modifier = Modifier.padding(14.dp),
@@ -577,7 +578,12 @@ private fun HistoryPhaseStamp(phase: String, palette: PhasePalette) {
 }
 
 @Composable
-private fun HistoryDetails(item: HistoryItem, taskTitle: String?, showPending: Boolean) {
+private fun HistoryDetails(
+    item: HistoryItem,
+    taskTitle: String?,
+    showPending: Boolean,
+    formattedDate: String,
+) {
     val taskContext = when {
         taskTitle != null -> taskTitle
         item.taskId != null -> stringResource(R.string.deleted_task)
@@ -590,7 +596,7 @@ private fun HistoryDetails(item: HistoryItem, taskTitle: String?, showPending: B
         )
         Text(historyStatusLabel(item), style = MaterialTheme.typography.labelLarge)
         Text(
-            formatHistoryDate(item),
+            formattedDate,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium,
         )

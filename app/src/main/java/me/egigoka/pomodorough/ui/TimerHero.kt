@@ -12,7 +12,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,12 +36,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Checklist
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
@@ -68,6 +61,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +70,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -116,7 +115,6 @@ import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlinx.coroutines.delay
 import me.egigoka.pomodorough.R
 import me.egigoka.pomodorough.data.AppState
@@ -143,9 +141,8 @@ internal fun TimerHero(
     orbitMaxSize: Dp = 318.dp,
     modifier: Modifier = Modifier,
 ) {
-    val showContextLabel = true
     if (landscape) {
-        LandscapeTimerSurface(modifier) { LandscapeTimerHero(state, actions, showContextLabel) }
+        LandscapeTimerSurface(modifier) { LandscapeTimerHero(state, actions) }
         return
     }
     val card = timerHeroCardStyle(state)
@@ -156,7 +153,7 @@ internal fun TimerHero(
         shape = card.shape,
     ) {
         PortraitTimerHero(
-            state, actions, card.palette, card.textColor, showContextLabel, orbitMaxSize, card.topStartCorner,
+            state, actions, card.palette, card.textColor, orbitMaxSize,
         )
     }
 }
@@ -253,26 +250,15 @@ private fun PortraitTimerHero(
     actions: TimerHeroActions,
     palette: PhasePalette,
     textColor: Color,
-    showContextLabel: Boolean,
     orbitMaxSize: Dp,
-    topStartCorner: Dp,
 ) {
     // PortraitTimerScreen owns scrolling for the header, messages, and hero together.
     Column(Modifier.padding(PortraitHeroPadding)) {
-        if (showContextLabel) {
-            Text(
-                stringResource(R.string.current_service),
-                Modifier.padding(start = cornerLabelIndent(topStartCorner, PortraitHeroPadding)),
-                color = textColor.copy(alpha = SecondaryTextAlpha),
-                style = MaterialTheme.typography.labelMedium,
-            )
-            Spacer(Modifier.height(6.dp))
-        }
         TimerOrbit(state, palette, orbitMaxSize)
         Spacer(Modifier.height(6.dp))
         // The controls come straight after the countdown, so Start, Pause or
         // Resume is on screen together with it before any scrolling. Progress,
-        // the task selector and the hint scroll below them.
+        // the task selector and session outcome scroll below them.
         PrimaryTimerButton(state, actions.onToggleTimer)
         Spacer(Modifier.height(6.dp))
         PortraitTimerActions(state, actions, palette)
@@ -280,32 +266,11 @@ private fun PortraitTimerHero(
         LongBreakProgress(state.longBreakProgress, textColor)
         Spacer(Modifier.height(6.dp))
         TaskSelector(state.taskSelectorState, actions.onSelectTask)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            timerInstruction(state.timer?.status ?: "idle"),
-            Modifier.fillMaxWidth(),
-            color = textColor.copy(alpha = SecondaryTextAlpha),
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center,
-        )
+        TimerOutcome(state.timer?.status, textColor)
     }
 }
 
 internal val PortraitHeroPadding = 14.dp
-
-// AND-05: the card's rounded top-start corner cuts into the first line. At
-// depth y below the top edge, a corner of radius r covers r - sqrt(r² - (r - y)²)
-// from the side. The label's top-left point sits at depth `padding`, so it
-// moves in by whatever that coverage exceeds the normal padding.
-internal fun roundedCornerCoverage(cornerRadius: Dp, depth: Dp): Dp {
-    if (depth >= cornerRadius) return 0.dp
-    val radius = cornerRadius.value
-    val rise = radius - depth.value
-    return (radius - sqrt(radius * radius - rise * rise)).dp
-}
-
-internal fun cornerLabelIndent(cornerRadius: Dp, padding: Dp): Dp =
-    (roundedCornerCoverage(cornerRadius, padding) - padding).coerceAtLeast(0.dp)
 
 @Composable
 internal fun PrimaryTimerButton(state: TimerHeroState, onClick: () -> Unit) {
@@ -429,7 +394,6 @@ private fun PortraitStopSoundAction(onClick: () -> Unit, enabled: Boolean, palet
 internal fun LandscapeTimerHero(
     state: TimerHeroState,
     actions: TimerHeroActions,
-    showContextLabel: Boolean,
 ) {
     // B1: the scrolling column reports no height, so the viewport is measured outside it.
     // R55-AV15: the surface is measured whole, and its inset and spacing derive from it.
@@ -447,7 +411,7 @@ internal fun LandscapeTimerHero(
             LandscapeFirstViewport(
                 viewportHeight = viewportHeight,
                 spacing = spacing.gap,
-                label = { if (showContextLabel) LandscapeContextLabel() },
+                label = {},
                 readout = { LandscapeReadoutCard(state, readoutFontSize, spacing) },
                 controls = { LandscapeTimerActions(state, actions, spacing) },
             )
@@ -460,23 +424,6 @@ internal fun LandscapeTimerHero(
 @Composable
 internal fun LandscapeLongBreakProgress(progress: Int) {
     LongBreakProgress(progress, darkModeTextColor(Butter))
-}
-
-// B1: the label stays on one line. A second line at the largest text, next to
-// a rail widened by its labels, pushed the primary control out of the first viewport.
-@Composable
-private fun LandscapeContextLabel() {
-    val label = stringResource(R.string.current_service)
-    BoxWithConstraints {
-        Text(
-            label,
-            color = darkModeTextColor(Cloud),
-            style = fittedSingleLineStyle(label, MaterialTheme.typography.labelMedium, constraints.maxWidth),
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
 }
 
 // A75: landscape readout derives from constraints (portrait-orbit
@@ -633,35 +580,46 @@ private fun LandscapeReadoutCard(
     spacing: LandscapeTimerSpacing,
 ) {
     val textColor = Butter
-    val readout = timerReadout(state, textColor, "Landscape timer progress")
+    val readout = timerReadout(state, "Landscape timer progress")
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Cloud.copy(alpha = 0.07f), RoundedCornerShape(20.dp))
+            .background(Midnight, LandscapeReadoutCardShape)
             .clearAndSetSemantics {
-                progressBarRangeInfo = ProgressBarRangeInfo(readout.progress, 0f..1f)
+                progressBarRangeInfo = ProgressBarRangeInfo(readout.progressState.value, 0f..1f)
                 contentDescription = readout.description
             }
             .padding(horizontal = spacing.readoutHorizontalPadding, vertical = spacing.readoutVerticalPadding),
     ) {
         LandscapeReadoutHeader(readout.phase, textColor)
         // Measured after the header and the bar, so it gets the height they leave.
-        LandscapeReadoutTime(readout.timeText, textColor, fontSize, Modifier.weight(1f, fill = false))
-        TimerProgressBar(readout.animatedProgress)
+        LandscapeReadoutTime(
+            readout.minutes,
+            readout.seconds,
+            readout.paused,
+            textColor,
+            fontSize,
+            Modifier.weight(1f, fill = false),
+        )
+        TimerProgressBar(readout.progressState, readout.animationLabel)
     }
 }
+
+private val LandscapeReadoutCardShape = RoundedCornerShape(20.dp)
 
 // B1: in a short viewport the countdown shrinks, but never below the size of its own caption.
 @Composable
 private fun LandscapeReadoutTime(
-    timeText: AnnotatedString,
+    minutes: Long,
+    seconds: Long,
+    paused: Boolean,
     textColor: Color,
     fontSize: androidx.compose.ui.unit.TextUnit,
     modifier: Modifier,
 ) {
     val captionSize = MaterialTheme.typography.labelMedium.fontSize
     Text(
-        text = timeText,
+        text = timerTimeText(minutes, seconds, paused, textColor),
         modifier = modifier.fillMaxWidth().shrinkIntoHeight(minScale = captionSize.value / fontSize.value),
         color = textColor,
         fontFamily = FontFamily.Monospace,
@@ -678,55 +636,94 @@ private data class TimerReadoutState(
     val phase: String,
     val status: String,
     val duration: Long,
-    val progress: Float,
-    val animatedProgress: Float,
-    val timeText: AnnotatedString,
+    val minutes: Long,
+    val seconds: Long,
+    val paused: Boolean,
+    val progressState: State<Float>,
+    val animationLabel: String,
     val description: String,
 )
 
 @Composable
-private fun timerReadout(state: TimerHeroState, textColor: Color, animationLabel: String): TimerReadoutState {
+private fun timerReadout(state: TimerHeroState, animationLabel: String): TimerReadoutState {
     val timer = state.timer
-    var now by remember(timer?.id, timer?.status) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(timer?.id, timer?.status, timer?.anchorAt) {
-        while (timer?.status == TimerStatus.Running) {
-            now = System.currentTimeMillis()
-            delay(250)
-        }
-    }
     val phase = displayPhase(timer, state.settings)
     val duration = displayPlannedDurationMs(timer, state.settings)
-    val elapsed = if (timer == null || timer.status == TimerStatus.Completed) 0 else {
-        TimerPresentation.elapsedAt(timer, now)
-    }
-    val totalSeconds = ceil((duration - elapsed).coerceAtLeast(0) / 1000.0).toLong()
+    val clock = rememberTimerClock(timer, duration)
+    val totalSeconds = clock.totalSecondsState.value
     val minutes = totalSeconds / 60
     val seconds = totalSeconds % 60
-    val progress = (if (duration > 0) elapsed.toFloat() / duration else 0f).coerceIn(0f, 1f)
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress,
-        animationSpec = tween(durationMillis = 250, easing = LinearEasing),
-        label = animationLabel,
-    )
     val status = timer?.status ?: "idle"
     return TimerReadoutState(
         phase = phase,
         status = status,
         duration = duration,
-        progress = progress,
-        animatedProgress = animatedProgress,
-        timeText = timerTimeText(minutes, seconds, status == TimerStatus.Paused, textColor),
+        minutes = minutes,
+        seconds = seconds,
+        paused = status == TimerStatus.Paused,
+        progressState = clock.progressState,
+        animationLabel = animationLabel,
         // An ended timer has no time left; the readout shows the next session.
-        description = if (status == TimerStatus.Completed) {
-            stringResource(R.string.timer_next_session, phaseLabel(phase), formatTaskDuration(duration))
-        } else {
-            stringResource(
-                R.string.timer_remaining_description,
-                spokenRemainingTime(minutes, seconds),
-                phaseLabel(phase),
-                statusLabel(status),
-            )
-        },
+        description = timerReadoutDescription(status, phase, duration, minutes, seconds),
+    )
+}
+
+private class TimerClockState(
+    val totalSecondsState: State<Long>,
+    val progressState: State<Float>,
+)
+
+@Composable
+private fun rememberTimerClock(timer: CanonicalTimer?, duration: Long): TimerClockState {
+    val nowState = remember(timer?.id, timer?.status) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(timer?.id, timer?.status, timer?.anchorAt) {
+        while (timer?.status == TimerStatus.Running) {
+            nowState.longValue = System.currentTimeMillis()
+            delay(250)
+        }
+    }
+    val anchorMs = remember(timer?.anchorAt) {
+        timer?.anchorAt?.let { value -> runCatching { Instant.parse(value).toEpochMilli() }.getOrNull() }
+    }
+    val totalSecondsState = remember(timer, duration, anchorMs) {
+        derivedStateOf {
+            val elapsed = elapsedAtAnchor(timer, anchorMs, nowState.longValue)
+            ceil((duration - elapsed).coerceAtLeast(0) / 1000.0).toLong()
+        }
+    }
+    val progressState = remember(timer, duration, anchorMs) {
+        derivedStateOf {
+            val elapsed = elapsedAtAnchor(timer, anchorMs, nowState.longValue)
+            (if (duration > 0) elapsed.toFloat() / duration else 0f).coerceIn(0f, 1f)
+        }
+    }
+    return remember(totalSecondsState, progressState) { TimerClockState(totalSecondsState, progressState) }
+}
+
+private fun elapsedAtAnchor(timer: CanonicalTimer?, anchorMs: Long?, nowMs: Long): Long {
+    if (timer == null || timer.status == TimerStatus.Completed) return 0
+    var elapsed = timer.elapsedAtAnchorMs.coerceIn(0, timer.plannedDurationMs)
+    if (timer.status == TimerStatus.Running && anchorMs != null) {
+        elapsed += (nowMs - anchorMs).coerceAtLeast(0)
+    }
+    return elapsed.coerceIn(0, timer.plannedDurationMs)
+}
+
+@Composable
+private fun timerReadoutDescription(
+    status: String,
+    phase: String,
+    duration: Long,
+    minutes: Long,
+    seconds: Long,
+): String = if (status == TimerStatus.Completed) {
+    stringResource(R.string.timer_next_session, phaseLabel(phase), formatTaskDuration(duration))
+} else {
+    stringResource(
+        R.string.timer_remaining_description,
+        spokenRemainingTime(minutes, seconds),
+        phaseLabel(phase),
+        statusLabel(status),
     )
 }
 
@@ -738,10 +735,45 @@ internal fun LandscapeReadoutHeader(phase: String, textColor: Color) {
 }
 
 @Composable
-private fun TimerProgressBar(progress: Float) {
-    Box(Modifier.fillMaxWidth().height(9.dp).background(Cloud.copy(alpha = 0.15f), CircleShape)) {
-        Box(Modifier.fillMaxWidth(progress).height(9.dp).background(Danger, CircleShape))
-    }
+private fun TimerProgressBar(progressState: State<Float>, animationLabel: String) {
+    val animatedProgress = animateFloatAsState(
+        targetValue = progressState.value,
+        animationSpec = tween(durationMillis = 250, easing = LinearEasing),
+        label = animationLabel,
+    )
+    HorizontalProgressTrack(
+        progressState = animatedProgress,
+        height = 9.dp,
+        trackColor = Cloud.copy(alpha = 0.15f),
+        fillColor = Danger,
+    )
+}
+
+@Composable
+private fun HorizontalProgressTrack(
+    progressState: State<Float>,
+    height: Dp,
+    trackColor: Color,
+    fillColor: Color,
+) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(CircleShape)
+            .drawBehind {
+                drawRect(trackColor)
+                val fillWidth = size.width * progressState.value
+                if (fillWidth > 0f) {
+                    val corner = size.height / 2f
+                    drawRoundRect(
+                        color = fillColor,
+                        size = Size(fillWidth, size.height),
+                        cornerRadius = CornerRadius(corner, corner),
+                    )
+                }
+            },
+    )
 }
 
 @Composable
@@ -806,20 +838,42 @@ internal fun TimerOrbit(
 // maximum; AND-29: the expanded Timer pane passes the diameter its space allows.
 @Composable
 internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitSize: Dp) {
-    val textColor = contentColorForContainer(palette.container)
-    val readout = timerReadout(state, Butter, "Timer progress")
+    val readout = timerReadout(state, "Timer progress")
+    val accent = when (readout.phase) {
+        TimerPhase.ShortBreak -> Color(0xFFA8D9CB)
+        TimerPhase.LongBreak -> Butter
+        else -> Danger
+    }
     TimerDialLayout(
         ringSize = orbitSize,
         ringStroke = OrbitStrokeWidth,
         content = TimerDialContent(
-            ring = { TimerOrbitCanvas(readout.animatedProgress, displayedTickCount(readout.duration), palette) },
-            countdown = { DepartureBoard(readout.timeText, orbitSize) },
-            phase = { TimerDialPhase(readout.phase, textColor) },
-            statusChip = { TimerDialStatusChip(readout, palette, textColor) },
-            progressBar = { StackedDialProgress(readout.animatedProgress, palette) },
+            ring = {
+                TimerOrbitCanvas(
+                    readout.progressState,
+                    readout.animationLabel,
+                    displayedTickCount(readout.duration),
+                    accent,
+                    readout.phase,
+                )
+            },
+            sky = {
+                Box(Modifier.drawWithCache {
+                    val sky = PhaseSky(size.minDimension, readout.phase)
+                    val active = readout.status == TimerStatus.Running || readout.paused
+                    onDrawBehind {
+                        val moving = active && android.animation.ValueAnimator.areAnimatorsEnabled()
+                        sky.paint(this, if (moving) readout.progressState.value else 0.5f)
+                    }
+                })
+            },
+            countdown = { DepartureBoard(readout.minutes, readout.seconds, readout.paused, orbitSize, readout.phase) },
+            phase = { TimerDialPhase(readout.phase) },
+            statusChip = { TimerDialStatusChip(readout.status, readout.duration, readout.phase) },
+            progressBar = { StackedDialProgress(readout.progressState, readout.animationLabel, palette) },
         ),
         modifier = Modifier.testTag(TimerDialTag).clearAndSetSemantics {
-            progressBarRangeInfo = ProgressBarRangeInfo(readout.progress, 0f..1f)
+            progressBarRangeInfo = ProgressBarRangeInfo(readout.progressState.value, 0f..1f)
             contentDescription = readout.description
         },
     )
@@ -833,45 +887,92 @@ private val PhoneOrbitMaxSize = 318.dp
 
 private val OrbitStrokeWidth = 18.dp
 
+private val DepartureBoardShape = RoundedCornerShape(12.dp)
+
 @Composable
-private fun StackedDialProgress(progress: Float, palette: PhasePalette) {
-    val track = Modifier.fillMaxWidth().height(OrbitStrokeWidth / 2)
-    Box(track.background(palette.onContainer.copy(alpha = 0.12f), CircleShape)) {
-        Box(Modifier.fillMaxWidth(progress).height(OrbitStrokeWidth / 2).background(palette.accent, CircleShape))
-    }
+private fun StackedDialProgress(
+    progressState: State<Float>,
+    animationLabel: String,
+    palette: PhasePalette,
+) {
+    val animatedProgress = animateFloatAsState(
+        targetValue = progressState.value,
+        animationSpec = tween(durationMillis = 250, easing = LinearEasing),
+        label = animationLabel,
+    )
+    HorizontalProgressTrack(
+        progressState = animatedProgress,
+        height = OrbitStrokeWidth / 2,
+        trackColor = palette.onContainer.copy(alpha = 0.12f),
+        fillColor = palette.accent,
+    )
 }
 
 @Composable
-private fun TimerOrbitCanvas(progress: Float, tickCount: Int, palette: PhasePalette) {
-    Canvas(Modifier.fillMaxSize()) {
-        val strokeWidth = OrbitStrokeWidth.toPx()
-        val inset = strokeWidth / 2
-        val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
-        drawOrbitArc(
-            palette.onContainer.copy(alpha = 0.12f),
-            sweepAngle = 360f,
-            inset = inset,
-            arcSize = arcSize,
-            strokeWidth = strokeWidth,
-        )
-        drawOrbitArc(
-            palette.accent,
-            sweepAngle = 360f * progress,
-            inset = inset,
-            arcSize = arcSize,
-            strokeWidth = strokeWidth,
-        )
-        drawOrbitTicks(tickCount, palette, strokeWidth)
-        if (progress > 0f) {
-            val radius = (size.minDimension - strokeWidth) / 2
-            val angle = (360f * progress - 90f) * (PI.toFloat() / 180f)
-            val center = Offset(size.width / 2, size.height / 2)
-            drawCircle(
-                color = palette.onContainer,
-                radius = 5.dp.toPx(),
-                center = Offset(center.x + cos(angle) * radius, center.y + sin(angle) * radius),
-            )
-        }
+private fun TimerOrbitCanvas(
+    progressState: State<Float>,
+    animationLabel: String,
+    tickCount: Int,
+    accent: Color,
+    phase: String,
+) {
+    val animatedProgress = animateFloatAsState(
+        targetValue = progressState.value,
+        animationSpec = tween(durationMillis = 250, easing = LinearEasing),
+        label = animationLabel,
+    )
+    Box(
+        Modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val landscape = AlpineDial(size.minDimension, phase)
+                val strokeWidth = size.minDimension * 0.023f
+                val inset = strokeWidth / 2
+                val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
+                val arcStroke = Stroke(strokeWidth, cap = StrokeCap.Round)
+                val trackColor = Color(0xFF344969)
+                val tickColor = (if (phase == TimerPhase.Focus) Midnight else Cloud).copy(alpha = 0.72f)
+                val tickStroke = size.minDimension * 0.004f
+                val dotRadius = strokeWidth * 0.45f
+                val center = Offset(size.width / 2, size.height / 2)
+                val radius = (size.minDimension - strokeWidth) / 2
+                val ticks = buildOrbitTicks(tickCount, size, strokeWidth * 2, radius * 0.07f, radius * 0.035f)
+                onDrawBehind {
+                    landscape.paint(this)
+                    val progress = animatedProgress.value
+                    drawOrbitArc(trackColor, 360f, inset, arcSize, arcStroke)
+                    drawOrbitArc(accent, 360f * progress, inset, arcSize, arcStroke)
+                    drawOrbitTicks(ticks, tickColor, tickStroke)
+                    if (progress > 0f) {
+                        val angle = (360f * progress - 90f) * (PI.toFloat() / 180f)
+                        drawCircle(
+                            color = Butter,
+                            radius = dotRadius,
+                            center = Offset(center.x + cos(angle) * radius, center.y + sin(angle) * radius),
+                        )
+                    }
+                }
+            },
+    )
+}
+
+private class OrbitTickLine(val start: Offset, val end: Offset)
+
+private fun buildOrbitTicks(
+    tickCount: Int,
+    size: Size,
+    strokeWidth: Float,
+    majorLength: Float,
+    minorLength: Float,
+): List<OrbitTickLine> {
+    val total = maxOf(1, tickCount)
+    val outer = size.minDimension / 2 - strokeWidth
+    val center = Offset(size.width / 2, size.height / 2)
+    return List(total) { index ->
+        val angle = index * 2 * PI / total - PI / 2
+        val inner = outer - if (index % 5 == 0) majorLength else minorLength
+        val direction = Offset(cos(angle).toFloat(), sin(angle).toFloat())
+        OrbitTickLine(center + direction * inner, center + direction * outer)
     }
 }
 
@@ -880,7 +981,7 @@ private fun DrawScope.drawOrbitArc(
     sweepAngle: Float,
     inset: Float,
     arcSize: Size,
-    strokeWidth: Float,
+    stroke: Stroke,
 ) {
     drawArc(
         color = color,
@@ -889,43 +990,39 @@ private fun DrawScope.drawOrbitArc(
         useCenter = false,
         topLeft = Offset(inset, inset),
         size = arcSize,
-        style = Stroke(strokeWidth, cap = StrokeCap.Round),
+        style = stroke,
     )
 }
 
-private fun DrawScope.drawOrbitTicks(tickCount: Int, palette: PhasePalette, strokeWidth: Float) {
-    val total = maxOf(1, tickCount)
-    val outer = size.minDimension / 2 - strokeWidth
-    val center = Offset(size.width / 2, size.height / 2)
-    for (index in 0 until total) {
-        val angle = index * 2 * PI / total - PI / 2
-        val inner = outer - (if (index % 5 == 0) 10.dp else 5.dp).toPx()
-        val direction = Offset(cos(angle).toFloat(), sin(angle).toFloat())
+private fun DrawScope.drawOrbitTicks(ticks: List<OrbitTickLine>, color: Color, strokeWidth: Float) {
+    for (tick in ticks) {
         drawLine(
-            color = palette.onContainer.copy(alpha = 0.45f),
-            start = center + direction * inner,
-            end = center + direction * outer,
-            strokeWidth = 1.dp.toPx(),
+            color = color,
+            start = tick.start,
+            end = tick.end,
+            strokeWidth = strokeWidth,
             cap = StrokeCap.Round,
         )
     }
 }
 
-// Departure board: the time sits on a black panel inside the dial, in
-// ticket-gold digits, the same signature the web and Apple dials carry.
+// Bound the contrast even when large type moves the labels onto the surrounding card.
+internal fun dialBackdrop(phase: String) = if (phase == TimerPhase.Focus) Color(0xD9E6F6FF) else Midnight
+
+internal fun dialLabelColor(phase: String) = if (phase == TimerPhase.Focus) Midnight else Cloud
+
 // Padding follows the dial so the board never pushes the digits past
 // the ring at large font scales.
 @Composable
-private fun DepartureBoard(timeText: AnnotatedString, orbitSize: Dp) {
+private fun DepartureBoard(minutes: Long, seconds: Long, paused: Boolean, orbitSize: Dp, phase: String) {
+    val digits = if (phase == TimerPhase.Focus) Midnight else Butter
     val fontScale = LocalConfiguration.current.fontScale
-    val shape = RoundedCornerShape(12.dp)
     Text(
-        text = timeText,
+        text = timerTimeText(minutes, seconds, paused, digits),
         modifier = Modifier
-            .background(Ink, shape)
-            .border(2.dp, Cloud.copy(alpha = 0.8f), shape)
+            .background(dialBackdrop(phase), DepartureBoardShape)
             .padding(horizontal = orbitSize * 0.035f, vertical = orbitSize * 0.01f),
-        color = Butter,
+        color = digits,
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Black,
         fontSize = orbitTimeFontSize(orbitSize, fontScale),
@@ -937,51 +1034,48 @@ private fun DepartureBoard(timeText: AnnotatedString, orbitSize: Dp) {
 }
 
 @Composable
-private fun TimerDialPhase(phase: String, textColor: Color) {
+private fun TimerDialPhase(phase: String) {
     Text(
         text = phaseLabel(phase),
-        color = textColor.copy(alpha = 0.68f),
+        modifier = Modifier.background(dialBackdrop(phase), RoundedCornerShape(12)),
+        color = dialLabelColor(phase),
         style = MaterialTheme.typography.titleLarge,
     )
 }
 
 @Composable
-private fun TimerDialStatusChip(readout: TimerReadoutState, palette: PhasePalette, textColor: Color) {
+private fun TimerDialStatusChip(status: String, duration: Long, phase: String) {
     Surface(
-        color = palette.onContainer.copy(alpha = 0.1f),
-        contentColor = textColor,
+        color = dialBackdrop(phase),
+        contentColor = dialLabelColor(phase),
         shape = CircleShape,
     ) {
-        ServiceStatusChip(readout)
+        if (status == TimerStatus.Paused || status == TimerStatus.Running) {
+            ServiceStatusChip(status, duration)
+        } else {
+            // Keep the dial layout slot. Start already signals readiness.
+            Box(Modifier)
+        }
     }
 }
 
-// The dial chip names the planned length and, outside a running service,
-// the status word, so an idle hero says so instead of only showing a full
-// countdown. AND-24: a paused timer says "Paused"; every other state is
-// ready to start the phase on the dial and says "Ready", whether a run
-// completed, was cancelled, or none has started.
 @Composable
-private fun ServiceStatusChip(readout: TimerReadoutState) {
+private fun ServiceStatusChip(status: String, duration: Long) {
     Row(
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (readout.status != TimerStatus.Running) {
-            Text(serviceStatusWord(readout.status), style = MaterialTheme.typography.labelMedium)
+        if (status != TimerStatus.Running) {
+            Text(statusLabel(status), style = MaterialTheme.typography.labelMedium)
             Text(" · ", style = MaterialTheme.typography.labelMedium)
         }
         Text(
             catalogPluralStringResource(
                 R.plurals.minutes_short,
-                (readout.duration / 60_000).toInt(),
-                readout.duration / 60_000,
+                (duration / 60_000).toInt(),
+                duration / 60_000,
             ),
             style = MaterialTheme.typography.labelMedium,
         )
     }
 }
-
-@Composable
-private fun serviceStatusWord(status: String): String =
-    if (status == TimerStatus.Paused) statusLabel(status) else stringResource(R.string.timer_status_ready)

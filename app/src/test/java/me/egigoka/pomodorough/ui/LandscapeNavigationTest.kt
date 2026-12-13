@@ -46,7 +46,7 @@ class LandscapeNavigationTest {
         val scaffold = productionText("me/egigoka/pomodorough/ui/TimerScreenScaffold.kt")
         val layout = scaffold.substringAfter("private fun TimerScreenLayout(")
             .substringBefore("private fun MainScreenScaffold(")
-        assertTrue(layout.contains("MainScreenScaffold(mainNavigationStyle("))
+        assertTrue(layout.contains(Regex("""MainScreenScaffold\(\s*mainNavigationStyle\(""")))
         assertTrue(layout.contains("LandscapeTimerScreen("))
         assertTrue(layout.contains("SecondaryTabList("))
         assertTrue(layout.contains("PortraitTimerTab("))

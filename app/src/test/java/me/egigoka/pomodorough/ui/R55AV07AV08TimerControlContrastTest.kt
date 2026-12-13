@@ -184,25 +184,11 @@ class R55AV07AV08TimerControlContrastTest {
 
     // Glyphs and outlines cover the smaller share of a box, so the most
     // frequent rendered pixel is the surface the part sits on.
-    private fun dominantColor(frame: Bitmap, box: IntRect): Color {
-        val counts = HashMap<Int, Int>()
-        for (y in box.top until box.bottom) {
-            for (x in box.left until box.right) counts.merge(frame.getPixel(x, y), 1, Int::plus)
-        }
-        return Color(counts.maxBy { it.value }.key)
-    }
+    private fun dominantColor(frame: Bitmap, box: IntRect): Color = dominantColorInBox(frame, box)
 
     // The solid core of a glyph or an outline: the pixel furthest from the backdrop.
-    private fun strongestPixel(frame: Bitmap, box: IntRect, backdrop: Color): Color {
-        var strongest = backdrop
-        for (y in box.top until box.bottom) {
-            for (x in box.left until box.right) {
-                val pixel = Color(frame.getPixel(x, y))
-                if (contrastRatio(pixel, backdrop) > contrastRatio(strongest, backdrop)) strongest = pixel
-            }
-        }
-        return strongest
-    }
+    private fun strongestPixel(frame: Bitmap, box: IntRect, backdrop: Color): Color =
+        strongestPixelInBox(frame, box, backdrop)
 
     // The start of a button's middle rows, where its outline crosses and its label does not reach.
     private fun outlineStrip(button: IntRect): IntRect {

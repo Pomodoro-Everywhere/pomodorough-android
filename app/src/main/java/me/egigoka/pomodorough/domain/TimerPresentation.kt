@@ -22,10 +22,14 @@ object TimerPresentation {
         history: List<HistoryItem>,
         reference: Instant = Instant.now(),
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): Int = history.count {
-        it.status == TimerStatus.Completed &&
-            it.phase == TimerPhase.Focus &&
-            occursOnLocalDay(it.completedAt ?: it.endedAt, reference, zoneId)
+    ): Int {
+        val today = reference.atZone(zoneId).toLocalDate()
+        return history.count { item ->
+            if (item.status != TimerStatus.Completed || item.phase != TimerPhase.Focus) return@count false
+            val timestamp = item.completedAt ?: item.endedAt ?: return@count false
+            val instant = runCatching { Instant.parse(timestamp) }.getOrNull() ?: return@count false
+            instant.atZone(zoneId).toLocalDate() == today
+        }
     }
 
     fun longBreakProgress(completedFocusCount: Int): Int =

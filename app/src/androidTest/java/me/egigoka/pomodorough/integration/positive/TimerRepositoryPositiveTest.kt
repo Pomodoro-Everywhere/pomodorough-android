@@ -2,6 +2,7 @@ package me.egigoka.pomodorough.integration.positive
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.CompletableDeferred
@@ -944,9 +945,11 @@ class TimerRepositoryPositiveTest {
                     hlcCounter = 0,
                 )
             }
-            caseDatabase.timerDao().insertState(testState(user = profile))
-            operations.forEach {
-                caseDatabase.timerDao().insertTaskOperation(PendingTaskOperationEntity.from(it))
+            caseDatabase.withTransaction {
+                caseDatabase.timerDao().insertState(testState(user = profile))
+                operations.forEach {
+                    caseDatabase.timerDao().insertTaskOperation(PendingTaskOperationEntity.from(it))
+                }
             }
             val canonicalTasks = linkedMapOf<String, FocusTask>()
             var revision = 0L
@@ -1017,10 +1020,12 @@ class TimerRepositoryPositiveTest {
                 type = CommandType.Cancel,
             )
         }
-        database.timerDao().insertState(
-            testState(user = profile, deviceSequence = commands.last().deviceSequence),
-        )
-        commands.forEach { database.timerDao().insertCommand(PendingCommandEntity.from(it)) }
+        database.withTransaction {
+            database.timerDao().insertState(
+                testState(user = profile, deviceSequence = commands.last().deviceSequence),
+            )
+            commands.forEach { database.timerDao().insertCommand(PendingCommandEntity.from(it)) }
+        }
         var revision = 0L
         val service = TestRepositoryService(profile).apply {
             syncHandler = { request ->

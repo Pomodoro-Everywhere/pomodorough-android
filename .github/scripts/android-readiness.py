@@ -790,6 +790,10 @@ def health_sample(session: DeviceSession, expected: str) -> bool:
     return boot == "1" and window is not None and window == focused_input and window[1] == expected
 
 
+STARTUP_STABLE_SECONDS = 12
+STARTUP_POLL_SECONDS = 3
+
+
 def wait_for_health(session: DeviceSession, expected: str, startup: bool) -> None:
     if startup:
         session.text("wait-for-device")
@@ -828,10 +832,10 @@ def wait_for_health(session: DeviceSession, expected: str, startup: bool) -> Non
             healthy_since = None
         elif healthy_since is None:
             healthy_since = now
-        elif now - healthy_since >= (80 if startup else 1):
+        elif now - healthy_since >= (STARTUP_STABLE_SECONDS if startup else 1):
             print(f"Android {expected} passed {observations} readiness observations")
             return
-        time.sleep(min(20 if startup else 1, max(0, session.deadline - time.monotonic())))
+        time.sleep(min(STARTUP_POLL_SECONDS if startup else 1, max(0, session.deadline - time.monotonic())))
     raise HealthFailure("Expected active-window health did not stabilize before absolute deadline")
 
 

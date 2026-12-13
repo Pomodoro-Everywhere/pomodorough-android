@@ -6,6 +6,8 @@ import android.text.format.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * R55-AV12: wall-clock text uses the language of the catalog whose strings surround it, so a
@@ -14,10 +16,19 @@ import java.util.Locale
  * as in [DateFormat.getTimeFormat]. R55-AV29 uses the same clock for History dates.
  */
 internal object CatalogClock {
+    private val bestTimePatterns = ConcurrentHashMap<String, String>()
+    private val icuPatterns = ConcurrentHashMap<String, String>()
+    private val threadFormatters = ThreadLocal.withInitial { LinkedHashMap<String, SimpleDateFormat>() }
+    private const val MaxCachedFormattersPerThread = 16
+
     /** Hours and minutes, as on the widget ("10:26 PM" or "22:26"). */
     fun time(context: Context, epochMs: Long): String {
         val locale = CatalogLocale.of(context)
-        return render(DateFormat.getBestDateTimePattern(locale, hourSkeleton(context)), locale, epochMs)
+        val skeleton = hourSkeleton(context)
+        val pattern = bestTimePatterns.computeIfAbsent("${locale.toLanguageTag()}|$skeleton") {
+            DateFormat.getBestDateTimePattern(locale, skeleton)
+        }
+        return render(pattern, locale, epochMs)
     }
 
     /**
@@ -31,11 +42,22 @@ internal object CatalogClock {
     private fun format(context: Context, epochMs: Long, dateSkeleton: String): String {
         val locale = CatalogLocale.of(context)
         val skeleton = dateSkeleton + hourSkeleton(context)
-        return render(DateTimePatternGenerator.getInstance(locale).getBestPattern(skeleton), locale, epochMs)
+        val pattern = icuPatterns.computeIfAbsent("${locale.toLanguageTag()}|$skeleton") {
+            DateTimePatternGenerator.getInstance(locale).getBestPattern(skeleton)
+        }
+        return render(pattern, locale, epochMs)
     }
 
     private fun hourSkeleton(context: Context): String = if (DateFormat.is24HourFormat(context)) "Hm" else "hm"
 
-    private fun render(pattern: String, locale: Locale, epochMs: Long): String =
-        SimpleDateFormat(pattern, locale).format(Date(epochMs))
+    private fun render(pattern: String, locale: Locale, epochMs: Long): String {
+        val cache = checkNotNull(threadFormatters.get())
+        val key = "${locale.toLanguageTag()}|$pattern"
+        val formatter = cache[key] ?: SimpleDateFormat(pattern, locale).also { created ->
+            if (cache.size >= MaxCachedFormattersPerThread) cache.clear()
+            cache[key] = created
+        }
+        formatter.timeZone = TimeZone.getDefault()
+        return formatter.format(Date(epochMs))
+    }
 }

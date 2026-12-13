@@ -225,6 +225,8 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-home-cache-cleanup: true
 
       - name: Assemble debug and test APKs
         run: |
@@ -243,7 +245,7 @@ jobs:
 
       - name: Assemble unsigned release APK
         if: ${{ !inputs.upload-release-bundle }}
-        run: ./gradlew --no-daemon --stacktrace :app:assembleRelease
+        run: ./gradlew --no-daemon --stacktrace :app:assembleRelease -x lintVitalRelease
 
       - name: Verify shared core in unsigned release APK
         if: ${{ !inputs.upload-release-bundle }}
@@ -269,90 +271,34 @@ jobs:
             font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "32"
-            shard-indices: "9"
+            shard-count: "4"
+            shard-indices: "0"
             shard-slug: "-group-1"
             shard-label: " · group 1"
           - api-level: 35
             font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "32"
-            shard-indices: "25"
+            shard-count: "4"
+            shard-indices: "1"
             shard-slug: "-group-2"
             shard-label: " · group 2"
           - api-level: 35
             font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "32"
-            shard-indices: "14"
+            shard-count: "4"
+            shard-indices: "2"
             shard-slug: "-group-3"
             shard-label: " · group 3"
           - api-level: 35
             font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "32"
-            shard-indices: "30"
+            shard-count: "4"
+            shard-indices: "3"
             shard-slug: "-group-4"
             shard-label: " · group 4"
-          - api-level: 35
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "0 16"
-            shard-slug: "-group-5"
-            shard-label: " · group 5"
-          - api-level: 35
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "11 27 7 23"
-            shard-slug: "-group-6"
-            shard-label: " · group 6"
-          - api-level: 35
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "13 29"
-            shard-slug: "-group-7"
-            shard-label: " · group 7"
-          - api-level: 35
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "5 21 10 26"
-            shard-slug: "-group-8"
-            shard-label: " · group 8"
-          - api-level: 35
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "2 18 12 28"
-            shard-slug: "-group-9"
-            shard-label: " · group 9"
-          - api-level: 35
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "1 17 6 22 8 24"
-            shard-slug: "-group-10"
-            shard-label: " · group 10"
-          - api-level: 35
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "3 19 4 20 15 31"
-            shard-slug: "-group-11"
-            shard-label: " · group 11"
           - api-level: 35
             font-scale: "1.0"
             locale: "ar-XB"
@@ -365,90 +311,34 @@ jobs:
             font-scale: "2.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "32"
-            shard-indices: "9"
+            shard-count: "4"
+            shard-indices: "0"
             shard-slug: "-group-1"
             shard-label: " · group 1"
           - api-level: 35
             font-scale: "2.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "32"
-            shard-indices: "25"
+            shard-count: "4"
+            shard-indices: "1"
             shard-slug: "-group-2"
             shard-label: " · group 2"
           - api-level: 35
             font-scale: "2.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "32"
-            shard-indices: "14"
+            shard-count: "4"
+            shard-indices: "2"
             shard-slug: "-group-3"
             shard-label: " · group 3"
           - api-level: 35
             font-scale: "2.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "32"
-            shard-indices: "30"
+            shard-count: "4"
+            shard-indices: "3"
             shard-slug: "-group-4"
             shard-label: " · group 4"
-          - api-level: 35
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "0 16"
-            shard-slug: "-group-5"
-            shard-label: " · group 5"
-          - api-level: 35
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "11 27 7 23"
-            shard-slug: "-group-6"
-            shard-label: " · group 6"
-          - api-level: 35
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "13 29"
-            shard-slug: "-group-7"
-            shard-label: " · group 7"
-          - api-level: 35
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "5 21 10 26"
-            shard-slug: "-group-8"
-            shard-label: " · group 8"
-          - api-level: 35
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "2 18 12 28"
-            shard-slug: "-group-9"
-            shard-label: " · group 9"
-          - api-level: 35
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "1 17 6 22 8 24"
-            shard-slug: "-group-10"
-            shard-label: " · group 10"
-          - api-level: 35
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "3 19 4 20 15 31"
-            shard-slug: "-group-11"
-            shard-label: " · group 11"
           - api-level: 35
             font-scale: "2.0"
             locale: "ar-XB"
@@ -461,90 +351,34 @@ jobs:
             font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "32"
-            shard-indices: "9"
+            shard-count: "4"
+            shard-indices: "0"
             shard-slug: "-group-1"
             shard-label: " · group 1"
           - api-level: 36
             font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "32"
-            shard-indices: "25"
+            shard-count: "4"
+            shard-indices: "1"
             shard-slug: "-group-2"
             shard-label: " · group 2"
           - api-level: 36
             font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "32"
-            shard-indices: "14"
+            shard-count: "4"
+            shard-indices: "2"
             shard-slug: "-group-3"
             shard-label: " · group 3"
           - api-level: 36
             font-scale: "1.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "32"
-            shard-indices: "30"
+            shard-count: "4"
+            shard-indices: "3"
             shard-slug: "-group-4"
             shard-label: " · group 4"
-          - api-level: 36
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "0 16"
-            shard-slug: "-group-5"
-            shard-label: " · group 5"
-          - api-level: 36
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "11 27 7 23"
-            shard-slug: "-group-6"
-            shard-label: " · group 6"
-          - api-level: 36
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "13 29"
-            shard-slug: "-group-7"
-            shard-label: " · group 7"
-          - api-level: 36
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "5 21 10 26"
-            shard-slug: "-group-8"
-            shard-label: " · group 8"
-          - api-level: 36
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "2 18 12 28"
-            shard-slug: "-group-9"
-            shard-label: " · group 9"
-          - api-level: 36
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "1 17 6 22 8 24"
-            shard-slug: "-group-10"
-            shard-label: " · group 10"
-          - api-level: 36
-            font-scale: "1.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "3 19 4 20 15 31"
-            shard-slug: "-group-11"
-            shard-label: " · group 11"
           - api-level: 36
             font-scale: "1.0"
             locale: "ar-XB"
@@ -557,90 +391,34 @@ jobs:
             font-scale: "2.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "32"
-            shard-indices: "9"
+            shard-count: "4"
+            shard-indices: "0"
             shard-slug: "-group-1"
             shard-label: " · group 1"
           - api-level: 36
             font-scale: "2.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "32"
-            shard-indices: "25"
+            shard-count: "4"
+            shard-indices: "1"
             shard-slug: "-group-2"
             shard-label: " · group 2"
           - api-level: 36
             font-scale: "2.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "32"
-            shard-indices: "14"
+            shard-count: "4"
+            shard-indices: "2"
             shard-slug: "-group-3"
             shard-label: " · group 3"
           - api-level: 36
             font-scale: "2.0"
             locale: "en-US"
             test-class: ""
-            shard-count: "32"
-            shard-indices: "30"
+            shard-count: "4"
+            shard-indices: "3"
             shard-slug: "-group-4"
             shard-label: " · group 4"
-          - api-level: 36
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "0 16"
-            shard-slug: "-group-5"
-            shard-label: " · group 5"
-          - api-level: 36
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "11 27 7 23"
-            shard-slug: "-group-6"
-            shard-label: " · group 6"
-          - api-level: 36
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "13 29"
-            shard-slug: "-group-7"
-            shard-label: " · group 7"
-          - api-level: 36
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "5 21 10 26"
-            shard-slug: "-group-8"
-            shard-label: " · group 8"
-          - api-level: 36
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "2 18 12 28"
-            shard-slug: "-group-9"
-            shard-label: " · group 9"
-          - api-level: 36
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "1 17 6 22 8 24"
-            shard-slug: "-group-10"
-            shard-label: " · group 10"
-          - api-level: 36
-            font-scale: "2.0"
-            locale: "en-US"
-            test-class: ""
-            shard-count: "32"
-            shard-indices: "3 19 4 20 15 31"
-            shard-slug: "-group-11"
-            shard-label: " · group 11"
           - api-level: 36
             font-scale: "2.0"
             locale: "ar-XB"
@@ -678,19 +456,42 @@ jobs:
           test -f app/build/outputs/apk/debug/app-debug.apk
           test -f app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 
+      # Preinstalled SDK folders on ubuntu-24.04 are root-owned; transfer ownership
+      # before tar restore so actions/cache exits 0 on cache hits instead of failing
+      # utime/chmod and re-compressing 2 GB in Post Cache on every matrix job.
+      - name: Prepare Android SDK directory for cache restore
+        run: sudo chown -R "$(id -u):$(id -g)" /usr/local/lib/android/sdk
+
       # Emulator cache is performance-only: run-android-emulator.py setup()
       # always reinstalls platform, emulator, image, and build-tools after
       # restore, so a corrupt cache fails closed instead of booting stale.
       - name: Cache emulator SDK and system image
+        if: matrix.font-scale == '1.0' && matrix.locale == 'ar-XB'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
+            /usr/local/lib/android/sdk/cmdline-tools/14742923
             /usr/local/lib/android/sdk/platforms/android-${{ matrix.api-level }}
             /usr/local/lib/android/sdk/system-images/android-${{ matrix.api-level }}
             /usr/local/lib/android/sdk/emulator
             /usr/local/lib/android/sdk/platform-tools
             /usr/local/lib/android/sdk/build-tools/37.0.0
-          key: android-emulator-${{ runner.os }}-img${{ env.ANDROID_CACHE_REVISION }}-api${{ matrix.api-level }}-x86_64-build37.0.0
+          key: android-emulator-${{ runner.os }}-img${{ env.ANDROID_CACHE_REVISION }}-api${{ matrix.api-level }}-x86_64-build37.0.0-cmd14742923
+          restore-keys: |
+            android-emulator-${{ runner.os }}-img${{ env.ANDROID_CACHE_REVISION }}-api${{ matrix.api-level }}-
+
+      - name: Restore emulator SDK and system image cache
+        if: matrix.font-scale != '1.0' || matrix.locale != 'ar-XB'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/cmdline-tools/14742923
+            /usr/local/lib/android/sdk/platforms/android-${{ matrix.api-level }}
+            /usr/local/lib/android/sdk/system-images/android-${{ matrix.api-level }}
+            /usr/local/lib/android/sdk/emulator
+            /usr/local/lib/android/sdk/platform-tools
+            /usr/local/lib/android/sdk/build-tools/37.0.0
+          key: android-emulator-${{ runner.os }}-img${{ env.ANDROID_CACHE_REVISION }}-api${{ matrix.api-level }}-x86_64-build37.0.0-cmd14742923
           restore-keys: |
             android-emulator-${{ runner.os }}-img${{ env.ANDROID_CACHE_REVISION }}-api${{ matrix.api-level }}-
 
@@ -788,19 +589,41 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
 
+      - name: Prepare Android SDK directory for cache restore
+        run: sudo chown -R "$(id -u):$(id -g)" /usr/local/lib/android/sdk
+
       # Same performance-only contract as connected: the emulator runner
       # reinstalls SDK packages after restore before booting the guest.
       - name: Cache emulator SDK and system image
+        if: matrix.runtime-abi != 'armeabi-v7a'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
+            /usr/local/lib/android/sdk/cmdline-tools/14742923
             /usr/local/lib/android/sdk/platforms/android-${{ matrix.api-level }}
             /usr/local/lib/android/sdk/system-images/android-${{ matrix.api-level }}
             /usr/local/lib/android/sdk/emulator
             /usr/local/lib/android/sdk/platform-tools
             /usr/local/lib/android/sdk/build-tools/37.0.0
             /usr/local/lib/android/sdk/build-tools/${{ env.ANDROID_BUILD_TOOLS_VERSION }}
-          key: android-smoke-${{ runner.os }}-img${{ env.ANDROID_CACHE_REVISION }}-api${{ matrix.api-level }}-${{ matrix.architecture }}-build37.0.0-tools${{ env.ANDROID_BUILD_TOOLS_VERSION }}
+          key: android-smoke-${{ runner.os }}-img${{ env.ANDROID_CACHE_REVISION }}-api${{ matrix.api-level }}-${{ matrix.architecture }}-build37.0.0-tools${{ env.ANDROID_BUILD_TOOLS_VERSION }}-cmd14742923
+          restore-keys: |
+            android-smoke-${{ runner.os }}-img${{ env.ANDROID_CACHE_REVISION }}-api${{ matrix.api-level }}-
+            android-emulator-${{ runner.os }}-img${{ env.ANDROID_CACHE_REVISION }}-api${{ matrix.api-level }}-
+
+      - name: Restore emulator SDK and system image cache
+        if: matrix.runtime-abi == 'armeabi-v7a'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/cmdline-tools/14742923
+            /usr/local/lib/android/sdk/platforms/android-${{ matrix.api-level }}
+            /usr/local/lib/android/sdk/system-images/android-${{ matrix.api-level }}
+            /usr/local/lib/android/sdk/emulator
+            /usr/local/lib/android/sdk/platform-tools
+            /usr/local/lib/android/sdk/build-tools/37.0.0
+            /usr/local/lib/android/sdk/build-tools/${{ env.ANDROID_BUILD_TOOLS_VERSION }}
+          key: android-smoke-${{ runner.os }}-img${{ env.ANDROID_CACHE_REVISION }}-api${{ matrix.api-level }}-${{ matrix.architecture }}-build37.0.0-tools${{ env.ANDROID_BUILD_TOOLS_VERSION }}-cmd14742923
           restore-keys: |
             android-smoke-${{ runner.os }}-img${{ env.ANDROID_CACHE_REVISION }}-api${{ matrix.api-level }}-
             android-emulator-${{ runner.os }}-img${{ env.ANDROID_CACHE_REVISION }}-api${{ matrix.api-level }}-
@@ -894,20 +717,22 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-read-only: true
 
       - name: Run lint checks (${{ matrix.variant }})
         run: ./gradlew --no-daemon --stacktrace :app:lint${{ matrix.variant }}
 
   verify-unit:
     needs: candidate-source
-    name: Unit tests (${{ matrix.variant }}, shard ${{ matrix.shard }}/6)
+    name: Unit tests (${{ matrix.variant }}, shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         variant: [Debug, Release]
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3]
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -929,8 +754,8 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
 
-      - name: Cache Android SDK packages
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Restore Android SDK packages cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             /usr/local/lib/android/sdk/platforms/android-${{ env.ANDROID_API_LEVEL }}
@@ -947,23 +772,49 @@ jobs:
         run: sdkmanager "platforms;android-${ANDROID_API_LEVEL}" "build-tools;${ANDROID_BUILD_TOOLS_VERSION}"
 
       - name: Cache Robolectric runtime jar
+        if: matrix.variant == 'Debug' && matrix.shard == 1
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-12650502-i7
           key: robolectric-15-12650502-i7-v1
+
+      - name: Restore Robolectric runtime jar cache
+        if: matrix.variant != 'Debug' || matrix.shard != 1
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-12650502-i7
+          key: robolectric-15-12650502-i7-v1
+
+      - name: Cache compiled Shared Core test bytecode
+        if: matrix.variant == 'Debug' && matrix.shard == 1
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: app/build/tmp/chicory-wasm-cache
+          key: chicory-wasm-cache-${{ runner.os }}-${{ env.CORE_SHA256 }}-v1
+
+      - name: Restore compiled Shared Core test bytecode cache
+        if: matrix.variant != 'Debug' || matrix.shard != 1
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: app/build/tmp/chicory-wasm-cache
+          key: chicory-wasm-cache-${{ runner.os }}-${{ env.CORE_SHA256 }}-v1
 
       - name: Ensure verified Robolectric runtime jar
         run: python3 scripts/ensure_robolectric_jar.py
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-read-only: ${{ matrix.variant != 'Debug' || matrix.shard != 1 }}
+          gradle-home-cache-cleanup: true
 
-      - name: Run unit tests (${{ matrix.variant }}, shard ${{ matrix.shard }}/6)
+      - name: Run unit tests (${{ matrix.variant }}, shard ${{ matrix.shard }}/3)
         run: >-
           ./gradlew --no-daemon --stacktrace
+          -Dorg.gradle.vfs.watch=false
           -Probolectric.offline=true
           "-Probolectric.dependency.dir=$HOME/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-12650502-i7"
-          -PunitTestShard=${{ matrix.shard }}/6
+          -PunitTestShard=${{ matrix.shard }}/3
           :app:test${{ matrix.variant }}UnitTest
 
   package-release:
@@ -1004,6 +855,8 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-read-only: true
 
       - name: Build, verify, and package unsigned release artifacts
         env:
@@ -1015,13 +868,13 @@ jobs:
           first_apk="$RUNNER_TEMP/pomodorough-release-first.apk"
           first_aab="$RUNNER_TEMP/pomodorough-release-first.aab"
           rm -rf app/build
-          ./gradlew --no-daemon --stacktrace :app:assembleRelease :app:bundleRelease
+          ./gradlew --no-daemon --stacktrace :app:assembleRelease :app:bundleRelease -x lintVitalRelease
           python3 scripts/normalize_release_aab.py app/build/outputs/bundle/release/app-release.aab
           cp app/build/outputs/apk/release/app-release-unsigned.apk "$first_apk"
           cp app/build/outputs/bundle/release/app-release.aab "$first_aab"
           rm -rf app/build
           ./gradlew --no-daemon --stacktrace -Ppomodorough.testBuildType=release \
-            :app:assembleRelease :app:bundleRelease :app:assembleReleaseAndroidTest
+            :app:assembleRelease :app:bundleRelease :app:assembleReleaseAndroidTest -x lintVitalRelease
           python3 scripts/normalize_release_aab.py app/build/outputs/bundle/release/app-release.aab
           cmp "$first_apk" app/build/outputs/apk/release/app-release-unsigned.apk
           cmp "$first_aab" app/build/outputs/bundle/release/app-release.aab
@@ -1112,14 +965,14 @@ jobs:
           from pathlib import Path
 
           expected_total = 465
-          expected_shards = set(range(32))
+          expected_shards = set(range(4))
           root = Path("connected-shards")
           for api in ("35", "36"):
               for scale in ("1.0", "2.0"):
                   seen_shards = []
                   announced = 0
                   completed = 0
-                  for group in range(1, 12):
+                  for group in range(1, 5):
                       artifact = root / f"connected-api-{api}-font-{scale}-locale-en-US-group-{group}"
                       summaries = list(artifact.rglob("shard-summary.env"))
                       assert len(summaries) == 1, f"missing shard-summary.env in {artifact}"
@@ -1128,7 +981,7 @@ jobs:
                           for line in summaries[0].read_text(encoding="utf-8").splitlines()
                           if "=" in line
                       )
-                      assert int(fields["SHARD_COUNT"]) == 32, fields
+                      assert int(fields["SHARD_COUNT"]) == 4, fields
                       indices = [int(x) for x in fields["SHARD_INDICES"].split()]
                       seen_shards.extend(indices)
                       announced += int(fields["ANNOUNCED_TESTS"])
@@ -1139,5 +992,5 @@ jobs:
                   assert announced == expected_total and completed == expected_total, (
                       f"API {api} {scale}x count mismatch: completed={completed} announced={announced} expected={expected_total}"
                   )
-                  print(f"API {api} {scale}x en-US verified: {completed}/{announced} tests across 32 shards")
+                  print(f"API {api} {scale}x en-US verified: {completed}/{announced} tests across 4 shards")
           PY

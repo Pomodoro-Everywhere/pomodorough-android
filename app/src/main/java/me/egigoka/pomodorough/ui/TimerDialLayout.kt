@@ -14,6 +14,7 @@ import kotlin.math.max
 
 internal class TimerDialContent(
     val ring: @Composable () -> Unit,
+    val sky: @Composable () -> Unit,
     val countdown: @Composable () -> Unit,
     val phase: @Composable () -> Unit,
     val statusChip: @Composable () -> Unit,
@@ -30,13 +31,16 @@ internal class TimerDialContent(
 @Composable
 internal fun TimerDialLayout(ringSize: Dp, ringStroke: Dp, content: TimerDialContent, modifier: Modifier = Modifier) {
     Layout(
-        contents = listOf(content.ring, content.countdown, content.phase, content.statusChip, content.progressBar),
+        contents = listOf(
+            content.ring, content.countdown, content.phase, content.statusChip, content.progressBar, content.sky,
+        ),
         modifier = modifier,
-    ) { (rings, countdowns, phases, chips, bars), constraints ->
+    ) { slots, constraints ->
+        val (rings, countdowns, phases, chips, bars) = slots
         val labels = DialLabels(countdowns.single(), phases.single(), chips.single())
         val ringPx = ringSize.roundToPx()
         if (ringHoldsLabels(ringPx, ringStroke.roundToPx(), labels.naturalSize(ChipGap.roundToPx()))) {
-            ringDial(rings.single(), labels, ringPx)
+            ringDial(rings.single(), slots.last().single(), labels, ringPx)
         } else {
             stackedDial(labels, bars.single(), constraints.maxWidth)
         }
@@ -64,20 +68,24 @@ internal fun ringHoldsLabels(ringDiameter: Int, strokeWidth: Int, labels: IntSiz
     return labels.width <= inner && labels.height <= inner
 }
 
-private fun MeasureScope.ringDial(ring: Measurable, labels: DialLabels, ringPx: Int): MeasureResult {
+private fun MeasureScope.ringDial(ring: Measurable, sky: Measurable, labels: DialLabels, ringPx: Int): MeasureResult {
     val inRing = Constraints(maxWidth = ringPx, maxHeight = ringPx)
     val ringPlaceable = ring.measure(Constraints.fixed(ringPx, ringPx))
     val countdown = labels.countdown.measure(inRing)
     val phase = labels.phase.measure(inRing)
     val chip = labels.statusChip.measure(inRing)
     val chipGap = ChipGap.roundToPx()
+    val labelTop = (ringPx - countdown.height - phase.height - chipGap - chip.height) / 2
+    // Keep the symbol and its halo clear of the measured phase label at large font scales.
+    val skyLayer = if (labelTop >= ringPx * 0.26f) sky.measure(Constraints.fixed(ringPx, ringPx)) else null
     return layout(ringPx, ringPx) {
         ringPlaceable.placeRelative(0, 0)
-        var top = (ringPx - countdown.height - phase.height - chipGap - chip.height) / 2
-        countdown.placeRelative((ringPx - countdown.width) / 2, top)
-        top += countdown.height
+        skyLayer?.placeRelative(0, 0)
+        var top = labelTop
         phase.placeRelative((ringPx - phase.width) / 2, top)
-        top += phase.height + chipGap
+        top += phase.height
+        countdown.placeRelative((ringPx - countdown.width) / 2, top)
+        top += countdown.height + chipGap
         chip.placeRelative((ringPx - chip.width) / 2, top)
     }
 }

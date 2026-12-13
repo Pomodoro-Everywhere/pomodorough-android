@@ -2,6 +2,7 @@ package me.egigoka.pomodorough.core
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -11,10 +12,13 @@ class SharedCoreAssetCacheTest {
     @Test
     fun assetLoadsReuseProcessWideThreadSafeAdapter() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val first = SharedCore.fromAssets(context.assets)
+        val second = SharedCore.fromAssets(context.assets)
 
-        assertSame(
-            SharedCore.fromAssets(context.assets),
-            SharedCore.fromAssets(context.assets),
+        assertSame(first, second)
+        assertEquals(
+            "me.egigoka.pomodorough.core.aot.PomodoroughCoreMachine",
+            first.machineClassName,
         )
     }
 }

@@ -13,6 +13,7 @@ import androidx.test.core.app.ApplicationProvider
 import me.egigoka.pomodorough.BuildConfig
 import me.egigoka.pomodorough.data.AppState
 import me.egigoka.pomodorough.data.AuthStatus
+import me.egigoka.pomodorough.data.CanonicalTimer
 import me.egigoka.pomodorough.data.HistoryItem
 import me.egigoka.pomodorough.data.TimerPhase
 import me.egigoka.pomodorough.data.TimerStatus
@@ -94,15 +95,27 @@ class R55AV30CatalogLayoutDirectionTest {
     }
 
     private fun assertTimerChipReadsLeftToRight() {
+        val state = AppState(
+            ready = true,
+            authStatus = AuthStatus.SignedOut,
+            timer = CanonicalTimer(
+                id = "timer-1",
+                phase = TimerPhase.Focus,
+                status = TimerStatus.Paused,
+                plannedDurationMs = 1_500_000L,
+                elapsedAtAnchorMs = 0L,
+                anchorAt = "2026-01-01T00:00:00Z",
+            ),
+        )
         compose.setContent {
             PomodoroughTheme(darkTheme = false) {
-                StaticPomodoroughScreen(AppState(ready = true, authStatus = AuthStatus.SignedOut))
+                StaticPomodoroughScreen(state)
             }
         }
         assertReadsLeftToRight("25 min")
-        val ready = compose.onNodeWithText("Ready", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val paused = compose.onNodeWithText("Paused", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val minutes = compose.onNodeWithText("25 min", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        assertTrue("${locale()} Ready=$ready minutes=$minutes", ready.right <= minutes.left)
+        assertTrue("${locale()} Paused=$paused minutes=$minutes", paused.right <= minutes.left)
     }
 
     // A Text with no explicit text direction takes the layout direction as its paragraph direction;

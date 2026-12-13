@@ -1,5 +1,8 @@
 package me.egigoka.pomodorough.data
 
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,8 +63,19 @@ internal class AccountPublicationLinearizer {
 internal class RepositoryStatePublisher {
     private val mutableState = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = mutableState.asStateFlow()
+    private val cacheLock = Any()
+    private var cachedKnownTasksInput: Collection<FocusTask>? = null
+    private var cachedKnownTasks: List<FocusTask> = emptyList()
+    private var cachedSummaryTasks: List<FocusTask>? = null
+    private var cachedSummaryHistory: List<HistoryItem>? = null
+    private var cachedSummaryDay: LocalDate? = null
+    private var cachedSummaryZone: ZoneId? = null
+    private var cachedTaskSummaries: List<TaskDailySummary> = emptyList()
 
     fun publish(value: RepositoryPublication) {
+        val (knownTasks, taskSummaries) = synchronized(cacheLock) {
+            resolveKnownTasks(value.knownTasks) to resolveTaskSummaries(value.tasks, value.projection.history)
+        }
         mutableState.value = AppState(
             ready = value.ready,
             localStorageReadFailed = value.localStorageReadFailed,
@@ -72,8 +86,8 @@ internal class RepositoryStatePublisher {
             completionAlertTimerId = value.completionAlertTimerId,
             history = value.projection.history,
             tasks = value.tasks,
-            knownTasks = value.knownTasks.sortedWith(taskComparator),
-            taskSummaries = TaskReducer.summariesToday(value.tasks, value.projection.history),
+            knownTasks = knownTasks,
+            taskSummaries = taskSummaries,
             selectedTaskId = value.selectedTaskId,
             settings = value.settings,
             pendingCount = value.pendingCounts.sum(),
@@ -87,6 +101,35 @@ internal class RepositoryStatePublisher {
             skipDestinationPhase = value.skipDestinationPhase,
             noticeAction = value.noticeAction,
         )
+    }
+
+    private fun resolveKnownTasks(input: Collection<FocusTask>): List<FocusTask> {
+        if (input === cachedKnownTasksInput) return cachedKnownTasks
+        val sorted = if (input.isEmpty()) emptyList() else input.sortedWith(taskComparator)
+        cachedKnownTasksInput = input
+        cachedKnownTasks = sorted
+        return sorted
+    }
+
+    private fun resolveTaskSummaries(
+        tasks: List<FocusTask>,
+        history: List<HistoryItem>,
+    ): List<TaskDailySummary> {
+        val now = Instant.now()
+        val zone = ZoneId.systemDefault()
+        val day = now.atZone(zone).toLocalDate()
+        if (tasks === cachedSummaryTasks && history === cachedSummaryHistory &&
+            day == cachedSummaryDay && zone == cachedSummaryZone
+        ) {
+            return cachedTaskSummaries
+        }
+        val summaries = TaskReducer.summariesToday(tasks, history, now, zone)
+        cachedSummaryTasks = tasks
+        cachedSummaryHistory = history
+        cachedSummaryDay = day
+        cachedSummaryZone = zone
+        cachedTaskSummaries = summaries
+        return summaries
     }
 
     fun accept(event: AlarmCoordinatorEvent) {

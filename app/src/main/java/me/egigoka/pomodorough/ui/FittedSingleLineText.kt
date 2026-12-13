@@ -5,6 +5,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.sp
+import kotlin.math.ceil
 
 // The smallest size a one-line text may scale down to before it would have to
 // lose letters. At the largest system text this is still twice as large on screen.
@@ -26,11 +27,27 @@ internal fun fittedSingleLineStyle(text: String, style: TextStyle, maxWidth: Int
             measurer.measure(text, candidate, maxLines = 1, softWrap = false).size.width <= maxWidth
         if (fits(style)) return@remember style
         val unspaced = style.copy(letterSpacing = 0.sp)
-        var size = style.fontSize.value
-        val smallest = SingleLineSmallestFontSize.value
-        while (size > smallest && !fits(unspaced.copy(fontSize = size.sp))) {
-            size = maxOf(smallest, size - SingleLineFontStep)
+        val fitted = fitFontSize(style.fontSize.value, SingleLineSmallestFontSize.value, SingleLineFontStep) { size ->
+            fits(unspaced.copy(fontSize = size.sp))
         }
-        unspaced.copy(fontSize = size.sp)
+        unspaced.copy(fontSize = fitted.sp)
     }
+}
+
+internal fun fitFontSize(
+    startSp: Float,
+    smallestSp: Float,
+    stepSp: Float,
+    fits: (Float) -> Boolean,
+): Float {
+    if (startSp <= smallestSp || fits(startSp)) return startSp
+    val maxSteps = ceil(((startSp - smallestSp) / stepSp).toDouble()).toInt().coerceAtLeast(1)
+    var low = 1
+    var high = maxSteps
+    while (low < high) {
+        val mid = (low + high) ushr 1
+        val candidate = maxOf(smallestSp, startSp - mid * stepSp)
+        if (fits(candidate)) high = mid else low = mid + 1
+    }
+    return maxOf(smallestSp, startSp - low * stepSp)
 }

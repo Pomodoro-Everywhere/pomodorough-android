@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
@@ -108,20 +109,22 @@ private fun PaneList(
 @Composable
 private fun RowScope.TimerPanes(tabs: MainTabInputs) {
     val state = tabs.state
-    val heroState = timerHeroState(state, tabs.mutationsEnabled)
+    val heroState = rememberTimerHeroState(state, tabs.mutationsEnabled)
     val heroActions = tabs.contentActions.hero
     Box(Modifier.leadingPane(this)) {
         TimerPullToRefresh(state, tabs.actions.onRefresh, Modifier.fillMaxSize()) {
             TimerPane(heroState, heroActions)
         }
     }
-    PaneList(Modifier.trailingPane(this), tabs.ui, tabs.ui.navigation.tasks) {
-        item {
-            Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                TaskSelector(heroState.taskSelectorState, heroActions.onSelectTask)
+    ProvideTaskTableColumnNeeds {
+        PaneList(Modifier.trailingPane(this), tabs.ui, tabs.ui.navigation.tasks) {
+            item {
+                Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    TaskSelector(heroState.taskSelectorState, heroActions.onSelectTask)
+                }
             }
+            taskTab(state, tabs.actions, tabs.mutationsEnabled, tabs.ui.taskDraft)
         }
-        taskTab(state, tabs.actions, tabs.mutationsEnabled, tabs.ui.taskDraft)
     }
 }
 
@@ -178,10 +181,13 @@ private fun RowScope.PatternPanes(tabs: MainTabInputs) {
 // padding, so the first row adds nothing above itself.
 @Composable
 private fun RowScope.ArrivalsPanes(tabs: MainTabInputs) {
+    val knownTaskTitles = remember(tabs.state.knownTasks) {
+        tabs.state.knownTasks.associateBy({ it.id }, { it.title })
+    }
     PaneList(Modifier.leadingPane(this), tabs.ui) { arrivalsSummary(tabs.state, tabs.recentHistory) }
     val runLogSpacing = PaneListSpacing(top = ArrivalsTitleVerticalPadding, betweenItems = RunLogRowVerticalPadding * 2)
     PaneList(Modifier.trailingPane(this), tabs.ui, tabs.ui.navigation.listState(), runLogSpacing) {
-        arrivalsRunLog(tabs.state, tabs.recentHistory, rowVerticalPadding = 0.dp)
+        arrivalsRunLog(tabs.state, tabs.recentHistory, rowVerticalPadding = 0.dp, knownTaskTitles = knownTaskTitles)
     }
 }
 

@@ -22,6 +22,8 @@ import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.runComposition
 import androidx.test.core.app.ApplicationProvider
 import java.util.Locale
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -161,16 +163,20 @@ class WidgetRenderTest {
      * but the toggle must stay whole and reachable. A label that no longer fits the narrowest
      * widgets ends in an ellipsis on one line rather than wrapping into a cut second line.
      */
+    @OptIn(ExperimentalGlanceApi::class)
     @Test
-    fun lastRenderLaidOutAgainAtALargerFontKeepsTheToggleWhole() {
-        for (size in listOf(SmallestSize, ShortNarrow, DefaultCell, LargeSize)) {
-            for (snapshot in listOf(paused, running)) {
-                RuntimeEnvironment.setFontScale(1f)
-                val lastRender = runBlocking { SnapshotWidget(snapshot).compose(context, size = size) }
-                for (fontScale in listOf(1.3f, 1.8f, 2f)) {
-                    RuntimeEnvironment.setFontScale(fontScale)
-                    assertToggleWhole(layOut(context, lastRender, size), size)
-                }
+    fun lastRenderLaidOutAgainAtALargerFontKeepsTheToggleWhole() = runBlocking {
+        RuntimeEnvironment.setFontScale(1f)
+        val sizes = listOf(SmallestSize, ShortNarrow, DefaultCell, LargeSize)
+        val rendered = sizes.flatMap { size ->
+            listOf(paused, running).map { snapshot ->
+                async { size to SnapshotWidget(snapshot).compose(context, size = size) }
+            }
+        }.awaitAll()
+        for ((size, lastRender) in rendered) {
+            for (fontScale in listOf(1.3f, 1.8f, 2f)) {
+                RuntimeEnvironment.setFontScale(fontScale)
+                assertToggleWhole(layOut(context, lastRender, size), size)
             }
         }
     }
@@ -179,14 +185,18 @@ class WidgetRenderTest {
      * R55-AV25: a widget just tall enough for every line at font 1.0, laid out again at a larger
      * font. The lines give way from the top: the toggle row and the line above it stay whole.
      */
+    @OptIn(ExperimentalGlanceApi::class)
     @Test
-    fun fullLastRenderLaidOutAgainAtALargerFontGivesWayFromTheTop() {
+    fun fullLastRenderLaidOutAgainAtALargerFontGivesWayFromTheTop() = runBlocking {
         // One width puts the status above the toggle, the other beside it.
-        for (width in listOf(ShortNarrow.width, LargeSize.width)) {
-            RuntimeEnvironment.setFontScale(1f)
-            val copy = WidgetCopy.from(context, paused)
+        RuntimeEnvironment.setFontScale(1f)
+        val copy = WidgetCopy.from(context, paused)
+        val cases = listOf(ShortNarrow.width, LargeSize.width).map { width ->
             val size = DpSize(width, heightShowingEveryLine(width.value, copy).dp)
-            val lastRender = runBlocking { SnapshotWidget(paused).compose(context, size = size) }
+            async { Triple(width, size, SnapshotWidget(paused).compose(context, size = size)) }
+        }.awaitAll()
+        for ((width, size, lastRender) in cases) {
+            RuntimeEnvironment.setFontScale(1.0f)
             assertEquals(4, texts(layOut(context, lastRender, size)).size)
             RuntimeEnvironment.setFontScale(1.5f)
             val root = layOut(context, lastRender, size)
@@ -230,15 +240,28 @@ class WidgetRenderTest {
 
     private fun String.hasArabicIndicDigit() = any { it in '\u0660'..'\u0669' }
 
-    private fun assertEveryCase(snapshots: List<WidgetSnapshot>) {
-        for (size in listOf(SmallestSize, ShortNarrow, DefaultCell, LargeSize)) {
-            for (fontScale in FontScales) {
-                for (snapshot in snapshots) {
-                    val root = render(size, fontScale, snapshot)
-                    val copy = WidgetCopy.from(context, snapshot)
-                    assertWholeAndReachable(root, size, copy.task)
-                    assertDropOrder(root, copy, size)
+    @OptIn(ExperimentalGlanceApi::class)
+    private fun assertEveryCase(snapshots: List<WidgetSnapshot>) = runBlocking {
+        val sizes = listOf(SmallestSize, ShortNarrow, DefaultCell, LargeSize)
+        // Overlap Glance's 200 ms frame-clock waits across every fontScale, size, and snapshot
+        // using immutable per-fontScale configuration contexts.
+        val renderedByScale = FontScales.map { fontScale ->
+            val scaledContext = context.createConfigurationContext(
+                Configuration(context.resources.configuration).apply { this.fontScale = fontScale },
+            )
+            fontScale to sizes.flatMap { size ->
+                snapshots.map { snapshot ->
+                    async { Triple(size, snapshot, SnapshotWidget(snapshot).compose(scaledContext, size = size)) }
                 }
+            }
+        }.map { (fontScale, deferreds) -> fontScale to deferreds.awaitAll() }
+        for ((fontScale, rendered) in renderedByScale) {
+            RuntimeEnvironment.setFontScale(fontScale)
+            for ((size, snapshot, remoteViews) in rendered) {
+                val root = layOut(context, remoteViews, size)
+                val copy = WidgetCopy.from(context, snapshot)
+                assertWholeAndReachable(root, size, copy.task)
+                assertDropOrder(root, copy, size)
             }
         }
     }

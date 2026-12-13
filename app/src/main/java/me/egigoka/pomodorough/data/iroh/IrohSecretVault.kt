@@ -27,7 +27,7 @@ class IrohSecretVaultException(
 
 class IrohSecretVault private constructor(
     context: Context,
-    preferencesName: String,
+    private val preferencesName: String,
     private val keyAlias: String,
 ) {
     constructor(context: Context) : this(context, PreferencesName, KeyAlias)
@@ -38,8 +38,13 @@ class IrohSecretVault private constructor(
         "$KeyAlias-$storageId",
     )
 
-    private val preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
-    private val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    private val appContext = context.applicationContext
+    private val preferences by lazy {
+        appContext.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
+    }
+    private val keyStore by lazy {
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    }
 
     @Synchronized
     fun pendingIdentityRecovery(): IrohIdentityRecoveryKind? =

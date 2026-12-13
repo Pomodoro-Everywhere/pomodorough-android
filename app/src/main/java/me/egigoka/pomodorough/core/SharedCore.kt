@@ -3,8 +3,10 @@ package me.egigoka.pomodorough.core
 import android.content.res.AssetManager
 import com.dylibso.chicory.runtime.ExportFunction
 import com.dylibso.chicory.runtime.Instance
+import com.dylibso.chicory.runtime.Machine
 import com.dylibso.chicory.runtime.Memory
 import com.dylibso.chicory.wasm.Parser
+import com.dylibso.chicory.wasm.WasmModule
 import com.dylibso.chicory.wasm.types.FunctionType
 import com.dylibso.chicory.wasm.types.ValType
 import java.io.InputStream
@@ -12,6 +14,8 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets.UTF_8
 import java.security.MessageDigest
+import java.util.ServiceLoader
+import java.util.function.Function
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -28,6 +32,12 @@ class SharedCore internal constructor(
 ) {
     private val lock = Any()
     private var unusableCause: Throwable? = null
+    // Guarded by [lock]: reused across synchronized dispatches to avoid per-call decoder allocation.
+    private val utf8Decoder = UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+    internal val machineClassName: String
+        get() = instance.getMachine().javaClass.name
     private val memory = instance.memory()
     private val allocate = requireExport(
         name = "pomodorough_alloc",
@@ -113,9 +123,12 @@ class SharedCore internal constructor(
         } finally {
             releaseAll(
                 failure,
-                resultPointer to resultLength,
-                inputPointer to inputBytes.size.toLong(),
-                operationPointer to operationBytes.size.toLong(),
+                resultPointer,
+                resultLength,
+                inputPointer,
+                inputBytes.size.toLong(),
+                operationPointer,
+                operationBytes.size.toLong(),
             )
         }
     }
@@ -152,36 +165,40 @@ class SharedCore internal constructor(
 
     private fun releaseAll(
         primaryFailure: Throwable?,
-        vararg buffers: Pair<Int, Long>,
+        firstPointer: Int,
+        firstLength: Long,
+        secondPointer: Int,
+        secondLength: Long,
+        thirdPointer: Int,
+        thirdLength: Long,
     ) {
-        var failure = primaryFailure
-        buffers.forEach { (pointer, length) ->
-            try {
-                release(pointer, length)
-            } catch (cleanup: Throwable) {
-                // expected-silent: cleanup failure is folded into the release
-                // accumulator and rethrown when there is no primary failure;
-                // reporting here would duplicate the primary crash.
-                unusableCause = cleanup
-                if (failure == null) {
-                    failure = cleanup
-                } else {
-                    failure.addSuppressed(cleanup)
-                }
-            }
-        }
+        var failure = releaseAccumulating(primaryFailure, firstPointer, firstLength)
+        failure = releaseAccumulating(failure, secondPointer, secondLength)
+        failure = releaseAccumulating(failure, thirdPointer, thirdLength)
         if (primaryFailure == null && failure != null) throw failure
+    }
+
+    private fun releaseAccumulating(currentFailure: Throwable?, pointer: Int, length: Long): Throwable? = try {
+        release(pointer, length)
+        currentFailure
+    } catch (cleanup: Throwable) {
+        // expected-silent: cleanup failure is folded into the release
+        // accumulator and rethrown when there is no primary failure;
+        // reporting here would duplicate the primary crash.
+        unusableCause = cleanup
+        if (currentFailure == null) {
+            cleanup
+        } else {
+            currentFailure.addSuppressed(cleanup)
+            currentFailure
+        }
     }
 
     private fun readUtf8(pointer: Int, length: Int): String {
         requireRange(pointer, length, "dispatch result")
         val bytes = memory.readBytes(pointer, length)
         return try {
-            UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bytes))
-                .toString()
+            utf8Decoder.reset().decode(ByteBuffer.wrap(bytes)).toString()
         } catch (cause: Exception) {
             throw SharedCoreException.Abi("dispatch result is not UTF-8", cause)
         }
@@ -247,13 +264,13 @@ class SharedCore internal constructor(
         return try {
             when (envelope["ok"]?.jsonPrimitive?.booleanOrNull) {
                 true -> {
-                    if (envelope.keys != setOf("ok", "value")) {
+                    if (envelope.keys != OK_KEYS) {
                         throw SharedCoreException.Abi("successful dispatch envelope is not canonical")
                     }
                     envelope.getValue("value")
                 }
                 false -> {
-                    if (envelope.keys != setOf("ok", "error")) {
+                    if (envelope.keys != ERROR_KEYS) {
                         throw SharedCoreException.Abi("failed dispatch envelope is not canonical")
                     }
                     val error = envelope["error"] as? JsonPrimitive
@@ -280,10 +297,15 @@ class SharedCore internal constructor(
         private const val MAX_TRANSFER_BYTES = 16 * 1024 * 1024
         private const val UINT32_MASK = 0xffff_ffffL
         private const val HEX = "0123456789abcdef"
+        private val OK_KEYS = setOf("ok", "value")
+        private val ERROR_KEYS = setOf("ok", "error")
         private val assetCoreLock = Any()
         @Volatile private var assetCore: SharedCore? = null
         private val parsedModuleLock = Any()
-        @Volatile private var parsedModule: com.dylibso.chicory.wasm.WasmModule? = null
+        @Volatile private var parsedModule: WasmModule? = null
+        private val machineFactoryLock = Any()
+        @Volatile private var machineFactoryResolved = false
+        @Volatile private var machineFactory: Function<Instance, Machine>? = null
 
         /** Opens pinned module from Android assets. */
         fun fromAssets(assets: AssetManager): SharedCore =
@@ -304,11 +326,32 @@ class SharedCore internal constructor(
                 val module = parsedModule ?: synchronized(parsedModuleLock) {
                     parsedModule ?: Parser.parse(bytes).also { parsedModule = it }
                 }
-                SharedCore(Instance.builder(module).build())
+                val builder = Instance.builder(module)
+                resolveMachineFactory(module)?.let { builder.withMachineFactory(it) }
+                SharedCore(builder.build())
             } catch (cause: SharedCoreException) {
                 throw cause
             } catch (cause: RuntimeException) {
                 throw SharedCoreException.Load("failed to instantiate shared core", cause)
+            }
+        }
+
+        private fun resolveMachineFactory(module: WasmModule): Function<Instance, Machine>? {
+            if (machineFactoryResolved) return machineFactory
+            return synchronized(machineFactoryLock) {
+                if (!machineFactoryResolved) {
+                    val loaders = listOfNotNull(
+                        SharedCore::class.java.classLoader,
+                        Thread.currentThread().contextClassLoader,
+                    ).distinct()
+                    val provider = loaders.firstNotNullOfOrNull { loader ->
+                        ServiceLoader.load(SharedCoreMachineFactoryProvider::class.java, loader)
+                            .firstOrNull()
+                    }
+                    machineFactory = provider?.create(module)
+                    machineFactoryResolved = true
+                }
+                machineFactory
             }
         }
 
@@ -334,4 +377,9 @@ sealed class SharedCoreException(
         val operation: String,
         message: String,
     ) : SharedCoreException("shared-core operation $operation failed: $message")
+}
+
+/** Optional Chicory machine factory discovered via ServiceLoader in JVM unit tests. */
+fun interface SharedCoreMachineFactoryProvider {
+    fun create(module: WasmModule): Function<Instance, Machine>?
 }

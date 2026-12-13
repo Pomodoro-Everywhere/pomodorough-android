@@ -8,6 +8,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import me.egigoka.pomodorough.locale.CatalogClock
 import me.egigoka.pomodorough.timer.TimerSurfaceTiming
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -56,6 +57,19 @@ class R55AV12WidgetClockTest {
     fun twentyFourHourSettingStillApplies() {
         Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
         assertEquals("Ends 22:26", statusAtTwentyTwoTwentySix())
+    }
+
+    @Test
+    @Config(qualifiers = "en-rUS")
+    fun timeZoneChangeUpdatesCachedClockFormat() {
+        Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
+        assertEquals("22:26", CatalogClock.time(context, EndsAtMs))
+        val utcDateTime = CatalogClock.dateTime(context, EndsAtMs)
+
+        TimeZone.setDefault(TimeZone.getTimeZone("GMT+02:00"))
+        assertEquals("00:26", CatalogClock.time(context, EndsAtMs))
+        val shiftedDateTime = CatalogClock.dateTime(context, EndsAtMs)
+        assertFalse("dateTime must reflect runtime timezone change", utcDateTime == shiftedDateTime)
     }
 
     private fun statusAtTwentyTwoTwentySix(): String =

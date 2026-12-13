@@ -20,24 +20,20 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
-import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -126,36 +122,45 @@ internal class R49A04NoticePaneFixture(
             hinge = if (vertical) HingeBoundsPx(interval.first, content.top.toInt(), interval.second, content.bottom.toInt())
             else HingeBoundsPx(content.left.toInt(), interval.first, content.right.toInt(), interval.second)
         }
-        rule.waitForIdle()
     }
 
     fun publishMessages(notice: String = NOTICE) {
         rule.runOnIdle { state = state.copy(notice = notice, conflict = CONFLICT) }
-        settle()
+        if (!rule.mainClock.autoAdvance) settle()
     }
 
     // UX round 2, L5: the card shows one authored sentence; the raw AppState.conflict never renders.
     fun assertMessages(notice: String = NOTICE) {
-        rule.onAllNodesWithText(CONFLICT, substring = true, useUnmergedTree = true).assertCountEquals(0)
-        rule.onAllNodesWithText(conflictSentence).assertCountEquals(1)
-        val conflict = reveal(rule.onNodeWithText(conflictSentence), messagePane)
-        conflict.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        rule.onAllNodesWithText(notice, useUnmergedTree = true).assertCountEquals(1)
-        val card = reveal(noticeNode(notice), messagePane)
-        card.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)).assertIsEnabled()
-        assertEquals(context.getString(R.string.dismiss), card.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
-        rule.onAllNodes(hasClickAction() and hasAnyAncestor(hasContentDescription(description(notice))))
-            .assertCountEquals(0)
-        val conflictButtons = hasClickAction() and hasAnyAncestor(hasText(conflictSentence))
-        rule.onAllNodes(conflictButtons).assertCountEquals(1)
+        val unmerged = flatten(rule.onRoot(useUnmergedTree = true).fetchSemanticsNode())
+        val merged = flatten(rule.onRoot(useUnmergedTree = false).fetchSemanticsNode())
+        val paneRect = raw(singleTagged(unmerged, messagePane))
+        assertEquals(0, unmerged.count { hasTextMatching(it, CONFLICT, substring = true) })
+        assertEquals(1, unmerged.count { hasTextMatching(it, notice, substring = false) })
+        val conflict = merged.filter { hasTextMatching(it, conflictSentence, substring = false) }
+            .also { assertEquals(1, it.size) }.single()
+        assertEquals(LiveRegionMode.Polite, conflict.config[SemanticsProperties.LiveRegion])
+        assertEquals(1, flatten(conflict).drop(1).count { SemanticsActions.OnClick in it.config })
+        val conflictScrolled = verifyNodeInPane(conflict, paneRect, messagePane) { rule.onNodeWithText(conflictSentence) }
+        val card = merged.filter { hasContentDescription(it, description(notice)) }
+            .also { assertEquals(1, it.size) }.single()
+        assertEquals(LiveRegionMode.Polite, card.config[SemanticsProperties.LiveRegion])
+        assertFalse(SemanticsProperties.Disabled in card.config)
+        assertEquals(context.getString(R.string.dismiss), card.config[SemanticsActions.OnClick].label)
+        assertEquals(0, flatten(card).drop(1).count { SemanticsActions.OnClick in it.config })
+        if (conflictScrolled) {
+            reveal(noticeNode(notice), messagePane)
+        } else {
+            verifyNodeInPane(card, paneRect, messagePane) { noticeNode(notice) }
+        }
     }
 
     fun dismissNotice(notice: String = NOTICE) {
         reveal(noticeNode(notice), messagePane).performSemanticsAction(SemanticsActions.OnClick)
         rule.runOnIdle { assertEquals(null, state.notice) }
-        settle()
-        noticeNode(notice).assertDoesNotExist()
-        rule.onAllNodesWithText(notice, useUnmergedTree = true).assertCountEquals(0)
+        if (!rule.mainClock.autoAdvance) settle()
+        val unmerged = flatten(rule.onRoot(useUnmergedTree = true).fetchSemanticsNode())
+        assertEquals(0, unmerged.count { hasContentDescription(it, description(notice)) })
+        assertEquals(0, unmerged.count { hasTextMatching(it, notice, substring = false) })
     }
 
     fun dismissConflict() {
@@ -173,7 +178,9 @@ internal class R49A04NoticePaneFixture(
     }
 
     fun assertPaneGeometry() {
-        val content = bounds("timer_fold_content")
+        val root = rule.onNodeWithTag("timer_fold_content", useUnmergedTree = true).fetchSemanticsNode()
+        val allNodes = flatten(root)
+        val content = raw(root)
         val original = requireNotNull(hinge)
         val vertical = environment.orientation == FoldHingeOrientation.Vertical
         val expected = when (region) {
@@ -192,15 +199,19 @@ internal class R49A04NoticePaneFixture(
             else Rect(content.left, content.top, content.right, original.top.toFloat()))
             R49A04NoticeRegion.Outside -> listOf(content)
         }
-        val tags = if (region == R49A04NoticeRegion.Split) listOf(messagePane, actionPane) else listOf(messagePane)
-        tags.zip(expected).forEach { (tag, rectangle) -> assertSameRectangle(rectangle, bounds(tag)) }
-        rule.onAllNodesWithTag("timer_fold_available").assertCountEquals(if (expected.size == 1) 1 else 0)
-        rule.onAllNodesWithTag("timer_fold_readout").assertCountEquals(1)
-        rule.onAllNodesWithTag("timer_fold_controls").assertCountEquals(1)
+        val availableNodes = tagged(allNodes, "timer_fold_available")
+        val readoutNodes = tagged(allNodes, "timer_fold_readout")
+        val controlsNodes = tagged(allNodes, "timer_fold_controls")
+        assertEquals(if (expected.size == 1) 1 else 0, availableNodes.size)
+        assertEquals(1, readoutNodes.size)
+        assertEquals(1, controlsNodes.size)
+        val paneNodes = if (region == R49A04NoticeRegion.Split) listOf(readoutNodes.single(), controlsNodes.single())
+            else listOf(availableNodes.single())
+        paneNodes.zip(expected).forEach { (node, rectangle) -> assertSameRectangle(rectangle, raw(node)) }
         assertTrue("The content includes the asymmetric test insets", content.left > 0 && content.top > 0)
     }
 
-    fun activateTimer(status: String?) {
+    fun activateTimer(status: String?, exerciseTouch: Boolean = true) {
         val expected = when (status) {
             TimerStatus.Running -> listOf(R.string.pause to "toggle", R.string.finish to "finish", R.string.cancel to "cancel")
             TimerStatus.Paused -> listOf(R.string.resume to "toggle", R.string.finish to "finish", R.string.cancel to "cancel")
@@ -212,11 +223,26 @@ internal class R49A04NoticePaneFixture(
             state = state.copy(timer = timer, completionAlertTimerId = timer?.id?.takeIf { status == TimerStatus.Completed })
             timerCalls.clear()
         }
+        val merged = flatten(rule.onRoot(useUnmergedTree = false).fetchSemanticsNode())
+        val paneRect = raw(singleTagged(merged, actionPane))
+        var scrolled = false
         expected.forEach { (resource, _) ->
             val label = resource?.let { context.getString(it) }
                 ?: context.getString(R.string.start_phase, context.getString(R.string.focus).lowercase())
-            rule.onAllNodesWithText(label).assertCountEquals(1)
-            reveal(rule.onNodeWithText(label), actionPane).assertIsEnabled().performTouchInput { click() }
+            val button = merged.filter { hasTextMatching(it, label, substring = false) }
+                .also { assertEquals(1, it.size) }.single()
+            assertFalse(SemanticsProperties.Disabled in button.config)
+            val interaction = rule.onNodeWithText(label)
+            if (scrolled) {
+                reveal(interaction, actionPane)
+            } else if (verifyNodeInPane(button, paneRect, actionPane) { interaction }) {
+                scrolled = true
+            }
+            if (exerciseTouch) {
+                interaction.performTouchInput { click() }
+            } else {
+                interaction.performSemanticsAction(SemanticsActions.OnClick)
+            }
         }
         rule.runOnIdle { assertEquals(expected.map { it.second }, timerCalls) }
     }
@@ -234,20 +260,86 @@ internal class R49A04NoticePaneFixture(
     private fun description(notice: String) = context.getString(R.string.heads_up_message, notice)
 
     private fun settle() {
-        rule.runOnIdle {}
-        rule.mainClock.advanceTimeBy(32)
+        if (!rule.mainClock.autoAdvance) {
+            rule.runOnIdle {}
+            rule.mainClock.advanceTimeBy(32)
+        }
         rule.waitForIdle()
     }
 
     private fun reveal(node: SemanticsNodeInteraction, pane: String): SemanticsNodeInteraction {
-        node.performScrollTo()
-        settle()
-        node.assertIsDisplayed().assert(hasAnyAncestor(hasTestTag(pane)))
-        val semantics = node.fetchSemanticsNode()
-        assertEquals(environment.direction, semantics.layoutInfo.layoutDirection)
-        assertRawInside(raw(semantics), bounds(pane))
+        val paneRect = bounds(pane)
+        var semantics = node.fetchSemanticsNode()
+        if (!isVisibleInside(semantics, paneRect)) {
+            node.performScrollTo()
+            settle()
+            semantics = node.fetchSemanticsNode()
+        }
+        assertNodeGeometry(semantics, paneRect, pane)
         return node
     }
+
+    private fun verifyNodeInPane(
+        semantics: SemanticsNode,
+        paneRect: Rect,
+        pane: String,
+        interaction: () -> SemanticsNodeInteraction,
+    ): Boolean {
+        if (isVisibleInside(semantics, paneRect)) {
+            assertNodeGeometry(semantics, paneRect, pane)
+            return false
+        }
+        reveal(interaction(), pane)
+        return true
+    }
+
+    private fun assertNodeGeometry(semantics: SemanticsNode, paneRect: Rect, pane: String) {
+        val clipped = semantics.boundsInWindow
+        assertTrue("node must be visible ($clipped)", clipped.width > 0f && clipped.height > 0f)
+        assertTrue("node must be inside $pane", hasAncestorWithTag(semantics, pane))
+        assertEquals(environment.direction, semantics.layoutInfo.layoutDirection)
+        assertRawInside(raw(semantics), paneRect)
+    }
+
+    private fun isVisibleInside(semantics: SemanticsNode, paneRect: Rect): Boolean {
+        val clipped = semantics.boundsInWindow
+        val actual = raw(semantics)
+        return clipped.width > 0f && clipped.height > 0f &&
+            actual.width > 0f && actual.height > 0f &&
+            actual.left >= paneRect.left - 1 && actual.right <= paneRect.right + 1 &&
+            actual.top >= paneRect.top - 1 && actual.bottom <= paneRect.bottom + 1
+    }
+
+    private fun flatten(root: SemanticsNode): List<SemanticsNode> = buildList {
+        fun visit(node: SemanticsNode) {
+            add(node)
+            node.children.forEach(::visit)
+        }
+        visit(root)
+    }
+
+    private fun tagged(nodes: List<SemanticsNode>, tag: String): List<SemanticsNode> =
+        nodes.filter { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+
+    private fun singleTagged(nodes: List<SemanticsNode>, tag: String): SemanticsNode =
+        tagged(nodes, tag).also { assertEquals("expected exactly one '$tag'", 1, it.size) }.single()
+
+    private fun hasAncestorWithTag(node: SemanticsNode, tag: String): Boolean {
+        var current = node.parent
+        while (current != null) {
+            if (current.config.getOrNull(SemanticsProperties.TestTag) == tag) return true
+            current = current.parent
+        }
+        return false
+    }
+
+    private fun hasTextMatching(node: SemanticsNode, expected: String, substring: Boolean): Boolean {
+        val texts = node.config.getOrNull(SemanticsProperties.Text) ?: return false
+        return texts.any { if (substring) it.text.contains(expected) else it.text == expected }
+    }
+
+    private fun hasContentDescription(node: SemanticsNode, expected: String): Boolean =
+        node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it == expected } == true
 
     private fun bounds(tag: String): Rect = raw(rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode())
 

@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsNode
@@ -259,15 +260,36 @@ class R55AV03FoldReadoutSizeTest {
 private class ReadoutRows(val bands: List<IntRange>, val barTop: Int?) {
     companion object {
         fun read(frame: Bitmap, readout: IntRect): ReadoutRows {
-            val backdrop = dominantColor(frame, readout)
+            val pixels = boxPixels(frame, readout)
+            val backdrop = dominantColorInPixels(pixels)
+            val backdropArgb = backdrop.toArgb()
             // The card's corners are rounded, and in a narrow pane the surface's
             // rounded corner shows the page just inside the readout's corner. The
             // card's text padding is wider than this margin.
             val margin = readout.width / 20
-            val box = IntRect(readout.left + margin, readout.top, readout.right - margin, readout.bottom)
-            val textRows = (box.top until box.bottom).filter { y -> rowShare(frame, box, y, backdrop, TextContrast) > 0 }
-            val barTop = (box.top until box.bottom).firstOrNull { y ->
-                y !in textRows && rowShare(frame, box, y, backdrop, MarkContrast) >= BarShare
+            val innerStart = margin
+            val innerEnd = readout.width - margin
+            val innerWidth = innerEnd - innerStart
+            val ratios = HashMap<Int, Double>()
+            val textRows = mutableListOf<Int>()
+            var barTop: Int? = null
+            for (row in 0 until readout.height) {
+                val y = readout.top + row
+                val rowOffset = row * readout.width
+                var hasText = false
+                var markCount = 0
+                for (col in innerStart until innerEnd) {
+                    val argb = pixels[rowOffset + col]
+                    if (argb == backdropArgb) continue
+                    val ratio = ratios.getOrPut(argb) { contrastRatio(Color(argb), backdrop) }
+                    if (ratio >= TextContrast) hasText = true
+                    if (ratio >= MarkContrast) markCount += 1
+                }
+                if (hasText) {
+                    textRows += y
+                } else if (barTop == null && markCount.toDouble() / innerWidth >= BarShare) {
+                    barTop = y
+                }
             }
             return ReadoutRows(bands(textRows), barTop)
         }
@@ -276,20 +298,6 @@ private class ReadoutRows(val bands: List<IntRange>, val barTop: Int?) {
             val last = bands.lastOrNull()
             if (last != null && last.last == y - 1) bands[bands.lastIndex] = last.first..y else bands += y..y
             bands
-        }
-
-        private fun rowShare(frame: Bitmap, box: IntRect, y: Int, backdrop: Color, minimum: Double): Double =
-            (box.left until box.right).count { x -> contrastRatio(Color(frame.getPixel(x, y)), backdrop) >= minimum }
-                .toDouble() / box.width
-
-        // Glyphs and the track cover the smaller share of the card, so the most
-        // frequent pixel is the card itself.
-        private fun dominantColor(frame: Bitmap, box: IntRect): Color {
-            val counts = HashMap<Int, Int>()
-            for (y in box.top until box.bottom) {
-                for (x in box.left until box.right) counts.merge(frame.getPixel(x, y), 1, Int::plus)
-            }
-            return Color(counts.maxBy { it.value }.key)
         }
 
         // WCAG AA for text; the header and the countdown both paint far above it.

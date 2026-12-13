@@ -167,9 +167,14 @@ class R54A15SharedCoreTrapTest {
         return requireNotNull(outcome.exceptionOrNull()) { "dispatch must fail, got ${outcome.getOrNull()}" }
     }
 
-    private fun bundledInstance(): Instance {
-        val bytes = requireNotNull(javaClass.classLoader?.getResourceAsStream("pomodorough_core.wasm"))
-            .use { it.readBytes() }
-        return Instance.builder(Parser.parse(bytes)).build()
+    private fun bundledInstance(): Instance = Instance.builder(parsedBundledModule).build()
+
+    private companion object {
+        val parsedBundledModule by lazy {
+            val bytes = requireNotNull(
+                R54A15SharedCoreTrapTest::class.java.classLoader?.getResourceAsStream("pomodorough_core.wasm"),
+            ).use { it.readBytes() }
+            Parser.parse(bytes)
+        }
     }
 }

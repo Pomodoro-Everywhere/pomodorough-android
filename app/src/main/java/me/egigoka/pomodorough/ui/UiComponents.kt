@@ -1,5 +1,6 @@
 package me.egigoka.pomodorough.ui
 
+import android.animation.ValueAnimator
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -39,12 +40,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Checklist
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -457,22 +452,29 @@ private fun cloudNeedsAttention(state: AppState): Boolean = when {
 }
 
 @Composable
-internal fun timerInstruction(status: String): String = when (status) {
-    TimerStatus.Running -> stringResource(R.string.pause_whenever_you_need)
-    TimerStatus.Paused -> stringResource(R.string.resume_when_ready)
-    TimerStatus.Completed -> stringResource(R.string.session_complete)
-    TimerStatus.Cancelled -> stringResource(R.string.start_again_when_ready)
-    TimerStatus.Superseded -> stringResource(R.string.synced_with_your_other_device)
-    else -> stringResource(R.string.start_when_ready)
+internal fun TimerOutcome(status: String?, color: Color) {
+    val message = when (status) {
+        TimerStatus.Completed -> R.string.session_complete
+        TimerStatus.Cancelled -> R.string.start_again_when_ready
+        TimerStatus.Superseded -> R.string.synced_with_your_other_device
+        else -> return
+    }
+    Text(
+        stringResource(message),
+        Modifier.fillMaxWidth(),
+        color = color.copy(alpha = SecondaryTextAlpha),
+        style = MaterialTheme.typography.bodyMedium,
+        textAlign = TextAlign.Center,
+    )
 }
 
 @Composable
 internal fun timerTimeText(minutes: Long, seconds: Long, paused: Boolean, color: Color): AnnotatedString {
-    val blinkingAlpha = if (paused) {
+    val blinkingAlpha = if (paused && ValueAnimator.areAnimatorsEnabled()) {
         val transition = rememberInfiniteTransition(label = "Paused timer separator")
         val alpha by transition.animateFloat(
             initialValue = 1f,
-            targetValue = 0.15f,
+            targetValue = 0.8f,
             animationSpec = infiniteRepeatable(
                 animation = tween(durationMillis = 450, easing = LinearEasing),
                 repeatMode = RepeatMode.Reverse,
@@ -560,7 +562,12 @@ internal fun taskSummaryDescription(summary: TaskDailySummary): String {
 }
 
 @Composable
-internal fun historyDescription(item: HistoryItem, taskTitle: String?, showPending: Boolean): String {
+internal fun historyDescription(
+    item: HistoryItem,
+    taskTitle: String?,
+    showPending: Boolean,
+    formattedDate: String = formatHistoryDate(item),
+): String {
     val pending = if (item.pending && showPending) stringResource(R.string.queued_2) else ""
     val task = when {
         taskTitle != null -> stringResource(R.string.history_task, taskTitle)
@@ -574,7 +581,7 @@ internal fun historyDescription(item: HistoryItem, taskTitle: String?, showPendi
         phaseLabel(item.phase),
         historyStatusLabel(item),
         pending,
-        formatHistoryDate(item),
+        formattedDate,
         task,
         if (elapsedMinutes == null && showsPlannedDuration(item.status)) {
             stringResource(R.string.history_planned_duration, duration)

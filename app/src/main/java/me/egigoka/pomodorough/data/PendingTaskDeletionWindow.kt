@@ -49,7 +49,10 @@ internal enum class LeftoverReplay {
 // start. They are written with commit(), before the row is hidden. Each owner
 // keeps its own set: a marker of an owner that left waits for that owner's next
 // sign-in and is never cleared by another owner.
-internal class PendingTaskDeletionMarkerStore(private val preferences: SharedPreferences) {
+internal class PendingTaskDeletionMarkerStore(preferencesProvider: () -> SharedPreferences) {
+    constructor(preferences: SharedPreferences) : this({ preferences })
+
+    private val preferences by lazy(preferencesProvider)
     @Synchronized
     fun write(marker: PendingTaskDeletionMarker) {
         val taskIds = read(marker.workspaceOwner) + marker.taskId

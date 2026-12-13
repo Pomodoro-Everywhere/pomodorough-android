@@ -176,7 +176,8 @@ class P24SignedOutNetworkNavigationTest {
     // (R54-A21). Close the IME and wait for its inset to clear so the next scroll sees settled layout.
     // An emulator without a soft keyboard never shows the IME, so that first wait may time out.
     private fun closeIme() {
-        runCatching { composeRule.waitUntil(timeoutMillis = 5_000) { imeVisible() } }
+        composeRule.waitForIdle()
+        runCatching { composeRule.waitUntil(timeoutMillis = 300) { imeVisible() } }
         composeRule.runOnUiThread { checkNotNull(keyboard).hide() }
         composeRule.waitUntil(timeoutMillis = 5_000) { !imeVisible() }
         composeRule.waitForIdle()

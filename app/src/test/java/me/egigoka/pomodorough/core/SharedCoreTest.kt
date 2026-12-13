@@ -231,9 +231,14 @@ class SharedCoreTest {
         assertEquals(SharedCore.CORE_SHA256, properties.getProperty("CORE_SHA256"))
     }
 
-    private fun freshInstance(): Instance {
-        val bytes = requireNotNull(javaClass.classLoader?.getResourceAsStream("pomodorough_core.wasm"))
-            .use { it.readBytes() }
-        return Instance.builder(Parser.parse(bytes)).build()
+    private fun freshInstance(): Instance = Instance.builder(parsedBundledModule).build()
+
+    private companion object {
+        val parsedBundledModule by lazy {
+            val bytes = requireNotNull(
+                SharedCoreTest::class.java.classLoader?.getResourceAsStream("pomodorough_core.wasm"),
+            ).use { it.readBytes() }
+            Parser.parse(bytes)
+        }
     }
 }

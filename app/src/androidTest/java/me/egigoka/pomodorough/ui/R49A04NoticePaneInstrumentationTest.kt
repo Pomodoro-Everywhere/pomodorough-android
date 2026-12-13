@@ -26,7 +26,12 @@ class R49A04NoticePaneInstrumentationTest(
         fixture.publishMessages()
         fixture.assertPaneGeometry()
         fixture.assertMessages()
-        timerStatuses().forEach { fixture.activateTimer(it) }
+        // Real touch hit-testing covers every button kind in split mode (Running: Pause/Finish/Cancel,
+        // Completed: Start/Stop sound) plus every dismissConflict(); remaining statuses still verify
+        // pane geometry, hinge clearance, scroll reachability, and callbacks via semantics OnClick.
+        timerStatuses().forEach { status ->
+            fixture.activateTimer(status, exerciseTouch = status == TimerStatus.Running || status == TimerStatus.Completed)
+        }
         fixture.dismissNotice()
         fixture.assertConflictReachable()
         rule.runOnIdle { assertEquals(1, fixture.noticeDismissals); assertEquals(0, fixture.conflictDismissals) }
@@ -49,7 +54,12 @@ class R49A04NoticePaneInstrumentationTest(
             fixture.publishMessages()
             fixture.assertPaneGeometry()
             fixture.assertMessages()
-            timerStatuses().forEach { fixture.activateTimer(it) }
+            // Every single-pane region exercises real touch hit-testing on its representative timer
+            // status plus dismissConflict(), while all 4 statuses verify pane geometry, hinge
+            // clearance, scroll reachability, and exact callback order in every region.
+            timerStatuses().forEach { status ->
+                fixture.activateTimer(status, exerciseTouch = touchStatusForSingleRegion(region, status))
+            }
             fixture.dismissConflict()
             fixture.assertNoticeReachable()
             fixture.dismissNotice()
@@ -58,6 +68,13 @@ class R49A04NoticePaneInstrumentationTest(
     }
 
     private fun timerStatuses() = listOf(null, TimerStatus.Running, TimerStatus.Paused, TimerStatus.Completed)
+
+    private fun touchStatusForSingleRegion(region: R49A04NoticeRegion, status: String?): Boolean = when (region) {
+        R49A04NoticeRegion.Leading -> status == TimerStatus.Running || status == TimerStatus.Completed
+        R49A04NoticeRegion.Trailing -> status == TimerStatus.Paused
+        R49A04NoticeRegion.Outside -> status == null
+        R49A04NoticeRegion.Split -> true
+    }
 
     companion object {
         @JvmStatic

@@ -69,20 +69,37 @@ interface PomodoroughService {
     }
 }
 
-class PomodoroughApi internal constructor(
+class PomodoroughApi private constructor(
     private val baseUrl: String,
-    private val client: OkHttpClient,
+    clientProvider: () -> OkHttpClient,
     val json: Json,
-    private val callFactory: Call.Factory,
+    callFactoryProvider: () -> Call.Factory,
 ) : PomodoroughService {
+    internal constructor(
+        baseUrl: String,
+        client: OkHttpClient,
+        json: Json,
+        callFactory: Call.Factory,
+    ) : this(baseUrl, { client }, json, { callFactory })
+
     constructor(
         baseUrl: String,
         client: OkHttpClient,
         json: Json,
-    ) : this(baseUrl, client, json, client)
+    ) : this(baseUrl, { client }, json, { client })
 
+    private val client by lazy(clientProvider)
+    private val callFactory by lazy(callFactoryProvider)
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-    private val eventSourceFactory = EventSources.createFactory(client)
+    private val eventSourceFactory by lazy { EventSources.createFactory(client) }
+
+    internal companion object {
+        fun lazy(
+            baseUrl: String,
+            clientProvider: () -> OkHttpClient,
+            json: Json,
+        ): PomodoroughApi = PomodoroughApi(baseUrl, clientProvider, json, clientProvider)
+    }
 
     override suspend fun createChallenge(): NativeChallenge =
         post("auth/google/challenge", "{}", null)

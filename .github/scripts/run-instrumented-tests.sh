@@ -113,7 +113,10 @@ device_command set-locale shell cmd locale set-app-locales "$package_name" --use
 locale_output="$(device_command verify-locale shell cmd locale get-app-locales "$package_name" --user 0 | tr -d '\r')"
 expected_locale_line="Locales for $package_name for user 0 are [$test_locale]"
 test "$locale_output" = "$expected_locale_line"
-require_android_health configured HOME --startup
+# Boot already passed the cold-boot startup soak above; verify HOME stays
+# healthy after font_scale, APK install, and locale configuration without
+# repeating a second startup soak on every connected shard.
+require_android_health configured HOME
 device_command launch shell am start -W -n me.egigoka.pomodorough/.MainActivity >/dev/null
 device_command launch-screenshot exec-out screencap -p > "$screenshots_dir/launch.png"
 require_android_health launched me.egigoka.pomodorough/.MainActivity

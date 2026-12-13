@@ -93,8 +93,8 @@ class StartupWorkflowTests(unittest.TestCase):
     def test_observation_keeps_emulator_and_native_selection_unchanged(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         connected = workflow.split("  connected:\n", 1)[1].split("  release-smoke:\n", 1)[0]
-        self.assertEqual(connected.count("- api-level:"), 36)
-        self.assertEqual(connected.count('test-class: ""'), 32)
+        self.assertEqual(connected.count("- api-level:"), 20)
+        self.assertEqual(connected.count('test-class: ""'), 16)
         self.assertEqual(connected.count("test-class: me.egigoka.pomodorough.ui.PomodoroughRtlAccessibilityTest"), 4)
         self.assertIn("--api-level ${{ matrix.api-level }} --architecture x86_64", connected)
         self.assertIn("python3 .github/scripts/run-android-emulator.py", connected)

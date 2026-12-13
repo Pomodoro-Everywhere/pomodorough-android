@@ -10,6 +10,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -41,6 +43,19 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TaskRenameRowTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun focusShowsSelectionAndLeavesRenameAvailable() {
+        renderRow()
+        val focus = compose.onNodeWithContentDescription("Focus task, Alpha")
+        val bounds = focus.fetchSemanticsNode().boundsInRoot
+        focus.performClick()
+        focus.assertIsSelected().assertIsNotEnabled()
+        assertEquals(bounds, focus.fetchSemanticsNode().boundsInRoot)
+        compose.onNodeWithContentDescription("Rename Alpha").performClick()
+        focus.assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).assertIsFocused()
+    }
 
     @Test
     fun pencilOpensFocusedEditorPrefilledWithTitle() {
@@ -141,6 +156,7 @@ class TaskRenameRowTest {
         val harness = RowHarness()
         val summary = TaskDailySummary(FocusTask("task-alpha", title), 2, 50 * 60 * 1000L)
         compose.setContent {
+            var focused by remember { mutableStateOf(false) }
             var editing by remember { mutableStateOf(false) }
             MaterialTheme {
                 TaskSummaryRow(
@@ -148,11 +164,13 @@ class TaskRenameRowTest {
                     mutationsEnabled = true,
                     actions = TaskRowActions(
                         onDelete = {},
+                        onSelectFocus = { focused = true },
                         onBeginRename = { editing = true },
                         onCancelRename = { editing = false; harness.cancels++ },
                         onRename = { title -> editing = false; harness.renamed += summary.task.id to title },
                     ),
                     editing = editing,
+                    isFocusTask = focused,
                 )
             }
         }

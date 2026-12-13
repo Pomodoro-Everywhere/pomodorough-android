@@ -374,13 +374,12 @@ internal class CoreProjectionDispatcher(
 
     private fun validateState(state: CoreProjectionBase) {
         validateTimer(state.canonicalTimer)
-        if (state.history.map(HistoryItem::id).toSet().size != state.history.size ||
-            state.history.map(HistoryItem::timerId).toSet().size != state.history.size ||
-            state.history.any { !validHistory(it) }
-        ) throw CoreProjectionException.InvalidOutput("Shared Core returned invalid history")
-        if (state.tasks.map(FocusTask::id).toSet().size != state.tasks.size ||
-            state.tasks.any { it.id.isBlank() || it.title.isBlank() || it.title.toByteArray(StandardCharsets.UTF_8).size > 512 }
-        ) throw CoreProjectionException.InvalidOutput("Shared Core returned invalid tasks")
+        if (!hasValidHistory(state.history)) {
+            throw CoreProjectionException.InvalidOutput("Shared Core returned invalid history")
+        }
+        if (!hasValidTasks(state.tasks)) {
+            throw CoreProjectionException.InvalidOutput("Shared Core returned invalid tasks")
+        }
         if (!validDuration(state.durationsMs.focus) ||
             !validDuration(state.durationsMs.shortBreak) ||
             !validDuration(state.durationsMs.longBreak)
@@ -388,6 +387,25 @@ internal class CoreProjectionDispatcher(
         if (state.selectedTaskId != null && state.tasks.none { it.id == state.selectedTaskId }) {
             throw CoreProjectionException.InvalidOutput("Shared Core selected unavailable task")
         }
+    }
+
+    private fun hasValidHistory(history: List<HistoryItem>): Boolean {
+        val ids = HashSet<String>(history.size * 2)
+        val timerIds = HashSet<String>(history.size * 2)
+        for (item in history) {
+            if (!ids.add(item.id) || !timerIds.add(item.timerId) || !validHistory(item)) return false
+        }
+        return true
+    }
+
+    private fun hasValidTasks(tasks: List<FocusTask>): Boolean {
+        val ids = HashSet<String>(tasks.size * 2)
+        for (task in tasks) {
+            if (!ids.add(task.id) || task.id.isBlank() || task.title.isBlank() ||
+                task.title.toByteArray(StandardCharsets.UTF_8).size > 512
+            ) return false
+        }
+        return true
     }
 
     // Folded IDs must be unique and name only items this call passed.
@@ -402,8 +420,15 @@ internal class CoreProjectionDispatcher(
         if (!valid) throw CoreProjectionException.InvalidOutput("Shared Core returned invalid checkpoint IDs")
     }
 
-    private fun foldedSubset(folded: List<String>, passed: List<String>): Boolean =
-        folded.toSet().size == folded.size && passed.containsAll(folded)
+    private fun foldedSubset(folded: List<String>, passed: List<String>): Boolean {
+        if (folded.isEmpty()) return true
+        val passedSet = passed.toHashSet()
+        val seen = HashSet<String>(folded.size * 2)
+        for (id in folded) {
+            if (!seen.add(id) || id !in passedSet) return false
+        }
+        return true
+    }
 
     private fun validateWinners(result: CoreProjectionResult, pending: CoreProjectionPending) {
         val taskGroups = pending.taskOperations.groupBy { it.value.taskId }
@@ -446,13 +471,22 @@ internal class CoreProjectionDispatcher(
         ) throw CoreProjectionException.InvalidOutput("Shared Core returned invalid timer")
     }
 
-    private fun validHistory(item: HistoryItem): Boolean =
-        item.id.isNotBlank() && item.timerId.isNotBlank() && item.phase in TimerPhase.all &&
-            item.status in TerminalStatuses && validDuration(item.plannedDurationMs) &&
-            // Core 0.55.0 fills elapsedMs on every projected row, old rows included; the
-            // history views count only this value, so a row without it fails closed.
-            item.elapsedMs?.let { it in 0..item.plannedDurationMs } == true &&
-            listOfNotNull(item.completedAt, item.endedAt).all { runCatching { Instant.parse(it) }.isSuccess }
+    private fun validHistory(item: HistoryItem): Boolean {
+        if (item.id.isBlank() || item.timerId.isBlank() || item.phase !in TimerPhase.all ||
+            item.status !in TerminalStatuses || !validDuration(item.plannedDurationMs)
+        ) return false
+        // Core 0.55.0 fills elapsedMs on every projected row, old rows included; the
+        // history views count only this value, so a row without it fails closed.
+        val elapsed = item.elapsedMs ?: return false
+        if (elapsed !in 0..item.plannedDurationMs) return false
+        val endedAt = item.endedAt
+        if (endedAt != null && runCatching { Instant.parse(endedAt) }.isFailure) return false
+        val completedAt = item.completedAt
+        if (completedAt != null && completedAt != endedAt && runCatching { Instant.parse(completedAt) }.isFailure) {
+            return false
+        }
+        return true
+    }
 
     private fun validDuration(value: Long): Boolean = value in CoreMinDurationMs..CoreMaxDurationMs
 

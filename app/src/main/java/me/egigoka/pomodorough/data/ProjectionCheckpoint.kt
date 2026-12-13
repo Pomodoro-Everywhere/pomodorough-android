@@ -32,6 +32,24 @@ internal data class ProjectionCheckpoint(
     val folded: CoreProjectionPending,
     val kept: CoreProjectionPending,
 ) {
+    private val latestFoldedTimeCache by lazy { computeLatestFoldedTime() }
+    private val commandIndex by lazy { DomainIndex.build(folded.commands, kept.commands, ::commandClock) }
+    private val taskIndex by lazy { DomainIndex.build(folded.taskOperations, kept.taskOperations, ::taskClock) }
+    private val autoStartIndex by lazy {
+        DomainIndex.build(folded.autoStartOperations, kept.autoStartOperations, ::autoStartClock)
+    }
+    private val selectedIndex by lazy {
+        DomainIndex.build(folded.selectedTaskOperations, kept.selectedTaskOperations, ::selectedClock)
+    }
+    private val foldedTimersCache by lazy {
+        buildSet(source.history.size + base.history.size + folded.commands.size + 1) {
+            source.canonicalTimer?.let { add(it.id) }
+            source.history.forEach { add(it.timerId) }
+            base.history.forEach { add(it.timerId) }
+            folded.commands.forEach { add(it.value.timerId) }
+        }
+    }
+
     /** Which projection the caller runs. */
     enum class Scope {
         /** Every queue. */
@@ -52,25 +70,17 @@ internal data class ProjectionCheckpoint(
     ): CoreProjectionRequestParts? {
         val selectionQueued = pending.selectedTaskOperations.isNotEmpty()
         if (!sourceMatches(current, selectionQueued)) return null
-        val latest = latestFoldedTime() ?: return null
+        val latest = latestFoldedTimeCache ?: return null
         val commands = if (scope == Scope.Projection) {
-            retained(pending.commands, folded.commands, kept.commands, latest, ::commandClock)
+            retained(pending.commands, commandIndex, latest, ::commandClock)
                 ?.takeIf { commandsNameLiveTimers(it) }
                 ?: return null
         } else {
             emptyList()
         }
-        val tasks = retained(
-            pending.taskOperations, folded.taskOperations, kept.taskOperations, latest, ::taskClock,
-        )
-        val autoStart = retained(
-            pending.autoStartOperations, folded.autoStartOperations, kept.autoStartOperations, latest,
-            ::autoStartClock,
-        )
-        val selected = retained(
-            pending.selectedTaskOperations, folded.selectedTaskOperations, kept.selectedTaskOperations, latest,
-            ::selectedClock,
-        )
+        val tasks = retained(pending.taskOperations, taskIndex, latest, ::taskClock)
+        val autoStart = retained(pending.autoStartOperations, autoStartIndex, latest, ::autoStartClock)
+        val selected = retained(pending.selectedTaskOperations, selectedIndex, latest, ::selectedClock)
         if (tasks == null || autoStart == null || selected == null) return null
         return CoreProjectionRequestParts(
             base = base.copy(durationsMs = current.durationsMs),
@@ -89,8 +99,8 @@ internal data class ProjectionCheckpoint(
 
     private fun sourceMatches(current: CoreProjectionBase, selectionQueued: Boolean): Boolean =
         current.canonicalTimer == source.canonicalTimer &&
-            current.history == source.history &&
-            current.tasks == source.tasks &&
+            (current.history === source.history || current.history == source.history) &&
+            (current.tasks === source.tasks || current.tasks == source.tasks) &&
             current.autoStartBreaks == source.autoStartBreaks &&
             // With no selection row at all, both replays keep the base
             // selection, so it must not have moved since the fold.
@@ -103,30 +113,28 @@ internal data class ProjectionCheckpoint(
      */
     private fun <T> retained(
         pending: List<DeviceOperation<T>>,
-        folded: List<DeviceOperation<T>>,
-        kept: List<DeviceOperation<T>>,
+        index: DomainIndex<T>,
         latest: FoldedTime,
         clock: (DeviceOperation<T>) -> ItemClock,
     ): List<DeviceOperation<T>>? {
-        val byId = pending.associateBy { clock(it).id }
-        if (byId.size != pending.size) return null
-        if (folded.any { byId[clock(it).id] != it } || kept.any { byId[clock(it).id] != it }) return null
-        val foldedIds = folded.mapTo(HashSet()) { clock(it).id }
-        val keptIds = kept.mapTo(HashSet()) { clock(it).id }
-        val newest = folded.map(clock).maxWithOrNull(ItemClock.Order)
-        val later = pending.filter { clock(it).id !in foldedIds && clock(it).id !in keptIds }
-        if (later.any { !latest.allows(clock(it), newest) }) return null
-        return pending.filter { clock(it).id !in foldedIds }
+        val byId = HashMap<String, DeviceOperation<T>>(pending.size * 2)
+        for (item in pending) {
+            if (byId.put(clock(item).id, item) != null) return null
+        }
+        if (!index.matchesIn(byId)) return null
+        val result = ArrayList<DeviceOperation<T>>((pending.size - index.foldedIds.size).coerceAtLeast(0))
+        for (item in pending) {
+            val itemClock = clock(item)
+            if (itemClock.id in index.foldedIds) continue
+            if (itemClock.id !in index.keptIds && !latest.allows(itemClock, index.newest)) return null
+            result.add(item)
+        }
+        return result
     }
 
     private fun commandsNameLiveTimers(retained: List<DeviceOperation<TimerCommand>>): Boolean {
-        val keptIds = kept.commands.mapTo(HashSet()) { it.value.id }
-        val foldedTimers = buildSet {
-            source.canonicalTimer?.let { add(it.id) }
-            source.history.forEach { add(it.timerId) }
-            base.history.forEach { add(it.timerId) }
-            folded.commands.forEach { add(it.value.timerId) }
-        }
+        val keptIds = commandIndex.keptIds
+        val foldedTimers = foldedTimersCache
         val canonical = base.canonicalTimer?.id
         return retained.all { command ->
             command.value.id in keptIds || command.value.timerId == canonical ||
@@ -134,11 +142,51 @@ internal data class ProjectionCheckpoint(
         }
     }
 
-    private fun latestFoldedTime(): FoldedTime? {
-        val times = folded.commands.map { it.value.occurredAt } +
-            folded.taskOperations.map { it.value.occurredAt }
-        val parsed = times.map { parseInstant(it) ?: return null }
-        return FoldedTime(parsed.maxOrNull())
+    private fun computeLatestFoldedTime(): FoldedTime? {
+        var latest: Instant? = null
+        for (command in folded.commands) {
+            val parsed = parseInstant(command.value.occurredAt) ?: return null
+            if (latest == null || parsed > latest) latest = parsed
+        }
+        for (operation in folded.taskOperations) {
+            val parsed = parseInstant(operation.value.occurredAt) ?: return null
+            if (latest == null || parsed > latest) latest = parsed
+        }
+        return FoldedTime(latest)
+    }
+
+    private class DomainIndex<T>(
+        val folded: List<DeviceOperation<T>>,
+        val foldedIds: Set<String>,
+        val kept: List<DeviceOperation<T>>,
+        val keptIds: Set<String>,
+        val newest: ItemClock?,
+        private val idOf: (DeviceOperation<T>) -> String,
+    ) {
+        fun matchesIn(byId: Map<String, DeviceOperation<T>>): Boolean {
+            for (item in folded) if (byId[idOf(item)] != item) return false
+            for (item in kept) if (byId[idOf(item)] != item) return false
+            return true
+        }
+
+        companion object {
+            fun <T> build(
+                folded: List<DeviceOperation<T>>,
+                kept: List<DeviceOperation<T>>,
+                clock: (DeviceOperation<T>) -> ItemClock,
+            ): DomainIndex<T> {
+                val foldedIds = HashSet<String>(folded.size * 2)
+                var newest: ItemClock? = null
+                for (item in folded) {
+                    val c = clock(item)
+                    foldedIds.add(c.id)
+                    if (newest == null || ItemClock.Order.compare(c, newest) > 0) newest = c
+                }
+                val keptIds = HashSet<String>(kept.size * 2)
+                for (item in kept) keptIds.add(clock(item).id)
+                return DomainIndex(folded, foldedIds, kept, keptIds, newest) { clock(it).id }
+            }
+        }
     }
 
     /** The newest `occurredAt` among folded timer commands and task operations. */

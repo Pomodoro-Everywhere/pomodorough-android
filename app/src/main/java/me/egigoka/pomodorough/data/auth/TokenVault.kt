@@ -65,8 +65,13 @@ class TokenVault(
     context: Context,
     private val json: Json,
 ) : TokenStore {
-    private val preferences = context.getSharedPreferences("pomodorough_tokens", Context.MODE_PRIVATE)
-    private val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    private val appContext = context.applicationContext
+    private val preferences by lazy {
+        appContext.getSharedPreferences("pomodorough_tokens", Context.MODE_PRIVATE)
+    }
+    private val keyStore by lazy {
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    }
 
     @Synchronized
     override fun read(): TokenPair? = loadPayload().getOrElse {

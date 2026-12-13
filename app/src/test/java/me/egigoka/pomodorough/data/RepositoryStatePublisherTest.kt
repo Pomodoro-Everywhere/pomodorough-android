@@ -2,7 +2,9 @@ package me.egigoka.pomodorough.data
 
 import me.egigoka.pomodorough.data.iroh.IrohNetworkState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class RepositoryStatePublisherTest {
@@ -59,6 +61,41 @@ class RepositoryStatePublisherTest {
 
         publisher.accept(AlarmCoordinatorEvent.CompletionAlertChanged(null))
         assertNull(publisher.state.value.completionAlertTimerId)
+    }
+
+    @Test
+    fun unchangedTasksAndHistoryReuseCachedSummariesAndKnownTasks() {
+        val publisher = RepositoryStatePublisher()
+        val tasks = listOf(FocusTask("task-1", "Beta"), FocusTask("task-2", "Alpha"))
+        val known = linkedMapOf("task-1" to tasks[0], "task-2" to tasks[1])
+        val history = listOf(
+            HistoryItem(
+                id = "hist-1",
+                timerId = "timer-1",
+                phase = TimerPhase.Focus,
+                status = TimerStatus.Completed,
+                plannedDurationMs = 1_500_000L,
+                completedAt = java.time.Instant.now().toString(),
+                endedAt = java.time.Instant.now().toString(),
+                elapsedMs = 1_500_000L,
+                taskId = "task-1",
+            ),
+        )
+        val projection = TimerProjection(timer("owned"), history)
+
+        publisher.publish(publication(projection = projection, tasks = tasks, knownTasks = known.values, notice = "one"))
+        val firstKnown = publisher.state.value.knownTasks
+        val firstSummaries = publisher.state.value.taskSummaries
+
+        publisher.publish(publication(projection = projection, tasks = tasks, knownTasks = known.values, notice = "two"))
+        assertSame(firstKnown, publisher.state.value.knownTasks)
+        assertSame(firstSummaries, publisher.state.value.taskSummaries)
+
+        val updatedTasks = tasks + FocusTask("task-3", "Gamma")
+        publisher.publish(publication(projection = projection, tasks = updatedTasks, knownTasks = updatedTasks))
+        assertNotSame(firstKnown, publisher.state.value.knownTasks)
+        assertNotSame(firstSummaries, publisher.state.value.taskSummaries)
+        assertEquals(3, publisher.state.value.taskSummaries.size)
     }
 
     private fun publication(

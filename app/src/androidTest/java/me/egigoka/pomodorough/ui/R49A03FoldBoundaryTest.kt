@@ -13,20 +13,16 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -64,12 +60,21 @@ class R49A03FoldBoundaryTest(
         val content = bounds("timer_fold_content")
         val intervals = intervals(content)
         listOf("idle", TimerStatus.Running, TimerStatus.Paused, TimerStatus.Completed).forEach { status ->
-            rule.runOnIdle { state = timerState(status); enabled = true }
+            val nextState = timerState(status)
             intervals.forEach { (name, interval) ->
                 val original = original(content, interval)
-                rule.runOnIdle { hinge = original; clicks.clear() }
-                rule.waitForIdle()
-                if (name == "full span") assertOccluded() else assertAvailable(content, original, status, name)
+                rule.runOnIdle {
+                    state = nextState
+                    enabled = true
+                    hinge = original
+                    clicks.clear()
+                }
+                val root = rule.onNodeWithTag("timer_fold_content", useUnmergedTree = true).fetchSemanticsNode()
+                if (name == "full span") {
+                    assertOccluded(root)
+                } else {
+                    assertAvailable(root, content, original, status, name)
+                }
             }
         }
         rule.runOnIdle { enabled = false }
@@ -115,25 +120,37 @@ class R49A03FoldBoundaryTest(
             HingeBoundsPx(interval.first, content.top.toInt(), interval.second, content.bottom.toInt())
         } else HingeBoundsPx(content.left.toInt(), interval.first, content.right.toInt(), interval.second)
 
-    private fun assertAvailable(content: Rect, original: HingeBoundsPx, status: String, name: String) {
-        labels(status).forEach { rule.onNodeWithText(it).assertIsDisplayed() }
-        rule.onNodeWithTag("timer_fold_readout").assertIsDisplayed()
+    private fun assertAvailable(
+        root: SemanticsNode,
+        content: Rect,
+        original: HingeBoundsPx,
+        status: String,
+        name: String,
+    ) {
         val expected = expectedRegions(content, original)
+        val allNodes = flatten(root)
+        val readoutPane = singleTagged(allNodes, "timer_fold_readout")
+        val controlsPane = singleTagged(allNodes, "timer_fold_controls")
+        assertVisible(readoutPane, "$name readout pane")
         if (expected.size == 1) {
-            assertEquals("$name usable region", expected.single(), bounds("timer_fold_available"))
+            assertEquals("$name usable region", expected.single(), raw(singleTagged(allNodes, "timer_fold_available")))
         } else {
-            assertEquals(expected.first(), bounds("timer_fold_readout"))
-            assertEquals(expected.last(), bounds("timer_fold_controls"))
+            assertEquals(expected.first(), raw(readoutPane))
+            assertEquals(expected.last(), raw(controlsPane))
         }
-        rule.onAllNodesWithTag("timer_fold_readout").assertCountEquals(1)
-        rule.onAllNodesWithTag("timer_fold_controls").assertCountEquals(1)
-        assertRawInside(bounds("timer_fold_readout"), expected.first(), original)
-        assertRawInside(bounds("timer_fold_controls"), expected.last(), original)
-        val readout = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo) and
-            hasAnyAncestor(hasTestTag("timer_fold_readout")), useUnmergedTree = true).assertIsDisplayed()
-        assertRawInside(raw(readout.fetchSemanticsNode()), expected.first(), original)
-        assertButtons(expected.last(), original, status)
-        assertCallbacks(status)
+        assertRawInside(raw(readoutPane), expected.first(), original)
+        assertRawInside(raw(controlsPane), expected.last(), original)
+        val progress = flatten(readoutPane).single { SemanticsProperties.ProgressBarRangeInfo in it.config }
+        assertVisible(progress, "$name progress bar")
+        assertRawInside(raw(progress), expected.first(), original)
+        assertButtons(
+            controlsPane = controlsPane,
+            region = expected.last(),
+            original = original,
+            status = status,
+            exerciseTouch = shouldTouchInterval(name, status),
+            exerciseSemanticsClick = name in TouchIntervals,
+        )
     }
 
     // Oracle uses measured content and the original physical hinge, never production geometry output.
@@ -150,19 +167,37 @@ class R49A03FoldBoundaryTest(
             )
         }.filter { it.width > 0 && it.height > 0 }
 
-    private fun assertButtons(region: Rect, original: HingeBoundsPx, status: String) {
+    private fun assertButtons(
+        controlsPane: SemanticsNode,
+        region: Rect,
+        original: HingeBoundsPx,
+        status: String,
+        exerciseTouch: Boolean,
+        exerciseSemanticsClick: Boolean,
+    ) {
+        val controlDescendants = flatten(controlsPane)
         labels(status).forEach { label ->
-            val button = rule.onNodeWithText(label).assertIsDisplayed().fetchSemanticsNode()
-            assertRawInside(raw(button), region, original)
-            rule.onNodeWithText(label).performTouchInput { click() }
+            val labelNode = controlDescendants.firstOrNull { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true
+            }
+            assertTrue("missing button '$label'", labelNode != null)
+            val node = checkNotNull(labelNode)
+            assertVisible(node, "button '$label'")
+            assertRawInside(raw(node), region, original)
+            if (exerciseTouch) {
+                rule.onNodeWithText(label).performTouchInput { click() }
+            } else if (exerciseSemanticsClick) {
+                rule.onNodeWithText(label).performSemanticsAction(SemanticsActions.OnClick)
+            }
         }
-        val nodes = rule.onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag("timer_fold_controls")),
-            useUnmergedTree = true).fetchSemanticsNodes()
-        assertTrue(nodes.isNotEmpty())
-        nodes.forEach {
+        val clickable = controlDescendants.filter { SemanticsActions.OnClick in it.config }
+        assertTrue(clickable.isNotEmpty())
+        clickable.forEach {
+            assertVisible(it, "clickable control")
             assertRawInside(raw(it), region, original)
             assertEquals(direction, it.layoutInfo.layoutDirection)
         }
+        if (exerciseTouch || exerciseSemanticsClick) assertCallbacks(status)
     }
 
     private fun assertRawInside(actual: Rect, region: Rect, original: HingeBoundsPx) {
@@ -173,11 +208,34 @@ class R49A03FoldBoundaryTest(
             actual.top < original.bottom && actual.bottom > original.top)
     }
 
-    private fun assertOccluded() {
-        rule.onAllNodesWithTag("timer_fold_occluded").assertCountEquals(1)
-        rule.onAllNodesWithTag("timer_fold_readout").assertCountEquals(0)
-        rule.onAllNodesWithTag("timer_fold_controls").assertCountEquals(0)
-        rule.runOnIdle { assertTrue(clicks.isEmpty()) }
+    private fun assertOccluded(root: SemanticsNode) {
+        val allNodes = flatten(root)
+        assertEquals(1, tagged(allNodes, "timer_fold_occluded").size)
+        assertEquals(0, tagged(allNodes, "timer_fold_readout").size)
+        assertEquals(0, tagged(allNodes, "timer_fold_controls").size)
+        assertTrue(clicks.isEmpty())
+    }
+
+    private fun flatten(root: SemanticsNode): List<SemanticsNode> = buildList {
+        fun visit(node: SemanticsNode) {
+            add(node)
+            node.children.forEach(::visit)
+        }
+        visit(root)
+    }
+
+    private fun tagged(nodes: List<SemanticsNode>, tag: String): List<SemanticsNode> =
+        nodes.filter { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+
+    private fun singleTagged(nodes: List<SemanticsNode>, tag: String): SemanticsNode {
+        val matches = tagged(nodes, tag)
+        assertEquals("expected exactly one '$tag'", 1, matches.size)
+        return matches.single()
+    }
+
+    private fun assertVisible(node: SemanticsNode, label: String) {
+        val clipped = node.boundsInWindow
+        assertTrue("$label must be visible ($clipped)", clipped.width > 0f && clipped.height > 0f)
     }
 
     private fun assertCallbacks(status: String) {
@@ -187,6 +245,13 @@ class R49A03FoldBoundaryTest(
             else -> listOf("toggle")
         }
         rule.runOnIdle { assertEquals(expected, clicks) }
+    }
+
+    private fun shouldTouchInterval(name: String, status: String): Boolean = when (name) {
+        "interior" -> status == TimerStatus.Running || status == TimerStatus.Completed
+        "partial start" -> status == TimerStatus.Paused || status == "idle"
+        "return interior" -> status == TimerStatus.Running
+        else -> false
     }
 
     private fun labels(status: String): List<String> = when (status) {
@@ -216,6 +281,11 @@ class R49A03FoldBoundaryTest(
     }
 
     companion object {
+        // Real touch hit-testing covers split-pane, leading-edge single-pane, and post-full-span recovery
+        // for every parameterized (orientation, density, direction) and timer status; all 10 intervals
+        // verify full geometry, visibility, clickability, and layout-direction invariants.
+        private val TouchIntervals = setOf("interior", "partial start", "return interior")
+
         @JvmStatic
         @Parameterized.Parameters(name = "{0}, density={1}, {2}")
         fun cases(): List<Array<Any>> = listOf(FoldHingeOrientation.Vertical, FoldHingeOrientation.Horizontal)

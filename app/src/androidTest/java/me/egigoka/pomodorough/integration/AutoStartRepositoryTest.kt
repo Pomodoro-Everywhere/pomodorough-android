@@ -2,6 +2,7 @@ package me.egigoka.pomodorough.integration
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.IOException
@@ -150,9 +151,11 @@ class AutoStartRepositoryTest {
                 wallMs = 1_767_225_600_001,
             ),
         )
-        database.timerDao().insertState(testState(user = profile))
-        operations.forEach {
-            database.timerDao().insertAutoStartOperation(PendingAutoStartOperationEntity.from(it))
+        database.withTransaction {
+            database.timerDao().insertState(testState(user = profile))
+            operations.forEach {
+                database.timerDao().insertAutoStartOperation(PendingAutoStartOperationEntity.from(it))
+            }
         }
         val service = TestRepositoryService(profile).apply {
             syncHandler = { request ->
@@ -285,9 +288,11 @@ class AutoStartRepositoryTest {
                 wallMs = 1_767_225_600_000 + index,
             )
         }
-        database.timerDao().insertState(testState(user = profile))
-        operations.forEach {
-            database.timerDao().insertAutoStartOperation(PendingAutoStartOperationEntity.from(it))
+        database.withTransaction {
+            database.timerDao().insertState(testState(user = profile))
+            operations.forEach {
+                database.timerDao().insertAutoStartOperation(PendingAutoStartOperationEntity.from(it))
+            }
         }
         var revision = 0L
         var canonical = false

@@ -123,11 +123,11 @@ class StartupPhaseTests(StartupTestCase):
         self.device.responses[INPUT_COMMAND] = fixtures.INPUT.replace("com.example.launcher/.Home", FALLBACK)
         self.assertFalse(READINESS.health_sample(session, FALLBACK))
 
-    def test_transient_then_real_home_requires_all_eighty_stable_seconds(self):
-        self.device.transition_at(40)
+    def test_transient_then_real_home_requires_all_twelve_stable_seconds(self):
+        self.device.transition_at(6)
         session = self.device.session()
         READINESS.wait_for_health(session, "HOME", True)
-        self.assertEqual(self.device.clock.now, 120)
+        self.assertEqual(self.device.clock.now, 18)
         self.assertEqual(session.deadline, 600)
         self.assertFalse(session.startup_home)
         observations = self.observations(session)
@@ -141,28 +141,28 @@ class StartupPhaseTests(StartupTestCase):
         self.assertEqual(self.device.clock.now, 600)
         self.assertEqual(session.deadline, 600)
         self.assertFalse(session.startup_home)
-        self.assertEqual([sample["healthy"] for sample in self.observations(session)], [False] * 30)
-        self.assertEqual(self.device.commands.count(PROCESS_COMMAND), 30)
+        self.assertEqual([sample["healthy"] for sample in self.observations(session)], [False] * 200)
+        self.assertEqual(self.device.commands.count(PROCESS_COMMAND), 200)
 
     def test_fallback_resets_accumulated_stability_without_extending_deadline(self):
         self.device.responses[WINDOW_COMMAND] = lambda: (
-            fallback_window() if self.device.clock.now == 60 else fixtures.window_snapshot())
+            fallback_window() if self.device.clock.now == 9 else fixtures.window_snapshot())
         self.device.responses[INPUT_COMMAND] = lambda: (
-            unfocused_input() if self.device.clock.now == 60 else fixtures.INPUT)
+            unfocused_input() if self.device.clock.now == 9 else fixtures.INPUT)
         session = self.device.session()
         READINESS.wait_for_health(session, "HOME", True)
-        self.assertEqual(self.device.clock.now, 160)
+        self.assertEqual(self.device.clock.now, 24)
         self.assertEqual(session.deadline, 600)
         self.assertEqual([sample["healthy"] for sample in self.observations(session)],
                          [True] * 3 + [False] + [True] * 5)
 
-    def test_eighty_seconds_reached_at_deadline_is_not_accepted(self):
-        self.device.transition_at(40)
-        session = self.device.session(120)
+    def test_twelve_seconds_reached_at_deadline_is_not_accepted(self):
+        self.device.transition_at(6)
+        session = self.device.session(18)
         with self.assertRaisesRegex(READINESS.HealthFailure, "absolute deadline"):
             READINESS.wait_for_health(session, "HOME", True)
-        self.assertEqual(self.device.clock.now, 120)
-        self.assertEqual(session.deadline, 120)
+        self.assertEqual(self.device.clock.now, 18)
+        self.assertEqual(session.deadline, 18)
         self.assertFalse(session.startup_home)
 
     def test_context_does_not_leak_to_application_or_nonstartup_checks(self):

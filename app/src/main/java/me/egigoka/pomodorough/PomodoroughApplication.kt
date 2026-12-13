@@ -59,13 +59,15 @@ private class ApplicationDependencyGraph(
         ignoreUnknownKeys = true
         explicitNulls = false
     }
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(35, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(45, TimeUnit.SECONDS)
-        .build()
-    private val api = PomodoroughApi(BuildConfig.API_BASE_URL, client, json)
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(35, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(45, TimeUnit.SECONDS)
+            .build()
+    }
+    private val api = PomodoroughApi.lazy(BuildConfig.API_BASE_URL, { client }, json)
     private val database = PomodoroughDatabase.create(application)
     private val irohVault = IrohSecretVault(application)
     private val workspaceCoordinator = LocalWorkspaceCoordinator()

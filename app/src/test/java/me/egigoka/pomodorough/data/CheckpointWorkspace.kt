@@ -3,6 +3,7 @@ package me.egigoka.pomodorough.data
 import android.content.Context
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.runBlocking
@@ -144,6 +145,13 @@ internal class CheckpointWorkspace(
         fun open(context: Context, name: String): PomodoroughDatabase =
             Room.databaseBuilder(context, PomodoroughDatabase::class.java, name)
                 .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
+                .addCallback(
+                    object : RoomDatabase.Callback() {
+                        override fun onOpen(db: SupportSQLiteDatabase) {
+                            db.execSQL("PRAGMA synchronous = OFF")
+                        }
+                    },
+                )
                 .allowMainThreadQueries()
                 .build()
     }
