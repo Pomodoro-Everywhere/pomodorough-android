@@ -215,16 +215,20 @@ class PendingTaskDeletionAccountTest {
         assertEquals(emptySet<String>(), workspace.markerTaskIds(AccountA.id))
     }
 
-    // F4 mutation site 3: confirm ends a window opened while the prompt was open; A keeps its marker.
+    // F4 mutation site 3: confirm ends a window that stayed open through the prompt (restored when
+    // the pre-switch settle was refused); A keeps its marker. R56-A02 blocks opening a new window
+    // while the prompt holds mutationsBlocked().
     @Test
     fun confirmingTheSwitchEndsAWindowOpenedDuringThePrompt() = runBlocking {
         val workspace = workspace(AccountA)
         val repository = workspace.startProcess()
         val task = repository.seedTask("Write report")
+        repository.requestTaskDeletion(task.id)
+        workspace.refusedDeleteTaskIds = setOf(task.id)
         workspace.service.account = AccountB
         repository.signIn(CredentialProvider)
         assertNotNull(repository.state.value.accountSwitch)
-        repository.requestTaskDeletion(task.id)
+        assertEquals(PendingTaskDeletion(task.id, task.title), repository.pendingTaskDeletion.value)
 
         repository.confirmAccountSwitch()
 

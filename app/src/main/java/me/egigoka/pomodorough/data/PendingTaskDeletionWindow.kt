@@ -123,8 +123,10 @@ internal class PendingTaskDeletionWindow(private val markers: PendingTaskDeletio
     private val shown = MutableStateFlow<PendingTaskDeletion?>(null)
     val pending: StateFlow<PendingTaskDeletion?> = shown
 
+    // R56-A02: a second window must never silently overwrite an unclosed one and orphan its marker.
     @Synchronized
     fun open(task: FocusTask, workspaceOwner: String) {
+        check(openDeletion == null) { "A pending task deletion is already open" }
         markers.write(PendingTaskDeletionMarker(task.id, workspaceOwner))
         show(OwnedTaskDeletion(task.id, task.title, workspaceOwner))
     }

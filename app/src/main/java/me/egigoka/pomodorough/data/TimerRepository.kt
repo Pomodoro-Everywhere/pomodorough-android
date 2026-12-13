@@ -2178,12 +2178,22 @@ class TimerRepository(
 
     // UX round 2: the row hides and the durable marker is written; nothing
     // leaves the workspace until the undo window ends.
+    // R56-A02: settle any prior window, verify mutations are admitted, read the current task and
+    // workspace owner, and open the new marker in one workspace-lock turn so concurrent delete
+    // taps or workspace swaps cannot orphan a marker or record one under a stale owner.
     override suspend fun requestTaskDeletion(taskId: String) {
         initialize()
-        completePendingTaskDeletion()
-        if (!::local.isInitialized) return
-        val task = tasks.firstOrNull { it.id == taskId } ?: return
+        val committed = mutationLock.withLock { requestTaskDeletionLocked(taskId) }
+        if (committed) afterLocalMutation()
+    }
+
+    // The caller holds actionMutex. Returns whether a prior pending delete was saved.
+    private suspend fun requestTaskDeletionLocked(taskId: String): Boolean {
+        val committed = finishPendingTaskDeletionLocked()
+        if (!::local.isInitialized || mutationsBlocked()) return committed
+        val task = tasks.firstOrNull { it.id == taskId } ?: return committed
         pendingTaskDeletionWindow.open(task, workspaceOwner())
+        return committed
     }
 
     override suspend fun undoTaskDeletion() = pendingTaskDeletionWindow.undo()

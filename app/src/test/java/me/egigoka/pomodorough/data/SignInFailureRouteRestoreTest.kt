@@ -297,7 +297,9 @@ class SignInFailureRouteRestoreTest {
         repository.selectTask(null)
         route.copyCurrentToAway()
 
-        endSignIn(workspace, repository, end) { repository.requestTaskDeletion(task.id) }
+        // R56-A02 blocks requestTaskDeletion during SigningIn, so the test leaves a home window
+        // open (as a tap between reloadWorkspace(Cloud) and beginSignInAttempt can) before restore.
+        endSignIn(workspace, repository, end) { repository.leaveHomeUndoWindowOpen(task) }
 
         assertRouteSettles(repository, route, ReplicationMode.IROH)
         assertNull("the window settled before the swap", repository.pendingTaskDeletion.value)
@@ -423,6 +425,11 @@ class SignInFailureRouteRestoreTest {
     // them as R54A04CredentialClearSitesTest reaches the account workspace lock.
     private fun TimerRepository.accountWorkspace(): AccountWorkspaceController =
         (privateField(this, "centralizedAccountSync") as CentralizedAccountSyncAggregate).workspace
+
+    private fun TimerRepository.leaveHomeUndoWindowOpen(task: FocusTask) {
+        (privateField(this, "pendingTaskDeletionWindow") as PendingTaskDeletionWindow)
+            .open(task, PendingTaskDeletionMarker.SignedOutWorkspaceOwner)
+    }
 
     private fun TimerRepository.leaveRevisionStreamOpen(stream: EventSource) {
         val lifecycle = privateField(privateField(this, "centralizedSyncRuntime"), "revisionLifecycle")
