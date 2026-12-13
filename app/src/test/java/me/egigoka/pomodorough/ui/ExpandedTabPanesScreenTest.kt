@@ -1,7 +1,9 @@
 package me.egigoka.pomodorough.ui
 
 import android.app.Application
+import android.view.View
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -13,6 +15,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import me.egigoka.pomodorough.R
 import me.egigoka.pomodorough.data.AppState
@@ -21,6 +26,7 @@ import me.egigoka.pomodorough.data.FocusTask
 import me.egigoka.pomodorough.data.HistoryItem
 import me.egigoka.pomodorough.data.TaskDailySummary
 import me.egigoka.pomodorough.data.TimerPhase
+import me.egigoka.pomodorough.data.TimerSettings
 import me.egigoka.pomodorough.data.TimerStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -151,6 +157,45 @@ class ExpandedTabPanesScreenTest {
         compose.onNode(timerReadout).assertExists()
     }
 
+    // R56-A01: when the IME shrinks an expanded two-pane Timer viewport below
+    // 44 dp (and all the way to 0 dp), TimerPaneHero must clamp instead of
+    // passing a negative diameter into DepartureBoard padding.
+    @Test
+    fun expandedTimerPaneSurvivesImeShrinkingViewportBelowCardPadding() {
+        val view = renderAndCaptureView()
+        val fullHeightPx = rootBounds().height.toInt()
+        val nearlyFullImePx = (fullHeightPx - with(compose.density) { 24.dp.roundToPx() }).coerceAtLeast(0)
+        dispatchImeHeight(view, nearlyFullImePx)
+        compose.onNode(hasTestTag(TimerDialTag)).assertExists()
+
+        dispatchImeHeight(view, fullHeightPx)
+        compose.onNode(hasTestTag(TimerDialTag)).assertExists()
+    }
+
+    @Test
+    fun timerPaneHeroAndOrbitDialSurviveZeroAndNegativeSizes() {
+        val heroState = TimerHeroState(
+            timer = null,
+            activeCompletionAlertTimerId = null,
+            settings = TimerSettings(),
+            longBreakProgress = 0,
+            ready = true,
+            tasks = emptyList(),
+            selectedTaskId = null,
+            mutationsEnabled = true,
+        )
+        val noOpActions = TimerHeroActions({}, {}, {}, {}, {})
+        compose.setContent {
+            PomodoroughTheme(darkTheme = false) {
+                TimerPaneHero(heroState, noOpActions, viewportHeight = 10.dp)
+                TimerPaneHero(heroState, noOpActions, viewportHeight = 0.dp)
+                TimerOrbitDial(heroState, phasePalette(TimerPhase.Focus), orbitSize = (-28).dp)
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(3, count(hasTestTag(TimerDialTag)))
+    }
+
     private fun assertOnePaneOnEveryTabWithTheDial() {
         render()
         compose.onNode(hasTestTag(TimerDialTag)).assertExists()
@@ -175,6 +220,10 @@ class ExpandedTabPanesScreenTest {
     )
 
     private fun render(history: List<HistoryItem> = emptyList()) {
+        renderAndCaptureView(history)
+    }
+
+    private fun renderAndCaptureView(history: List<HistoryItem> = emptyList()): View {
         val tasks = listOf(FocusTask("task-alpha", "Alpha"), FocusTask("task-beta", "Beta"))
         val state = AppState(
             ready = true,
@@ -183,7 +232,21 @@ class ExpandedTabPanesScreenTest {
             taskSummaries = tasks.map { TaskDailySummary(it, 0, 0L) },
             history = history,
         )
-        compose.setContent { PomodoroughTheme(darkTheme = false) { StaticPomodoroughScreen(state) } }
+        lateinit var view: View
+        compose.setContent {
+            view = LocalView.current
+            PomodoroughTheme(darkTheme = false) { StaticPomodoroughScreen(state) }
+        }
+        return view
+    }
+
+    private fun dispatchImeHeight(view: View, heightPx: Int) {
+        val insets = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, heightPx))
+            .setVisible(WindowInsetsCompat.Type.ime(), true)
+            .build()
+        compose.runOnUiThread { ViewCompat.dispatchApplyWindowInsets(view, insets) }
+        compose.waitForIdle()
     }
 
     // A short rail scrolls its destinations; the bar and the tall rail do not.

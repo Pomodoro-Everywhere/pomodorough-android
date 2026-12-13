@@ -68,6 +68,18 @@ class WindowPaneLayoutTest {
         assertEquals(150, timerPaneDialDiameter(paneWidth = 300, viewportHeight = 400, chromeHeight = 380))
     }
 
+    // R56-A01: IME or tiny panes can leave a zero, tiny, or negative viewport;
+    // the dial diameter must clamp cleanly to a non-negative pixel count.
+    @Test fun tinyZeroOrNegativeViewportClampsDialDiameterNonNegative() {
+        assertEquals(0, timerPaneDialDiameter(paneWidth = 480, viewportHeight = 0, chromeHeight = 220))
+        assertEquals(0, timerPaneDialDiameter(paneWidth = 480, viewportHeight = -20, chromeHeight = 220))
+        assertEquals(5, timerPaneDialDiameter(paneWidth = 480, viewportHeight = 10, chromeHeight = 220))
+        assertEquals(0, timerPaneDialDiameter(paneWidth = 0, viewportHeight = 660, chromeHeight = 220))
+        assertEquals(0, timerPaneDialDiameter(paneWidth = -40, viewportHeight = 660, chromeHeight = 220))
+        assertEquals(100, timerPaneDialDiameter(paneWidth = 480, viewportHeight = 100, chromeHeight = -50))
+        assertEquals(0, timerPaneDialDiameter(paneWidth = -10, viewportHeight = -20, chromeHeight = -30))
+    }
+
     @Test fun dialDigitsGrowWithADialLargerThanThePhoneMaximum() {
         assertEquals(orbitTimeFontSize(318.dp, 1f), orbitTimeFontSize(300.dp, 1f))
         assertTrue(orbitTimeFontSize(440.dp, 1f) > orbitTimeFontSize(318.dp, 1f))
