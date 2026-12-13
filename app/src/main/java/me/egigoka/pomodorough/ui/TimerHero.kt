@@ -849,6 +849,8 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
         ringSize = safeOrbitSize,
         ringStroke = OrbitStrokeWidth,
         content = TimerDialContent(
+            backdrop = { TimerDialBackdrop(readout.phase, readout.status, readout.progressState) },
+            sky = { TimerDialSky(readout.phase, readout.status, readout.progressState) },
             ring = {
                 TimerOrbitCanvas(
                     readout.progressState,
@@ -856,17 +858,8 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
                     displayedTickCount(readout.duration),
                     accent,
                     readout.phase,
+                    readout.status,
                 )
-            },
-            sky = {
-                Box(Modifier.drawWithCache {
-                    val sky = PhaseSky(size.minDimension, readout.phase)
-                    val active = readout.status == TimerStatus.Running || readout.paused
-                    onDrawBehind {
-                        val moving = active && android.animation.ValueAnimator.areAnimatorsEnabled()
-                        sky.paint(this, if (moving) readout.progressState.value else 0.5f)
-                    }
-                })
             },
             countdown = { DepartureBoard(readout.minutes, readout.seconds, readout.paused, safeOrbitSize, readout.phase) },
             phase = { TimerDialPhase(readout.phase) },
@@ -877,6 +870,43 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
             progressBarRangeInfo = ProgressBarRangeInfo(readout.progressState.value, 0f..1f)
             contentDescription = readout.description
         },
+    )
+}
+
+internal fun dialSkyProgress(
+    status: String,
+    progress: Float,
+    animatorsEnabled: Boolean = android.animation.ValueAnimator.areAnimatorsEnabled(),
+): Float {
+    val active = status == TimerStatus.Running || status == TimerStatus.Paused
+    return if (active && animatorsEnabled) progress else 0.5f
+}
+
+@Composable
+private fun TimerDialBackdrop(phase: String, status: String, progressState: State<Float>) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val landscape = AlpineDial(size.minDimension, phase)
+                onDrawBehind {
+                    landscape.paint(this, dialSkyProgress(status, progressState.value))
+                }
+            },
+    )
+}
+
+@Composable
+private fun TimerDialSky(phase: String, status: String, progressState: State<Float>) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val sky = PhaseSky(size.minDimension, phase)
+                onDrawBehind {
+                    sky.paint(this, dialSkyProgress(status, progressState.value))
+                }
+            },
     )
 }
 
@@ -916,6 +946,7 @@ private fun TimerOrbitCanvas(
     tickCount: Int,
     accent: Color,
     phase: String,
+    status: String,
 ) {
     val animatedProgress = animateFloatAsState(
         targetValue = progressState.value,
@@ -926,24 +957,22 @@ private fun TimerOrbitCanvas(
         Modifier
             .fillMaxSize()
             .drawWithCache {
-                val landscape = AlpineDial(size.minDimension, phase)
                 val strokeWidth = size.minDimension * 0.023f
                 val inset = strokeWidth / 2
                 val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
                 val arcStroke = Stroke(strokeWidth, cap = StrokeCap.Round)
                 val trackColor = Color(0xFF344969)
-                val tickColor = (if (phase == TimerPhase.Focus) Midnight else Cloud).copy(alpha = 0.72f)
                 val tickStroke = size.minDimension * 0.004f
                 val dotRadius = strokeWidth * 0.45f
                 val center = Offset(size.width / 2, size.height / 2)
                 val radius = (size.minDimension - strokeWidth) / 2
                 val ticks = buildOrbitTicks(tickCount, size, strokeWidth * 2, radius * 0.07f, radius * 0.035f)
                 onDrawBehind {
-                    landscape.paint(this)
                     val progress = animatedProgress.value
+                    val skyProgress = dialSkyProgress(status, progressState.value)
                     drawOrbitArc(trackColor, 360f, inset, arcSize, arcStroke)
                     drawOrbitArc(accent, 360f * progress, inset, arcSize, arcStroke)
-                    drawOrbitTicks(ticks, tickColor, tickStroke)
+                    drawOrbitTicks(ticks, phase, skyProgress, tickStroke)
                     if (progress > 0f) {
                         val angle = (360f * progress - 90f) * (PI.toFloat() / 180f)
                         drawCircle(
@@ -957,7 +986,12 @@ private fun TimerOrbitCanvas(
     )
 }
 
-private class OrbitTickLine(val start: Offset, val end: Offset)
+private class OrbitTickLine(
+    val start: Offset,
+    val end: Offset,
+    val xFraction: Float,
+    val yFraction: Float,
+)
 
 private fun buildOrbitTicks(
     tickCount: Int,
@@ -967,13 +1001,17 @@ private fun buildOrbitTicks(
     minorLength: Float,
 ): List<OrbitTickLine> {
     val total = maxOf(1, tickCount)
+    val diameter = size.minDimension.coerceAtLeast(1f)
     val outer = size.minDimension / 2 - strokeWidth
     val center = Offset(size.width / 2, size.height / 2)
     return List(total) { index ->
         val angle = index * 2 * PI / total - PI / 2
         val inner = outer - if (index % 5 == 0) majorLength else minorLength
         val direction = Offset(cos(angle).toFloat(), sin(angle).toFloat())
-        OrbitTickLine(center + direction * inner, center + direction * outer)
+        val start = center + direction * inner
+        val end = center + direction * outer
+        val mid = (start + end) * 0.5f
+        OrbitTickLine(start, end, mid.x / diameter, mid.y / diameter)
     }
 }
 
@@ -995,10 +1033,15 @@ private fun DrawScope.drawOrbitArc(
     )
 }
 
-private fun DrawScope.drawOrbitTicks(ticks: List<OrbitTickLine>, color: Color, strokeWidth: Float) {
+private fun DrawScope.drawOrbitTicks(
+    ticks: List<OrbitTickLine>,
+    phase: String,
+    skyProgress: Float,
+    strokeWidth: Float,
+) {
     for (tick in ticks) {
         drawLine(
-            color = color,
+            color = dialTickColor(phase, tick.xFraction, tick.yFraction, skyProgress),
             start = tick.start,
             end = tick.end,
             strokeWidth = strokeWidth,

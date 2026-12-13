@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -16,6 +17,65 @@ import kotlin.math.pow
 
 internal val Midnight = Color(0xFF0C1B39)
 
+private const val TickAlpha = 0.90f
+private const val DarkSkyLuminanceThreshold = 0.16
+
+private val FocusSkyStops = listOf(
+    0f to Color(0xFF369FEF),
+    0.42f to Color(0xFFA3E2FF),
+    0.77f to Color(0xFFFFF5CD),
+)
+
+private val FocusSunsetStops = listOf(
+    0f to Color(0xFF162554),
+    0.18f to Color(0xFF54558B),
+    0.31f to Color(0xFFFFADA2),
+    0.48f to Color(0xFFFFD4A8),
+    0.54f to Color(0x00FFD4A8),
+)
+
+internal fun focusVisibility(phase: String, progress: Float): Float =
+    if (phase == TimerPhase.Focus) ((0.88f - progress) / 0.16f).coerceIn(0f, 1f) else 1f
+
+internal fun focusSunsetAlpha(phase: String, progress: Float): Float =
+    if (phase == TimerPhase.Focus) 1f - focusVisibility(phase, progress) else 0f
+
+internal fun dialTickColor(phase: String, xFraction: Float, yFraction: Float, progress: Float): Color {
+    if (phase != TimerPhase.Focus) return Cloud.copy(alpha = TickAlpha)
+    val onDarkMountains = yFraction >= 0.65f || (xFraction > 0.5f && yFraction >= 0.62f)
+    if (onDarkMountains) return Cloud.copy(alpha = TickAlpha)
+    val skyColor = focusSkyColorAt(yFraction, focusSunsetAlpha(phase, progress))
+    val base = if (relativeLuminance(skyColor) < DarkSkyLuminanceThreshold) Cloud else Midnight
+    return base.copy(alpha = TickAlpha)
+}
+
+internal fun focusSkyColorAt(yFraction: Float, sunsetAlpha: Float): Color {
+    val day = sampleVerticalGradient(FocusSkyStops, yFraction)
+    if (sunsetAlpha <= 0f) return day
+    val sunset = sampleVerticalGradient(FocusSunsetStops, yFraction)
+    return sunset.copy(alpha = sunset.alpha * sunsetAlpha).compositeOver(day)
+}
+
+private fun sampleVerticalGradient(stops: List<Pair<Float, Color>>, fraction: Float): Color {
+    if (fraction <= stops.first().first) return stops.first().second
+    if (fraction >= stops.last().first) return stops.last().second
+    for (index in 0 until stops.lastIndex) {
+        val (startPos, startColor) = stops[index]
+        val (endPos, endColor) = stops[index + 1]
+        if (fraction <= endPos) {
+            return lerpSrgb(startColor, endColor, (fraction - startPos) / (endPos - startPos))
+        }
+    }
+    return stops.last().second
+}
+
+private fun lerpSrgb(start: Color, end: Color, fraction: Float): Color = Color(
+    red = start.red + (end.red - start.red) * fraction,
+    green = start.green + (end.green - start.green) * fraction,
+    blue = start.blue + (end.blue - start.blue) * fraction,
+    alpha = start.alpha + (end.alpha - start.alpha) * fraction,
+)
+
 // Cache the landscape with the dial geometry. The sky symbol and arc follow the same clock.
 internal class AlpineDial(diameter: Float, private val phase: String) {
     private val unit = diameter / 100f
@@ -26,12 +86,11 @@ internal class AlpineDial(diameter: Float, private val phase: String) {
     }
     private val focus = phase == TimerPhase.Focus
     private val sky = if (focus) {
-        Brush.verticalGradient(
-            0f to Color(0xFF369FEF), 0.42f to Color(0xFFA3E2FF), 0.77f to Color(0xFFFFF5CD),
-        )
+        Brush.verticalGradient(*FocusSkyStops.toTypedArray())
     } else {
         Brush.verticalGradient(listOf(Midnight, Color(0xFF142C5C), horizon))
     }
+    private val sunset = Brush.verticalGradient(*FocusSunsetStops.toTypedArray())
     private val rim = Path().apply {
         addOval(androidx.compose.ui.geometry.Rect(0f, 0f, diameter, diameter))
     }
@@ -69,9 +128,11 @@ internal class AlpineDial(diameter: Float, private val phase: String) {
         close()
     }
 
-    fun paint(scope: DrawScope) = with(scope) {
+    fun paint(scope: DrawScope, progress: Float = 0.5f) = with(scope) {
+        val sunsetAlpha = focusSunsetAlpha(phase, progress)
         clipPath(rim) {
             drawRect(sky)
+            if (sunsetAlpha > 0f) drawRect(sunset, alpha = sunsetAlpha)
             drawPath(distant, if (focus) Color(0xFF6798B7) else Color(0xFF30496A))
             drawPath(ice, snow)
             drawPath(summit, snow)
@@ -98,10 +159,6 @@ internal class PhaseSky(diameter: Float, private val phase: String) {
         val stroke = diameter * 0.023f
         addOval(androidx.compose.ui.geometry.Rect(stroke, stroke, diameter - stroke, diameter - stroke))
     }
-    private val sunset = Brush.verticalGradient(
-        0f to Color(0xFF162554), 0.18f to Color(0xFF54558B), 0.31f to Color(0xFFFFADA2),
-        0.48f to Color(0xFFFFD4A8), 0.54f to Color(0x00FFD4A8),
-    )
     private val westCloud = Path().apply {
         moveTo(7f * unit, 29f * unit)
         quadraticTo(8f * unit, 26f * unit, 13f * unit, 26f * unit)
@@ -134,12 +191,11 @@ internal class PhaseSky(diameter: Float, private val phase: String) {
         val dx = 16f * position
         val dy = 4f * position * position - 2f
         val focus = phase == TimerPhase.Focus
-        val visibility = if (focus) ((0.88f - progress) / 0.16f).coerceIn(0f, 1f) else 1f
+        val visibility = focusVisibility(phase, progress)
         val night = if (focus) ((progress - 0.88f) / 0.12f).coerceIn(0f, 1f) else 1f - 0.45f * position * position
         val glow = if (focus) 0.28f + 0.32f * progress else 0.22f + 0.14f * night
         clipPath(rim) {
             if (focus) {
-                drawRect(sunset, alpha = 1f - visibility)
                 drawPath(westCloud, Color.White, alpha = 0.85f * visibility)
                 drawPath(eastCloud, Color.White, alpha = 0.70f * visibility)
             }
