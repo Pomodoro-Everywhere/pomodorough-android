@@ -42,6 +42,7 @@ object SentryScrubber {
     const val MAX_ID_VISIBLE_PREFIX = 4
     const val MAX_ID_VISIBLE_SUFFIX = 2
     const val MIN_ID_LENGTH_TO_TRUNCATE = 20
+    private const val MIN_OPAQUE_ID_DIGITS = 2
     // R54-L03: matches desktop `_SCRUB_DEPTH_LIMIT`. A cyclic or very deep
     // value would overflow the stack or multiply work, and the SDK drops an
     // event whose beforeSend throws, so such values are redacted instead.
@@ -262,9 +263,25 @@ object SentryScrubber {
         return event
     }
 
+    // Require at least two ASCII digits before truncating a long token so
+    // Kotlin/Java class, file, function, package, and exception symbols
+    // (>= 20 alphabetic/underscore/hyphen characters) survive stacktraces
+    // intact while UUIDs, hex/base32/base64 IDs, and endpoint tokens truncate.
     private fun truncateLongIds(value: String): String = longId.replace(value) { match ->
         val id = match.value
-        if (id.startsWith("[REDACTED")) id else shortenId(id)
+        if (id.startsWith("[REDACTED") || !isOpaqueLongId(id)) id else shortenId(id)
+    }
+
+    private fun isOpaqueLongId(id: String): Boolean {
+        if (id.length < MIN_ID_LENGTH_TO_TRUNCATE) return false
+        var digits = 0
+        for (char in id) {
+            if (char in '0'..'9') {
+                digits += 1
+                if (digits >= MIN_OPAQUE_ID_DIGITS) return true
+            }
+        }
+        return false
     }
 
     private fun shortenId(id: String): String {
