@@ -196,6 +196,13 @@ class TimerPrimaryControlVisibleTest {
     }
 
     @Test
+    fun smallPortraitRunningTimerKeepsTheRingAtDefaultTextSize() {
+        render(fontScale = 1f, timer = timer(TimerStatus.Running), systemBars = DeviceSystemBars)
+        val dial = dialSize()
+        assertTrue("dial is ${dial.width} x ${dial.height} px, not a ring", dial.width == dial.height)
+    }
+
+    @Test
     @Config(qualifiers = RegularPortrait)
     fun regularPortraitLargestTextKeepsTheRing() {
         render(fontScale = 2f, systemBars = DeviceSystemBars)
