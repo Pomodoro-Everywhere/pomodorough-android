@@ -73,12 +73,21 @@ private val freeTexts: Map<String, FreeText> = linkedMapOf(
     // A declined JSON key is retried one character later, so a key that
     // follows a value with no separator is still read.
     "json_value_then_key" to FreeText("{\"a\":\"token\":\"$CANARY\"}", "{\"a\":\"token\":\"$TOKEN\"}", CANARY),
-    // Android only: a canonical secret key that a later rule rewrites
-    // redacts its parameter and the value the value rule would take, even
-    // past `#`. Desktop keeps the key: `cb?sync_worker_session_sid=[Filtered]`.
-    "long_secret_key_fragment" to FreeText("cb?sync_worker_session_sid=one#$CANARY", "cb?$REDACTED", CANARY),
+    // Pure alphabetic/underscore secret keys >= 20 chars are not opaque IDs,
+    // so they keep the key name while still redacting the value past `#`,
+    // matching desktop (`cb?sync_worker_session_sid=[Filtered]`).
+    "long_secret_key_fragment" to FreeText(
+        "cb?sync_worker_session_sid=one#$CANARY", "cb?sync_worker_session_sid=$TOKEN", CANARY,
+    ),
     "long_secret_key_bearer" to FreeText(
-        "cb?sync_worker_session_sid=one#Bearer $CANARY", "cb?$REDACTED", CANARY,
+        "cb?sync_worker_session_sid=one#Bearer $CANARY", "cb?sync_worker_session_sid=$TOKEN", CANARY,
+    ),
+    // Android only: a canonical secret key that a later rule rewrites (here,
+    // an opaque long ID with digits) redacts its parameter and the value the
+    // value rule would take, even past `#`.
+    "opaque_secret_key_fragment" to FreeText("cb?sync_worker_0123_session_sid=one#$CANARY", "cb?$REDACTED", CANARY),
+    "opaque_secret_key_bearer" to FreeText(
+        "cb?sync_worker_0123_session_sid=one#Bearer $CANARY", "cb?$REDACTED", CANARY,
     ),
     // Android only: a key outside the canonical charset redacts only up to
     // the next separator, and later rules read the rest. Desktop redacts to
