@@ -3,6 +3,7 @@ package me.egigoka.pomodorough.ui
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -11,6 +12,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -119,6 +124,89 @@ class R56A03LongBreakProgressDayKeyTest {
     }
 
     @Test
+    fun timeChangedBroadcastRefreshesIdleLongBreakProgressWithoutStateChange() {
+        val history = completedFocusHistory("2026-06-01T10:00:00Z", "2026-06-01T11:00:00Z")
+        val state = readyState(history)
+        var now = Instant.parse("2026-06-01T23:59:30Z")
+        lateinit var context: Context
+
+        compose.setContent {
+            context = LocalContext.current
+            PomodoroughTheme(darkTheme = false) {
+                val hero = rememberTimerHeroState(state, true, now = { now }, zoneId = { ZoneOffset.UTC })
+                LongBreakProgress(hero.longBreakProgress, Ink)
+            }
+        }
+        compose.onNodeWithContentDescription("Pomodoro progress: 2 of 4 today").assertIsDisplayed()
+
+        now = Instant.parse("2026-06-02T00:00:30Z")
+        sendBroadcast(context, Intent.ACTION_TIME_CHANGED)
+
+        compose.onNodeWithContentDescription("Pomodoro progress: 0 of 4 today").assertIsDisplayed()
+    }
+
+    @Test
+    fun lifecycleOnStartAfterMidnightRefreshesIdleLongBreakProgressWithoutBroadcast() {
+        val history = completedFocusHistory("2026-06-01T10:00:00Z", "2026-06-01T11:00:00Z")
+        val state = readyState(history)
+        val lifecycleOwner = TestLifecycleOwner()
+        var now = Instant.parse("2026-06-01T23:59:30Z")
+        var observed: TimerHeroState? = null
+
+        compose.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides lifecycleOwner) {
+                PomodoroughTheme(darkTheme = false) {
+                    val hero = rememberTimerHeroState(state, true, now = { now }, zoneId = { ZoneOffset.UTC })
+                    observed = hero
+                    LongBreakProgress(hero.longBreakProgress, Ink)
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Pomodoro progress: 2 of 4 today").assertIsDisplayed()
+        assertEquals(2, observed?.longBreakProgress)
+
+        dispatchLifecycleEvent(lifecycleOwner, Lifecycle.Event.ON_STOP)
+        now = Instant.parse("2026-06-02T00:00:30Z")
+        compose.waitForIdle()
+        assertEquals(2, observed?.longBreakProgress)
+
+        dispatchLifecycleEvent(lifecycleOwner, Lifecycle.Event.ON_START)
+        compose.onNodeWithContentDescription("Pomodoro progress: 0 of 4 today").assertIsDisplayed()
+        assertEquals(0, observed?.longBreakProgress)
+    }
+
+    @Test
+    fun lifecycleOnStartAfterZoneChangeRefreshesIdleLongBreakProgressWithoutBroadcast() {
+        val history = completedFocusHistory("2026-06-01T01:00:00Z", "2026-06-01T02:00:00Z")
+        val state = readyState(history)
+        val lifecycleOwner = TestLifecycleOwner()
+        val fixedNow = Instant.parse("2026-06-01T12:00:00Z")
+        var zone: ZoneId = ZoneOffset.UTC
+        var observed: TimerHeroState? = null
+
+        compose.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides lifecycleOwner) {
+                PomodoroughTheme(darkTheme = false) {
+                    val hero = rememberTimerHeroState(state, true, now = { fixedNow }, zoneId = { zone })
+                    observed = hero
+                    LongBreakProgress(hero.longBreakProgress, Ink)
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Pomodoro progress: 2 of 4 today").assertIsDisplayed()
+        assertEquals(2, observed?.longBreakProgress)
+
+        dispatchLifecycleEvent(lifecycleOwner, Lifecycle.Event.ON_STOP)
+        zone = ZoneId.of("America/Los_Angeles")
+        compose.waitForIdle()
+        assertEquals(2, observed?.longBreakProgress)
+
+        dispatchLifecycleEvent(lifecycleOwner, Lifecycle.Event.ON_START)
+        compose.onNodeWithContentDescription("Pomodoro progress: 0 of 4 today").assertIsDisplayed()
+        assertEquals(0, observed?.longBreakProgress)
+    }
+
+    @Test
     fun timezoneChangedBroadcastRefreshesIdlePortraitTimerScreenWithoutStateChange() {
         val (firstZone, secondZone, history) = sameDateZoneShiftFixture(Instant.now())
         TimeZone.setDefault(TimeZone.getTimeZone(firstZone))
@@ -167,6 +255,25 @@ class R56A03LongBreakProgressDayKeyTest {
             shadowOf(context.mainLooper).idle()
         }
         compose.waitForIdle()
+    }
+
+    private fun dispatchLifecycleEvent(owner: TestLifecycleOwner, event: Lifecycle.Event) {
+        compose.runOnUiThread { owner.handleLifecycleEvent(event) }
+        compose.waitForIdle()
+    }
+
+    private class TestLifecycleOwner(
+        initialState: Lifecycle.State = Lifecycle.State.STARTED,
+    ) : LifecycleOwner {
+        private val registry = LifecycleRegistry(this).apply {
+            currentState = initialState
+        }
+
+        override val lifecycle: Lifecycle get() = registry
+
+        fun handleLifecycleEvent(event: Lifecycle.Event) {
+            registry.handleLifecycleEvent(event)
+        }
     }
 
     // Picks two GMT offsets where `now` sits well inside the same local date in both zones,
