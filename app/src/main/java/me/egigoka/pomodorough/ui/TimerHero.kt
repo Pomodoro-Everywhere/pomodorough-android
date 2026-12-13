@@ -266,7 +266,10 @@ private fun PortraitTimerHero(
         LongBreakProgress(state.longBreakProgress, textColor)
         Spacer(Modifier.height(6.dp))
         TaskSelector(state.taskSelectorState, actions.onSelectTask)
-        TimerOutcome(state.timer?.status, textColor)
+        if (timerOutcomeMessage(state.timer?.status) != null) {
+            Spacer(Modifier.height(8.dp))
+            TimerOutcome(state.timer?.status, textColor)
+        }
     }
 }
 
@@ -847,7 +850,7 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
     }
     TimerDialLayout(
         ringSize = safeOrbitSize,
-        ringStroke = OrbitStrokeWidth,
+        ringStroke = orbitRingClearInset(safeOrbitSize),
         content = TimerDialContent(
             backdrop = { TimerDialBackdrop(readout.phase, readout.status, readout.progressState) },
             sky = { TimerDialSky(readout.phase, readout.status, readout.progressState) },
@@ -862,7 +865,7 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
                 )
             },
             countdown = { DepartureBoard(readout.minutes, readout.seconds, readout.paused, safeOrbitSize, readout.phase) },
-            phase = { TimerDialPhase(readout.phase) },
+            phase = { TimerDialPhase(readout.phase, safeOrbitSize) },
             statusChip = { TimerDialStatusChip(readout.status, readout.duration, readout.phase) },
             progressBar = { StackedDialProgress(readout.progressState, readout.animationLabel, palette) },
         ),
@@ -916,9 +919,28 @@ internal const val TimerDialTag = "timer_dial"
 // also the size at which the countdown digits have their base size.
 private val PhoneOrbitMaxSize = 318.dp
 
-private val OrbitStrokeWidth = 18.dp
+private const val OrbitArcStrokeRatio = 0.023f
+private const val OrbitTickStrokeRatio = 0.004f
+private const val OrbitMajorTickRatio = 0.07f
+private const val OrbitMinorTickRatio = 0.035f
 
-private val DepartureBoardShape = RoundedCornerShape(12.dp)
+private val StackedProgressHeight = 9.dp
+
+internal val DialLabelShape = RoundedCornerShape(12.dp)
+
+// Radial distance from the dial rim to the inner tips of the major ticks,
+// derived proportionally from the dial diameter so arc and ticks stay clear.
+internal fun orbitRingClearInset(ringDiameter: Float): Float {
+    if (ringDiameter <= 0f) return 0f
+    val arcStroke = ringDiameter * OrbitArcStrokeRatio
+    val arcRadius = (ringDiameter - arcStroke) / 2f
+    val tickOuterInset = arcStroke * 2f
+    val majorTickLength = arcRadius * OrbitMajorTickRatio
+    val tickCapHalf = ringDiameter * OrbitTickStrokeRatio / 2f
+    return tickOuterInset + majorTickLength + tickCapHalf
+}
+
+internal fun orbitRingClearInset(ringDiameter: Dp): Dp = orbitRingClearInset(ringDiameter.value).dp
 
 @Composable
 private fun StackedDialProgress(
@@ -933,7 +955,7 @@ private fun StackedDialProgress(
     )
     HorizontalProgressTrack(
         progressState = animatedProgress,
-        height = OrbitStrokeWidth / 2,
+        height = StackedProgressHeight,
         trackColor = palette.onContainer.copy(alpha = 0.12f),
         fillColor = palette.accent,
     )
@@ -957,16 +979,18 @@ private fun TimerOrbitCanvas(
         Modifier
             .fillMaxSize()
             .drawWithCache {
-                val strokeWidth = size.minDimension * 0.023f
+                val strokeWidth = size.minDimension * OrbitArcStrokeRatio
                 val inset = strokeWidth / 2
                 val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
                 val arcStroke = Stroke(strokeWidth, cap = StrokeCap.Round)
                 val trackColor = Color(0xFF344969)
-                val tickStroke = size.minDimension * 0.004f
+                val tickStroke = size.minDimension * OrbitTickStrokeRatio
                 val dotRadius = strokeWidth * 0.45f
                 val center = Offset(size.width / 2, size.height / 2)
                 val radius = (size.minDimension - strokeWidth) / 2
-                val ticks = buildOrbitTicks(tickCount, size, strokeWidth * 2, radius * 0.07f, radius * 0.035f)
+                val ticks = buildOrbitTicks(
+                    tickCount, size, strokeWidth * 2, radius * OrbitMajorTickRatio, radius * OrbitMinorTickRatio,
+                )
                 onDrawBehind {
                     val progress = animatedProgress.value
                     val skyProgress = dialSkyProgress(status, progressState.value)
@@ -1065,7 +1089,7 @@ private fun DepartureBoard(minutes: Long, seconds: Long, paused: Boolean, orbitS
     Text(
         text = timerTimeText(minutes, seconds, paused, digits),
         modifier = Modifier
-            .background(dialBackdrop(phase), DepartureBoardShape)
+            .background(dialBackdrop(phase), DialLabelShape)
             .padding(horizontal = safeOrbitSize * 0.035f, vertical = safeOrbitSize * 0.01f),
         color = digits,
         fontFamily = FontFamily.Monospace,
@@ -1079,10 +1103,13 @@ private fun DepartureBoard(minutes: Long, seconds: Long, paused: Boolean, orbitS
 }
 
 @Composable
-private fun TimerDialPhase(phase: String) {
+internal fun TimerDialPhase(phase: String, orbitSize: Dp) {
+    val safeOrbitSize = orbitSize.coerceAtLeast(0.dp)
     Text(
         text = phaseLabel(phase),
-        modifier = Modifier.background(dialBackdrop(phase), RoundedCornerShape(12)),
+        modifier = Modifier
+            .background(dialBackdrop(phase), DialLabelShape)
+            .padding(horizontal = safeOrbitSize * 0.035f, vertical = safeOrbitSize * 0.01f),
         color = dialLabelColor(phase),
         style = MaterialTheme.typography.titleLarge,
     )

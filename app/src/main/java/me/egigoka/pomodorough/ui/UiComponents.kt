@@ -451,14 +451,16 @@ private fun cloudNeedsAttention(state: AppState): Boolean = when {
     else -> state.authStatus == AuthStatus.Loading || state.authStatus == AuthStatus.SigningIn
 }
 
+internal fun timerOutcomeMessage(status: String?): Int? = when (status) {
+    TimerStatus.Completed -> R.string.session_complete
+    TimerStatus.Cancelled -> R.string.start_again_when_ready
+    TimerStatus.Superseded -> R.string.synced_with_your_other_device
+    else -> null
+}
+
 @Composable
 internal fun TimerOutcome(status: String?, color: Color) {
-    val message = when (status) {
-        TimerStatus.Completed -> R.string.session_complete
-        TimerStatus.Cancelled -> R.string.start_again_when_ready
-        TimerStatus.Superseded -> R.string.synced_with_your_other_device
-        else -> return
-    }
+    val message = timerOutcomeMessage(status) ?: return
     Text(
         stringResource(message),
         Modifier.fillMaxWidth(),
