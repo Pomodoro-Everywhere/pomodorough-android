@@ -1,6 +1,7 @@
 package me.egigoka.pomodorough.data
 
 import android.app.Application
+import android.content.Context
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -13,6 +14,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.withTimeout
+import me.egigoka.pomodorough.data.CommitCancellation.AfterCommitReturned
+import me.egigoka.pomodorough.data.CommitCancellation.BetweenCommitAndInstall
 import me.egigoka.pomodorough.data.PendingDeletionWorkspace.CredentialProvider
 import me.egigoka.pomodorough.data.PendingTaskDeletionMarker.Companion.SignedOutWorkspaceOwner
 import me.egigoka.pomodorough.data.iroh.IrohConflictEvidence
@@ -43,9 +46,13 @@ class R56A02TaskDeleteRaceTest {
     @get:Rule val mainDispatcher = MainDispatcherRule(UnconfinedTestDispatcher())
 
     private val workspaces = mutableListOf<PendingDeletionWorkspace>()
+    private val cancelledWorkspaces = mutableListOf<CancelledTapWorkspace>()
 
     @After
-    fun tearDown() = workspaces.forEach(PendingDeletionWorkspace::close)
+    fun tearDown() {
+        workspaces.forEach(PendingDeletionWorkspace::close)
+        cancelledWorkspaces.forEach(CancelledTapWorkspace::close)
+    }
 
     @Test
     fun concurrentDeleteRequestsCommitFirstTaskAndLeaveOnlySecondMarker() = runBlocking {
@@ -266,6 +273,76 @@ class R56A02TaskDeleteRaceTest {
         assertFalse(repository.state.value.tasks.any { it.id in workspace.markerTaskIds(SignedOutWorkspaceOwner) })
     }
 
+    @Test
+    fun cancelledRequestDeletionBetweenPriorCommitAndInstallDoesNotOpenSecondMarker() =
+        assertCancelledRequestDeletionSettlesFirstWithoutOpeningSecond(BetweenCommitAndInstall)
+
+    @Test
+    fun cancelledRequestDeletionAfterPriorCommitReturnedDoesNotOpenSecondMarker() =
+        assertCancelledRequestDeletionSettlesFirstWithoutOpeningSecond(AfterCommitReturned)
+
+    @Test
+    fun cancelledRequestDeletionBeforeCommitRestoresPriorWindowWithoutOrphaning() = runBlocking {
+        val tapWorkspace = cancelledWorkspace(TapMode.Iroh)
+        val repository = tapWorkspace.start("Write report", "Read mail")
+        val taskA = repository.state.value.tasks.first { it.title == "Write report" }
+        val taskB = repository.state.value.tasks.first { it.title == "Read mail" }
+        repository.requestTaskDeletion(taskA.id)
+        tapWorkspace.room.captures.set(0)
+
+        with(tapWorkspace) { cancelBeforeCommit { repository.requestTaskDeletion(taskB.id) } }
+
+        assertEquals(setOf(taskA, taskB), repository.state.value.tasks.toSet())
+        assertNull(repository.state.value.notice)
+        assertEquals(PendingTaskDeletion(taskA.id, taskA.title), repository.pendingTaskDeletion.value)
+        assertEquals(setOf(taskA.id), tapWorkspace.markerTaskIds(SignedOutWorkspaceOwner))
+        assertEquals(0, tapWorkspace.followUps(expected = 0))
+
+        repository.requestTaskDeletion(taskB.id)
+        assertEquals(listOf(taskB), repository.state.value.tasks)
+        assertEquals(PendingTaskDeletion(taskB.id, taskB.title), repository.pendingTaskDeletion.value)
+        assertEquals(setOf(taskB.id), tapWorkspace.markerTaskIds(SignedOutWorkspaceOwner))
+    }
+
+    @Test
+    fun cancelledCompletePendingTaskDeletionBeforeCommitRestoresWindowForUndo(): Unit = runBlocking {
+        val tapWorkspace = cancelledWorkspace(TapMode.Local)
+        val repository = tapWorkspace.start("Write report", "Read mail")
+        val taskA = repository.state.value.tasks.first { it.title == "Write report" }
+        val taskB = repository.state.value.tasks.first { it.title == "Read mail" }
+        repository.requestTaskDeletion(taskA.id)
+
+        with(tapWorkspace) { cancelBeforeCommit { repository.completePendingTaskDeletion() } }
+
+        assertEquals(setOf(taskA, taskB), repository.state.value.tasks.toSet())
+        assertNull(repository.state.value.notice)
+        assertEquals(PendingTaskDeletion(taskA.id, taskA.title), repository.pendingTaskDeletion.value)
+        assertEquals(setOf(taskA.id), tapWorkspace.markerTaskIds(SignedOutWorkspaceOwner))
+
+        repository.undoTaskDeletion()
+        assertNull(repository.pendingTaskDeletion.value)
+        assertEquals(emptySet<String>(), tapWorkspace.markerTaskIds(SignedOutWorkspaceOwner))
+        tapWorkspace.assertMemoryMatchesStorage { error("local workspace restarts offline") }
+    }
+
+    private fun assertCancelledRequestDeletionSettlesFirstWithoutOpeningSecond(step: CommitCancellation): Unit =
+        runBlocking {
+            val tapWorkspace = cancelledWorkspace(TapMode.Iroh)
+            val repository = tapWorkspace.start("Write report", "Read mail")
+            val taskA = repository.state.value.tasks.first { it.title == "Write report" }
+            val taskB = repository.state.value.tasks.first { it.title == "Read mail" }
+            repository.requestTaskDeletion(taskA.id)
+            tapWorkspace.room.captures.set(0)
+
+            with(tapWorkspace) { cancelAtCommit(step) { repository.requestTaskDeletion(taskB.id) } }
+
+            assertEquals(listOf(taskB), repository.state.value.tasks)
+            assertNull(repository.pendingTaskDeletion.value)
+            assertEquals(emptySet<String>(), tapWorkspace.markerTaskIds(SignedOutWorkspaceOwner))
+            assertEquals(1, tapWorkspace.followUps(expected = 1))
+            tapWorkspace.assertMemoryMatchesStorage { error("a room workspace restarts offline") }
+        }
+
     private suspend fun CoroutineScope.burstBehindBusyLock(
         workspace: PendingDeletionWorkspace,
         vararg actions: suspend () -> Unit,
@@ -285,6 +362,13 @@ class R56A02TaskDeleteRaceTest {
     }
 
     private fun workspace(account: User? = null) = PendingDeletionWorkspace(account).also(workspaces::add)
+
+    private fun cancelledWorkspace(mode: TapMode) = CancelledTapWorkspace(mode).also(cancelledWorkspaces::add)
+
+    private fun CancelledTapWorkspace.markerTaskIds(owner: String): Set<String> =
+        PendingTaskDeletionMarkerStore(
+            workspace.context.getSharedPreferences(PendingTaskDeletionMarkerStore.PreferencesName, Context.MODE_PRIVATE),
+        ).read(owner)
 
     private companion object {
         val AccountA = User("account-a", "a@example.test", "A", "")

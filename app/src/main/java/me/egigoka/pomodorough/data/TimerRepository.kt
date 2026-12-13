@@ -2190,6 +2190,9 @@ class TimerRepository(
     // The caller holds actionMutex. Returns whether a prior pending delete was saved.
     private suspend fun requestTaskDeletionLocked(taskId: String): Boolean {
         val committed = finishPendingTaskDeletionLocked()
+        // If cancelled while settling the prior window inside NonCancellable, do not open a new
+        // durable marker; LocalMutationLock hands off follow-up for the already-committed delete.
+        currentCoroutineContext().ensureActive()
         if (!::local.isInitialized || mutationsBlocked()) return committed
         val task = tasks.firstOrNull { it.id == taskId } ?: return committed
         pendingTaskDeletionWindow.open(task, workspaceOwner())
@@ -2216,7 +2219,14 @@ class TimerRepository(
         val deletion = pendingTaskDeletionWindow.take() ?: return false
         // An owner that left keeps its marker until it signs in again.
         if (deletion.workspaceOwner != currentWorkspaceOwner()) return false
-        return finishMarkedDeletionLocked(deletion.marker, deletion.title, admitted = !mutationsBlocked())
+        return try {
+            finishMarkedDeletionLocked(deletion.marker, deletion.title, admitted = !mutationsBlocked())
+        } catch (cancellation: CancellationException) {
+            // Cancellation only escapes before commitAndInstall enters NonCancellable; restore the
+            // open window so the durable marker is never orphaned on disk.
+            pendingTaskDeletionWindow.restore(deletion)
+            throw cancellation
+        }
     }
 
     /**
