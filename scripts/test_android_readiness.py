@@ -178,6 +178,15 @@ def focus_handoff_input() -> str:
     return snapshot.replace("      WaitQueue: <empty>\n", "      WaitQueue: length=1\n" + event)
 
 
+# Hosted run 49261473202, boot-nipk6wub/038.stdout. API 36 omits empty queues.
+API36_FOCUS_QUEUE = ("      WaitQueue: length=1\n"
+                     "          FocusEvent(hasFocus=true), seq=3, targetFlags=0x0, age=6ms, wait=5ms\n")
+
+
+def api36_focus_handoff_input() -> str:
+    return input_snapshot("36").replace("  RecentQueue:", API36_FOCUS_QUEUE + "  RecentQueue:")
+
+
 PROCESSES = """ACTIVITY MANAGER RUNNING PROCESSES (dumpsys activity processes)
   All known processes:
   *APP* UID 10101 ProcessRecord{aa 1201:com.example.launcher/u0a101}
@@ -579,6 +588,30 @@ class DumpGrammarTests(unittest.TestCase):
     def test_api35_bounded_current_home_focus_handoff_is_supported(self):
         snapshot = focus_handoff_input()
         self.assertEqual(READINESS.input_focus(snapshot, HOME), ("a1", HOME))
+
+    def test_api36_home_focus_must_finish_dispatching_before_readiness(self):
+        pending = api36_focus_handoff_input()
+        self.assertIsNone(READINESS.input_focus(pending, HOME))
+        cases = (
+            (pending, None), (pending, "com.other/com.other.Home"),
+            (pending.replace("channelName='a1 ", "channelName='a2 "), HOME),
+            (pending.replace("/.Home', status=NORMAL", "/.Other', status=NORMAL"), HOME),
+            (pending.replace("/.Home', status=NORMAL", "/.Home (server)', status=NORMAL"), HOME),
+            (pending.replace("monitor=false", "monitor=true"), HOME),
+            (pending.replace("responsive=true", "responsive=false"), HOME),
+            (pending.replace("hasFocus=true", "hasFocus=false"), HOME),
+            (pending.replace("seq=3", "seq=0"), HOME),
+            (pending.replace("targetFlags=0x0", "targetFlags=0x1"), HOME),
+            (pending.replace("age=6ms", "age=1001ms"), HOME),
+            (pending.replace("wait=5ms", "wait=7ms"), HOME),
+            (pending.replace("WaitQueue: length=1", "WaitQueue: length=2"), HOME),
+            (pending.replace("FocusEvent(", "KeyEvent("), HOME),
+            (pending.replace(API36_FOCUS_QUEUE, API36_FOCUS_QUEUE * 2), HOME),
+            (pending.replace(API36_FOCUS_QUEUE, "      OutboundQueue: <empty>\n" + API36_FOCUS_QUEUE), HOME),
+        )
+        for candidate, expected in cases:
+            with self.subTest(candidate=candidate, expected=expected), self.assertRaises(READINESS.HealthFailure):
+                READINESS.input_focus(candidate, expected)
 
     def test_api35_focus_handoff_rejects_unbound_or_unsafe_variants(self):
         snapshot = focus_handoff_input()
@@ -1003,6 +1036,23 @@ class BoundedAdapterTests(unittest.TestCase):
             READINESS.wait_for_health(self.session(), "HOME", False)
         with self.assertRaisesRegex(READINESS.HealthFailure, "not bound to current HOME"):
             READINESS.wait_for_health(self.session(), HOME, False)
+
+    def test_api36_home_focus_handoff_restarts_startup_stability(self):
+        clock = Clock()
+        health_sample = READINESS.health_sample
+        self.device.add(["shell", "getprop", "ro.build.version.sdk"], "36")
+
+        def sample(session, expected):
+            inputs = api36_focus_handoff_input() if clock.now == 3 else input_snapshot("36")
+            self.device.add(["shell", "dumpsys", "input"], inputs)
+            return health_sample(session, expected)
+
+        with mock.patch.object(READINESS, "time", clock), mock.patch.object(READINESS, "health_sample", side_effect=sample):
+            session = self.session()
+            READINESS.wait_for_health(session, "HOME", True)
+        observations = [json.loads(path.read_text())["healthy"] for path in sorted(session.directory.glob("sample-*.json"))]
+        self.assertEqual(observations, [True, False] + [True] * 5)
+        self.assertEqual(clock.now, 18)
 
     def test_presentation_marker_preserves_health_sample_vetoes(self):
         inputs = INPUT.replace("touchOcclusionMode=BLOCK_UNTRUSTED\n",
