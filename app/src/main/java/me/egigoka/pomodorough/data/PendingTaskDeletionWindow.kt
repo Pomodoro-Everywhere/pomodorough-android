@@ -149,6 +149,12 @@ internal class PendingTaskDeletionWindow(private val markers: PendingTaskDeletio
         if (openDeletion == null) show(deletion)
     }
 
+    // Cancellation can reach the caller after the delete was installed. While the workspace
+    // lock is still held, only a task still in the installed projection can be undone.
+    fun settleCancellation(deletion: OwnedTaskDeletion, tasks: List<FocusTask>) {
+        if (tasks.any { it.id == deletion.taskId }) restore(deletion) else forget(deletion.marker)
+    }
+
     fun forget(marker: PendingTaskDeletionMarker) = markers.remove(marker)
 
     // A save of a marked task by its owner starts here; see the marker store.

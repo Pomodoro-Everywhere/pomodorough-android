@@ -282,6 +282,22 @@ class R56A02TaskDeleteRaceTest {
         assertCancelledRequestDeletionSettlesFirstWithoutOpeningSecond(AfterCommitReturned)
 
     @Test
+    fun cancellationAfterInstallClearsOnlyTheCommittedMarker() {
+        val workspace = workspace()
+        val window = PendingTaskDeletionWindow(workspace.markers)
+        val task = FocusTask("task-a", "Write report")
+        val other = FocusTask("task-b", "Read mail")
+        workspace.markers.write(PendingTaskDeletionMarker(other.id, SignedOutWorkspaceOwner))
+        window.open(task, SignedOutWorkspaceOwner)
+        val deletion = checkNotNull(window.take())
+
+        window.settleCancellation(deletion, listOf(other))
+
+        assertNull(window.pending.value)
+        assertEquals(setOf(other.id), workspace.markerTaskIds(SignedOutWorkspaceOwner))
+    }
+
+    @Test
     fun cancelledRequestDeletionBeforeCommitRestoresPriorWindowWithoutOrphaning() = runBlocking {
         val tapWorkspace = cancelledWorkspace(TapMode.Iroh)
         val repository = tapWorkspace.start("Write report", "Read mail")

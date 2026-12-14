@@ -2238,9 +2238,7 @@ class TimerRepository(
         return try {
             finishMarkedDeletionLocked(deletion.marker, deletion.title, admitted = !mutationsBlocked())
         } catch (cancellation: CancellationException) {
-            // Cancellation only escapes before commitAndInstall enters NonCancellable; restore the
-            // open window so the durable marker is never orphaned on disk.
-            pendingTaskDeletionWindow.restore(deletion)
+            pendingTaskDeletionWindow.settleCancellation(deletion, tasks)
             throw cancellation
         }
     }
