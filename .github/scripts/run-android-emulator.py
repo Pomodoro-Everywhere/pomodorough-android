@@ -40,7 +40,9 @@ CHILD_SECONDS = 2700
 STOP_SECONDS = 5
 POLL_SECONDS = 2
 ANIMATIONS = ("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
-EMULATOR_FLAGS = ("-no-window", "-gpu", "swiftshader_indirect", "-no-snapshot",
+# Emulator 37.3.10 repeatedly exited with SIGSEGV during API 35/36 UI tests
+# using swiftshader_indirect. Use Mesa's software renderer on headless runners.
+EMULATOR_FLAGS = ("-no-window", "-gpu", "lavapipe", "-no-snapshot",
                   "-noaudio", "-no-boot-anim")
 DIAGNOSTICS = (("events", ("logcat", "-b", "events", "-d", "-v", "threadtime", "*:V")),
                ("logcat-all", ("logcat", "-b", "all", "-d", "-v", "threadtime", "*:V")),
@@ -353,6 +355,10 @@ class Lifecycle:
             except (Exception, Cancelled) as failure:
                 exit_status = getattr(failure, "exit_status", 1)
                 self.result["error"] = error_record(failure)
+                # Capture a concurrent emulator exit before cleanup signals it.
+                if self.child_started and (status := self.emulator.process.poll()) is not None:
+                    self.result["emulator_exit"] = status
+                    print(f"Emulator exited during strict-command: {status}", file=sys.stderr)
             finally:
                 for signum in (signal.SIGINT, signal.SIGTERM):
                     signal.signal(signum, signal.SIG_IGN)
