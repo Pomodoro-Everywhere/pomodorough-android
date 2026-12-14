@@ -12,7 +12,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.res.stringResource
 import androidx.core.content.edit
 import me.egigoka.pomodorough.R
 import me.egigoka.pomodorough.data.TaskDailySummary
@@ -38,7 +37,7 @@ internal class TaskBoard(context: Context, private val list: LazyListState) {
         if (count > 0) scope.item {
             TextButton(onClick = { expanded = !expanded }) {
                 val arrow = if (expanded) "▾" else "▸"
-                Text("$arrow ${stringResource(R.string.completed)} ($count)")
+                Text(catalogStringResource(R.string.task_board_completed_section, arrow, count))
             }
         }
     }
