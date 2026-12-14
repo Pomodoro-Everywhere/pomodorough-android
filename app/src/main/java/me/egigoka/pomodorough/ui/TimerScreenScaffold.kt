@@ -611,7 +611,12 @@ private fun FoldReadoutPane(hero: TimerHeroState, viewport: FoldViewport, spacin
         spacing = 0.dp,
         label = {},
         readout = { LandscapeTimerReadout(hero, viewport.width, viewport.height, spacing) },
-        controls = { LandscapeLongBreakProgress(hero.longBreakProgress) },
+        controls = {
+            Column {
+                TimerEndHint(hero, Cloud)
+                LandscapeLongBreakProgress(hero.longBreakProgress)
+            }
+        },
     )
 }
 
@@ -632,7 +637,7 @@ private fun FoldControlsPane(
         Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(viewport.shorterSide * FoldControlsGapShare),
     ) {
-        LandscapeTaskSelector(hero.taskSelectorState, spacing, actions.onSelectTask)
+        LandscapeTaskSelector(hero.taskSelectorState, spacing, actions.onSelectTask, actions.onAddTask)
         LandscapeTimerActions(hero, actions, spacing)
     }
 }
@@ -660,6 +665,7 @@ private fun timerContentActions(actions: TimerScreenActions, dialogs: TimerDialo
         onCancelTimer = actions.onCancelTimer,
         onStopSound = actions.onStopSound,
         onSelectTask = actions.onSelectTask,
+        onAddTask = actions.onAddTask,
         onSelectPhase = actions.onSelectPhase,
     ),
     onDismissConflict = actions.onDismissConflict,

@@ -127,6 +127,10 @@
     <string name="no_peer_is_online_local_changes_remain_durable">No peer is online. Local changes remain durable.</string>
     <string name="two_payloads_claim_one_immutable_operation_id_replication">Two payloads claim one immutable operation ID. Replication is stopped.</string>
     <string name="use_on_device_or_cloud_mode_while_this">Use on-device or cloud mode while this route is unavailable.</string>
+    <string name="new_task">New task</string>
+    <string name="create_task">Create</string>
+    <string name="timer_ends_at">Ends at %1$s</string>
+    <string name="timer_ends_at_next">Ends at %1$s · %2$s next</string>
     <string name="no_task">No task</string>
     <string name="focus_task">FOCUS TASK</string>
     <string name="task_board">TASK BOARD</string>

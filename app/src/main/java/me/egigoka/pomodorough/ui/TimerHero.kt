@@ -229,6 +229,7 @@ internal data class TimerHeroActions(
     val onStopSound: () -> Unit,
     val onSelectTask: (String?) -> Unit,
     val onSelectPhase: (String) -> Unit = {},
+    val onAddTask: AddTimerTask? = null,
 )
 
 internal data class TimerControlState(
@@ -259,6 +260,7 @@ private fun PortraitTimerHero(
     // PortraitTimerScreen owns scrolling for the header, messages, and hero together.
     Column(Modifier.padding(PortraitHeroPadding)) {
         TimerOrbit(state, palette, orbitMaxSize)
+        TimerEndHint(state, textColor)
         if (LocalTimerImmersive.current) {
             RunningTaskTitle(state.taskSelectorState, textColor)
         }
@@ -272,7 +274,7 @@ private fun PortraitTimerHero(
         Spacer(Modifier.height(6.dp))
         LongBreakProgress(state.longBreakProgress, textColor)
         Spacer(Modifier.height(6.dp))
-        if (!LocalTimerImmersive.current) TaskSelector(state.taskSelectorState, actions.onSelectTask)
+        if (!LocalTimerImmersive.current) TaskSelector(state.taskSelectorState, actions.onSelectTask, actions.onAddTask)
         if (timerOutcomeMessage(state.timer?.status) != null) {
             Spacer(Modifier.height(8.dp))
             TimerOutcome(state.timer?.status, textColor)
@@ -348,7 +350,7 @@ internal fun PortraitTimerActions(state: TimerHeroState, actions: TimerHeroActio
 // repository leaves it null when the core cannot answer, and the selected
 // phase is never offered as its own destination.
 internal fun skipDestinationPhase(state: TimerHeroState): String? =
-    state.skipDestinationPhase?.takeIf { it != state.settings.selectedPhase }
+    state.skipDestinationPhase?.takeIf { !timerControlState(state).active && it != state.settings.selectedPhase }
 
 @Composable
 private fun PortraitSkipAction(state: TimerHeroState, onSelectPhase: (String) -> Unit, palette: PhasePalette) {
@@ -437,8 +439,9 @@ internal fun LandscapeTimerHero(
                 readout = { LandscapeReadoutCard(state, readoutFontSize, spacing) },
                 controls = { LandscapeTimerActions(state, actions, spacing) },
             )
+            TimerEndHint(state, Cloud)
             LandscapeLongBreakProgress(state.longBreakProgress)
-            LandscapeTaskSelector(state.taskSelectorState, spacing, actions.onSelectTask)
+            LandscapeTaskSelector(state.taskSelectorState, spacing, actions.onSelectTask, actions.onAddTask)
         }
     }
 }
@@ -731,7 +734,7 @@ private fun rememberTimerClock(timer: CanonicalTimer?, duration: Long): TimerClo
         }
     }
     val anchorMs = remember(timer?.anchorAt) {
-        timer?.anchorAt?.let { value -> runCatching { Instant.parse(value).toEpochMilli() }.getOrNull() }
+        timer?.let(::timerAnchor)?.toEpochMilli()
     }
     val totalSecondsState = remember(timer, duration, anchorMs) {
         derivedStateOf {
@@ -747,6 +750,9 @@ private fun rememberTimerClock(timer: CanonicalTimer?, duration: Long): TimerClo
     }
     return remember(totalSecondsState, progressState) { TimerClockState(totalSecondsState, progressState) }
 }
+
+internal fun timerAnchor(timer: CanonicalTimer): Instant? =
+    runCatching { Instant.parse(timer.anchorAt) }.getOrNull()
 
 private fun elapsedAtAnchor(timer: CanonicalTimer?, anchorMs: Long?, nowMs: Long): Long {
     if (timer == null || timer.status == TimerStatus.Completed) return 0
@@ -829,6 +835,7 @@ internal fun LandscapeTaskSelector(
     state: TaskSelectorState,
     spacing: LandscapeTimerSpacing,
     onSelectTask: (String?) -> Unit,
+    onAddTask: AddTimerTask? = null,
 ) {
     if (LocalTimerImmersive.current) {
         RunningTaskTitle(state, Cloud)
@@ -838,7 +845,7 @@ internal fun LandscapeTaskSelector(
     val presentation = taskSelectorPresentation(state)
     Box {
         LandscapeTaskSelectorButton(presentation, spacing.selectorLabelGap) { expanded = true }
-        TaskSelectionMenu(state, expanded, onSelectTask) { expanded = false }
+        TaskSelectionMenu(state, expanded, onSelectTask, onAddTask) { expanded = false }
     }
 }
 

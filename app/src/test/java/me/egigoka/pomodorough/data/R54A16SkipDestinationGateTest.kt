@@ -80,6 +80,20 @@ class R54A16SkipDestinationGateTest {
     }
 
     @Test
+    fun focusPreviewsTheCoreBreakOnlyWhileRunning() = runBlocking {
+        val repo = startedRepository()
+        repo.toggleTimer()
+        assertEquals(TimerStatus.Running, repo.state.value.timer?.status)
+        assertEquals(TimerPhase.ShortBreak, repo.state.value.skipDestinationPhase)
+        repo.toggleTimer()
+        assertEquals(TimerStatus.Paused, repo.state.value.timer?.status)
+        assertNull(repo.state.value.skipDestinationPhase)
+        repo.toggleTimer()
+        assertEquals(TimerPhase.ShortBreak, repo.state.value.skipDestinationPhase)
+        assertEquals(1, core.skipDestinationCalls())
+    }
+
+    @Test
     fun healthyIdleStartOffersCoreSkipDestination() = runBlocking {
         val repo = startedRepository()
 

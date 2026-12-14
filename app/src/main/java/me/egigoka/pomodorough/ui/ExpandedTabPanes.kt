@@ -120,7 +120,7 @@ private fun RowScope.TimerPanes(tabs: MainTabInputs) {
         PaneList(Modifier.trailingPane(this), tabs.ui, tabs.ui.navigation.tasks) {
             item {
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    TaskSelector(heroState.taskSelectorState, heroActions.onSelectTask)
+                    TaskSelector(heroState.taskSelectorState, heroActions.onSelectTask, heroActions.onAddTask)
                 }
             }
             taskTab(state, tabs.actions, tabs.mutationsEnabled, tabs.ui)

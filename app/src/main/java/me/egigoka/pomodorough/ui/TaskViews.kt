@@ -80,6 +80,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -163,6 +164,7 @@ internal fun RunningTaskTitle(state: TaskSelectorState, color: androidx.compose.
 internal fun TaskSelector(
     state: TaskSelectorState,
     onSelectTask: (String?) -> Unit,
+    onAddTask: AddTimerTask? = null,
 ) {
     if (LocalTimerImmersive.current) {
         RunningTaskTitle(state, androidx.compose.material3.LocalContentColor.current)
@@ -172,7 +174,7 @@ internal fun TaskSelector(
     val presentation = taskSelectorPresentation(state)
     Box(Modifier.fillMaxWidth()) {
         TaskSelectorButton(presentation, onClick = { expanded = true })
-        TaskSelectionMenu(state, expanded, onSelectTask) { expanded = false }
+        TaskSelectionMenu(state, expanded, onSelectTask, onAddTask) { expanded = false }
     }
 }
 
@@ -229,9 +231,21 @@ internal fun TaskSelectionMenu(
     state: TaskSelectorState,
     expanded: Boolean,
     onSelectTask: (String?) -> Unit,
+    onAddTask: AddTimerTask? = null,
     onDismiss: () -> Unit,
 ) {
+    var creating by rememberSaveable { mutableStateOf(false) }
+    if (creating && onAddTask != null) {
+        TimerTaskDialog(state, onAddTask) { creating = false }
+    }
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (onAddTask != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.new_task)) },
+                enabled = state.mutationsEnabled,
+                onClick = { onDismiss(); creating = true },
+            )
+        }
         TaskSelectionItem(stringResource(R.string.no_task), state.selectedTaskId == null) {
             onDismiss(); onSelectTask(null)
         }

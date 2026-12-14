@@ -5188,13 +5188,16 @@ class TimerRepository(
         ))
     }
 
-    // The idle hero offers "Skip to <phase>". Shared Core owns the destination
+    // Idle skip and the running focus preview share a destination. Core owns it
     // through timer.completionState.v1, so the long-break cadence is never
     // recomputed here. Publish runs often; the memo keeps one core call per
     // distinct (selected phase, history, local day, time zone). A core failure
     // hides the control instead of guessing.
     private fun skipDestinationPhase(): String? {
-        if (!initialized.isCompleted || projection.timer?.status in activeStatuses) return null
+        if (!initialized.isCompleted) return null
+        val timer = projection.timer
+        if (timer?.status == TimerStatus.Paused) return null
+        if (timer?.status == TimerStatus.Running && timer.phase != TimerPhase.Focus) return null
         // R54-A16: without a workspace or after a recorded projection failure, the control hides
         // without a Core call, so a failed startup keeps its one bounded report.
         if (!::local.isInitialized || mutationFailure != null) return null
