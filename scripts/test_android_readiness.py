@@ -1308,6 +1308,19 @@ class BoundedAdapterTests(unittest.TestCase):
                 session.capture(["fake"], required=False)
                 self.assertEqual(command.call_args.args[-1], 0.5)
 
+    def test_only_apk_installs_get_a_longer_command_and_session_budget(self):
+        with mock.patch.object(READINESS, "time", Clock()) as clock:
+            with mock.patch.object(READINESS, "run_bounded", return_value=0) as command:
+                for arguments, budget in ((["install", "-r", "app.apk"], 60), (["shell", "pm", "path", "android"], 10)):
+                    argv = [str(ADAPTER), "--output", str(self.root), "command", "install-app", *arguments]
+                    with self.subTest(arguments=arguments), mock.patch.object(sys, "argv", argv):
+                        self.assertEqual(READINESS.main(), 0)
+                        self.assertEqual(command.call_args.args[-1], budget)
+                session = self.session(30)
+                clock.now += 29
+                session.capture(["install", "-r", "test.apk"])
+                self.assertEqual(command.call_args.args[-1], 1)
+
     def test_logcat_failures_and_truncated_output_never_count_as_zero_errors(self):
         for content, options in ((EVENTS, {"status": 7}), ("", {}), (EVENTS + "I/am_anr(", {})):
             with self.subTest(content=content, options=options):

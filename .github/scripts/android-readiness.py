@@ -46,6 +46,11 @@ class HealthFailure(RuntimeError):
     pass
 
 
+def command_timeout(arguments: list[str]) -> int:
+    # Package Manager can still be installing the APK after the normal probe deadline.
+    return 60 if arguments[:1] == ["install"] else 10
+
+
 class DeviceSession:
     def __init__(self, output: Path, phase: str, seconds: float):
         output.mkdir(parents=True, exist_ok=True)
@@ -65,7 +70,7 @@ class DeviceSession:
         self.sequence += 1
         stem = self.directory / f"{self.sequence:03d}"
         started_at, started_monotonic = time.time(), time.monotonic()
-        budget = min(10, self.deadline - time.monotonic())
+        budget = min(command_timeout(arguments), self.deadline - time.monotonic())
         with stem.with_suffix(".stdout").open("wb") as stdout:
             with stem.with_suffix(".stderr").open("wb") as stderr:
                 status = run_bounded(["adb", *arguments], stdout, stderr, budget)
@@ -320,6 +325,9 @@ def window_owners(snapshot: str) -> dict[str, tuple[int, str]]:
     return owners
 
 
+IMMERSIVE_CONFIRMATION = "ImmersiveModeConfirmation"
+
+
 def window_focus(snapshot: str, *, startup_home: bool = False) -> tuple[str, str] | None:
     ownership = full_window_ownership(snapshot)
     focus, historical_anr = current_display_focus(snapshot)
@@ -331,8 +339,14 @@ def window_focus(snapshot: str, *, startup_home: bool = False) -> tuple[str, str
     match = re.fullmatch(r"Window\{([0-9a-f]+) u0 ([^{}]+)\}", focus)
     if match is None:
         raise HealthFailure(f"Unsupported or obstructing focused window: {focus}")
-    component = canonical_component(match[2])
     owner = owners.get(focus)
+    # API 35 can briefly focus this system window during the setup-to-HOME transition.
+    # Keep its token to verify input ownership without treating it as an activity.
+    if match[2] == IMMERSIVE_CONFIRMATION:
+        if startup_home and owner == (1000, "android"):
+            return match[1], IMMERSIVE_CONFIRMATION
+        raise HealthFailure("Immersive confirmation requires a system-owned startup HOME window")
+    component = canonical_component(match[2])
     if component == "com.android.settings/com.android.settings.FallbackHome":
         if startup_home and owner == (1000, "com.android.settings"):
             return None
@@ -678,7 +692,8 @@ def input_section_order(sections: list[tuple[str, list[str]]], version: str) -> 
         raise HealthFailure("Conflicting empty input sections")
 
 
-def input_focus(snapshot: str, expected_home: str | None = None) -> tuple[str, str] | None:
+def input_focus(snapshot: str, expected_home: str | None = None, *,
+                window: tuple[str, str] | None = None) -> tuple[str, str] | None:
     sections, historical_anr, version = input_sections(snapshot)
     input_section_order(sections, version)
     if historical_anr:
@@ -694,7 +709,11 @@ def input_focus(snapshot: str, expected_home: str | None = None) -> tuple[str, s
     match = re.fullmatch(r"displayId=0, name='([0-9a-f]+) ([^']+)'", entries[0])
     if match is None:
         raise HealthFailure(f"Unsupported or obstructing input window: {entries[0]}")
-    focus = settled_input_focus(sections, version, (match[1], canonical_component(match[2])), expected_home)
+    if match[2] == IMMERSIVE_CONFIRMATION and window == (match[1], IMMERSIVE_CONFIRMATION):
+        target = None
+    else:
+        target = (match[1], canonical_component(match[2]))
+    focus = settled_input_focus(sections, version, target, expected_home)
     return focus if focus_request_granted(sections[6][1]) else None
 
 
@@ -783,7 +802,7 @@ def health_sample(session: DeviceSession, expected: str) -> bool:
     require_clean_events(events)
     window = window_focus(windows, startup_home=session.startup_home)
     expected_home = expected if getattr(session, "expected_home", None) == expected else None
-    focused_input = input_focus(inputs, expected_home)
+    focused_input = input_focus(inputs, expected_home, window=window)
     require_process_health(processes)
     return boot == "1" and window is not None and window == focused_input and window[1] == expected
 
@@ -897,9 +916,11 @@ def main() -> int:
     phase = getattr(options, "phase", "failure")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", phase):
         raise SystemExit("Invalid evidence phase")
-    budget = 120 if options.operation == "diagnostics" else 10
+    budget = 120
     if options.operation == "wait":
         budget = 600 if options.startup else 30
+    elif options.operation == "command":
+        budget = command_timeout(options.device_arguments)
     session = DeviceSession(options.output, phase, budget)
     try:
         if options.operation == "command":
