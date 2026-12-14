@@ -131,6 +131,7 @@
     <string name="focus_task">FOCUS TASK</string>
     <string name="task_board">TASK BOARD</string>
     <string name="task_board_2">Task board</string>
+    <string name="task_board_completed_section">%1$s Completed (%2$d)</string>
     <string name="write_release_notes">Task name</string>
     <string name="task_could_not_be_saved_try_again">Task could not be saved. Try again.</string>
     <string name="enter_printable_task_text">Enter printable task text.</string>
