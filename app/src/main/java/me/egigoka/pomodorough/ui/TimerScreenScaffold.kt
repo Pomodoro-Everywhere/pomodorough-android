@@ -259,11 +259,7 @@ private fun TimerScreenLayout(
         )
         if (ui.navigation.activeTab == MainTab.Timer && foldSplit) {
             HalfOpenTimerScreen(
-                state,
-                mutationsEnabled,
-                contentActions,
-                foldState,
-                ui.navigation.activeTab,
+                state, mutationsEnabled, contentActions, foldState, ui.navigation.activeTab,
                 onSelectTab = { ui.navigation.activeTab = it },
                 snackbarHost = ui.snackbarHost,
             )
@@ -272,6 +268,11 @@ private fun TimerScreenLayout(
         MainScreenScaffold(
             mainNavigationStyle(maxWidth, maxHeight, foldSplit), ui,
             running = state.timer?.status == TimerStatus.Running,
+            dock = {
+                if (ui.navigation.activeTab != MainTab.Timer) {
+                    MiniTimer(state, mutationsEnabled, actions.onToggleTimer) { ui.navigation.activeTab = MainTab.Timer }
+                }
+            },
         ) { padding ->
             val tabs = MainTabInputs(state, actions, contentActions, ui, mutationsEnabled, recentHistory, padding)
             MainTabContent(timerLayout, panes, tabs)
@@ -321,6 +322,7 @@ private fun MainScreenScaffold(
     navigationStyle: MainNavigationStyle,
     ui: TimerScreenUiState,
     running: Boolean,
+    dock: @Composable () -> Unit,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val navigation = ui.navigation
@@ -331,7 +333,7 @@ private fun MainScreenScaffold(
         detectTapGestures { revealed = true }
     } else Modifier
     CompositionLocalProvider(LocalTimerImmersive provides subdued) {
-        TimerScaffold(navigationStyle, ui, subdued, reveal, content)
+        TimerScaffold(navigationStyle, ui, subdued, reveal, dock, content)
     }
 }
 
@@ -342,15 +344,19 @@ private fun TimerScaffold(
     navigationStyle: MainNavigationStyle,
     ui: TimerScreenUiState,
     subdued: Boolean,
-    modifier: Modifier = Modifier,
+    modifier: Modifier,
+    dock: @Composable () -> Unit,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val navigation = ui.navigation
     Scaffold(
         modifier = modifier.fillMaxSize().systemBarsPadding(),
         bottomBar = {
-            if (navigationStyle == MainNavigationStyle.Bar) {
-                MainNavigationBar(navigation.activeTab, subdued = subdued) { navigation.activeTab = it }
+            Column {
+                dock()
+                if (navigationStyle == MainNavigationStyle.Bar) {
+                    MainNavigationBar(navigation.activeTab, subdued = subdued) { navigation.activeTab = it }
+                }
             }
         },
         snackbarHost = {

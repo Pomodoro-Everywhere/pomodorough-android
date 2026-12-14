@@ -719,13 +719,13 @@ private fun timerReadout(state: TimerHeroState, animationLabel: String): TimerRe
     )
 }
 
-private class TimerClockState(
+internal class TimerClockState(
     val totalSecondsState: State<Long>,
     val progressState: State<Float>,
 )
 
 @Composable
-private fun rememberTimerClock(timer: CanonicalTimer?, duration: Long): TimerClockState {
+internal fun rememberTimerClock(timer: CanonicalTimer?, duration: Long): TimerClockState {
     val nowState = remember(timer?.id, timer?.status) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(timer?.id, timer?.status, timer?.anchorAt) {
         while (timer?.status == TimerStatus.Running) {
