@@ -46,6 +46,11 @@ class HealthFailure(RuntimeError):
     pass
 
 
+def command_timeout(arguments: list[str]) -> int:
+    # Package Manager can still be installing the APK after the normal probe deadline.
+    return 60 if arguments[:1] == ["install"] else 10
+
+
 class DeviceSession:
     def __init__(self, output: Path, phase: str, seconds: float):
         output.mkdir(parents=True, exist_ok=True)
@@ -65,7 +70,7 @@ class DeviceSession:
         self.sequence += 1
         stem = self.directory / f"{self.sequence:03d}"
         started_at, started_monotonic = time.time(), time.monotonic()
-        budget = min(10, self.deadline - time.monotonic())
+        budget = min(command_timeout(arguments), self.deadline - time.monotonic())
         with stem.with_suffix(".stdout").open("wb") as stdout:
             with stem.with_suffix(".stderr").open("wb") as stderr:
                 status = run_bounded(["adb", *arguments], stdout, stderr, budget)
@@ -320,6 +325,9 @@ def window_owners(snapshot: str) -> dict[str, tuple[int, str]]:
     return owners
 
 
+IMMERSIVE_CONFIRMATION = "ImmersiveModeConfirmation"
+
+
 def window_focus(snapshot: str, *, startup_home: bool = False) -> tuple[str, str] | None:
     ownership = full_window_ownership(snapshot)
     focus, historical_anr = current_display_focus(snapshot)
@@ -331,8 +339,14 @@ def window_focus(snapshot: str, *, startup_home: bool = False) -> tuple[str, str
     match = re.fullmatch(r"Window\{([0-9a-f]+) u0 ([^{}]+)\}", focus)
     if match is None:
         raise HealthFailure(f"Unsupported or obstructing focused window: {focus}")
-    component = canonical_component(match[2])
     owner = owners.get(focus)
+    # API 35 can briefly focus this system window during the setup-to-HOME transition.
+    # Keep its token to verify input ownership without treating it as an activity.
+    if match[2] == IMMERSIVE_CONFIRMATION:
+        if startup_home and owner == (1000, "android"):
+            return match[1], IMMERSIVE_CONFIRMATION
+        raise HealthFailure("Immersive confirmation requires a system-owned startup HOME window")
+    component = canonical_component(match[2])
     if component == "com.android.settings/com.android.settings.FallbackHome":
         if startup_home and owner == (1000, "com.android.settings"):
             return None
@@ -456,44 +470,57 @@ def input_connection_records(header: str, children: list[str]) -> list[tuple[str
     return records
 
 
-def input_focus_handoff(queues: list[str]) -> bool:
-    if queues == ["OutboundQueue: <empty>", "WaitQueue: <empty>"]:
+def input_focus_handoff(queues: list[str], version: str, *, losing_home: bool = False) -> bool:
+    # API 36 omits empty queues and indents the event one level deeper.
+    if version == "35":
+        if queues == ["OutboundQueue: <empty>", "WaitQueue: <empty>"]:
+            return False
+        prefix = ["OutboundQueue: <empty>", "WaitQueue: length=1"]
+        indent = "  "
+    elif not queues:
         return False
-    if queues[:2] != ["OutboundQueue: <empty>", "WaitQueue: length=1"] or len(queues) != 3:
+    else:
+        prefix = ["WaitQueue: length=1"]
+        indent = "    "
+    if queues[:-1] != prefix:
         raise HealthFailure("Unsupported nonempty or malformed input connection queues")
-    event = re.fullmatch(r"  FocusEvent\(hasFocus=true\), seq=([1-9]\d{0,9}), "
-                         r"targetFlags=0x0, age=(\d{1,4})ms, wait=(\d{1,4})ms", queues[2])
+    state = "false" if losing_home else "true"
+    event = re.fullmatch(indent + r"FocusEvent\(hasFocus=" + state + r"\), seq=([1-9]\d{0,9}), "
+                         r"targetFlags=0x0, age=(\d{1,4})ms, wait=(\d{1,4})ms", queues[-1])
     if event is None:
         raise HealthFailure("Unsupported input connection wait event")
     sequence, age, wait = map(int, event.groups())
-    if sequence > 2147483647 or age != wait or age > MAX_FOCUS_HANDOFF_MS:
+    invalid_wait = wait != age if version == "35" else wait > age
+    if sequence > 2147483647 or invalid_wait or age > MAX_FOCUS_HANDOFF_MS:
         raise HealthFailure("Unbounded or mismatched input focus handoff")
     return True
 
 
-def input_connections(header: str, children: list[str], version: str) -> None:
-    records = input_connection_records(header, children)
-    for _, _, queues in records:
-        if version == "36" and queues:
-            raise HealthFailure("Unsupported nonempty or malformed input connection queues")
-        if version == "35":
-            input_focus_handoff(queues)
-
-
-def require_home_focus_handoff(sections: list[tuple[str, list[str]]], version: str,
-                               focus: tuple[str, str] | None, expected_home: str | None) -> None:
+def settled_input_focus(sections: list[tuple[str, list[str]]], version: str,
+                        focus: tuple[str, str] | None, expected_home: str | None) -> tuple[str, str] | None:
     header, children = next(section for section in sections if section[0].startswith("Connections:"))
     records = input_connection_records(header, children)
+    # During startup API 36 can dispatch focus loss to HOME before another
+    # window exists. This sample can only delay readiness, never grant it.
+    losing_home = (version == "36" and sections[5][0] == "FocusedWindows: <none>"
+                   and sections[6][1] == ["displayId=0, name='<null>' result='NO_WINDOW'"])
     handoffs = [(channel, monitor) for channel, monitor, queues in records
-                if version == "35" and input_focus_handoff(queues)]
+                if input_focus_handoff(queues, version, losing_home=losing_home)]
     if not handoffs:
-        return
-    if len(handoffs) != 1 or focus is None or expected_home is None or focus[1] != expected_home:
+        return focus
+    if len(handoffs) != 1 or expected_home is None:
         raise HealthFailure("Input focus handoff is not bound to current HOME")
     channel, monitor = handoffs[0]
-    match = re.fullmatch(r"([0-9a-f]+) ([^']+) \(server\)", channel)
-    if monitor or match is None or match[1] != focus[0] or canonical_component(match[2]) != focus[1]:
+    suffix = r" \(server\)" if version == "35" else ""
+    match = re.fullmatch(r"([0-9a-f]+) ([^']+)" + suffix, channel)
+    if monitor or match is None or canonical_component(match[2]) != expected_home:
         raise HealthFailure("Input focus handoff connection does not match current HOME")
+    if losing_home:
+        return None
+    if focus != (match[1], expected_home):
+        raise HealthFailure("Input focus handoff connection does not match current HOME")
+    # API 36 still needs a fresh sample with an empty wait queue.
+    return focus if version == "35" else None
 
 
 def input_display(header: str, children: list[str]) -> None:
@@ -610,7 +637,6 @@ def validate_input_tail(header: str, children: list[str], version: str) -> str:
             raise HealthFailure("Multiple pending input events")
         return "PendingEvent"
     if header.startswith("Connections:"):
-        input_connections(header, children, version)
         return "Connections"
     if re.fullmatch(r"AppSwitch: (?:not pending|pending, due in -?\d+ms)", header) and not children:
         return "AppSwitch"
@@ -675,7 +701,8 @@ def input_section_order(sections: list[tuple[str, list[str]]], version: str) -> 
         raise HealthFailure("Conflicting empty input sections")
 
 
-def input_focus(snapshot: str, expected_home: str | None = None) -> tuple[str, str] | None:
+def input_focus(snapshot: str, expected_home: str | None = None, *,
+                window: tuple[str, str] | None = None) -> tuple[str, str] | None:
     sections, historical_anr, version = input_sections(snapshot)
     input_section_order(sections, version)
     if historical_anr:
@@ -684,19 +711,18 @@ def input_focus(snapshot: str, expected_home: str | None = None) -> tuple[str, s
         if sections[rank][0] != expected:
             raise HealthFailure(f"Input dispatcher not ready: {sections[rank][0]}")
     header, entries = sections[5]
-    if header == "FocusedWindows: <none>":
-        require_home_focus_handoff(sections, version, None, expected_home)
-        return None
-    if entries == ["displayId=0 has focused token without a window'"]:
-        require_home_focus_handoff(sections, version, None, expected_home)
-        return None
+    if header == "FocusedWindows: <none>" or entries == ["displayId=0 has focused token without a window'"]:
+        return settled_input_focus(sections, version, None, expected_home)
     if len(entries) != 1:
         raise HealthFailure("Unknown or ambiguous input focus")
     match = re.fullmatch(r"displayId=0, name='([0-9a-f]+) ([^']+)'", entries[0])
     if match is None:
         raise HealthFailure(f"Unsupported or obstructing input window: {entries[0]}")
-    focus = match[1], canonical_component(match[2])
-    require_home_focus_handoff(sections, version, focus, expected_home)
+    if match[2] == IMMERSIVE_CONFIRMATION and window == (match[1], IMMERSIVE_CONFIRMATION):
+        target = None
+    else:
+        target = (match[1], canonical_component(match[2]))
+    focus = settled_input_focus(sections, version, target, expected_home)
     return focus if focus_request_granted(sections[6][1]) else None
 
 
@@ -785,7 +811,7 @@ def health_sample(session: DeviceSession, expected: str) -> bool:
     require_clean_events(events)
     window = window_focus(windows, startup_home=session.startup_home)
     expected_home = expected if getattr(session, "expected_home", None) == expected else None
-    focused_input = input_focus(inputs, expected_home)
+    focused_input = input_focus(inputs, expected_home, window=window)
     require_process_health(processes)
     return boot == "1" and window is not None and window == focused_input and window[1] == expected
 
@@ -899,9 +925,11 @@ def main() -> int:
     phase = getattr(options, "phase", "failure")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", phase):
         raise SystemExit("Invalid evidence phase")
-    budget = 120 if options.operation == "diagnostics" else 10
+    budget = 120
     if options.operation == "wait":
         budget = 600 if options.startup else 30
+    elif options.operation == "command":
+        budget = command_timeout(options.device_arguments)
     session = DeviceSession(options.output, phase, budget)
     try:
         if options.operation == "command":

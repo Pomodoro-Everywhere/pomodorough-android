@@ -35,6 +35,7 @@ internal data class WidgetLayout(
     val status: StatusPlacement,
     val toggle: ToggleStyle,
     val toggleHeight: Float,
+    val showTaskSwitch: Boolean = false,
 )
 
 /**
@@ -53,16 +54,18 @@ internal object WidgetLayoutRule {
     /** Horizontal inset, as a share of the widget width. */
     private const val GutterFraction = 0.05f
 
-    fun choose(width: Float, height: Float, lines: WidgetLines): WidgetLayout {
+    fun choose(width: Float, height: Float, lines: WidgetLines, canSwitchTask: Boolean = false): WidgetLayout {
         val gutter = width * GutterFraction
         val contentWidth = width - 2 * gutter
-        val toggle = toggleStyle(contentWidth, lines.toggleLabel)
+        val showTaskSwitch = canSwitchTask && contentWidth >= MinTouchTarget * 2 && height >= MinTouchTarget
+        val controlsWidth = contentWidth - if (showTaskSwitch) MinTouchTarget else 0f
+        val toggle = toggleStyle(controlsWidth, lines.toggleLabel)
         val toggleHeight = toggleHeight(toggle, lines.toggleLabel).coerceAtMost(height)
         // Lines may use the vertical insets: they shrink, down to none, before a line drops.
         var spareHeight = height - toggleHeight
         val toggleWidth = toggleWidth(toggle, lines.toggleLabel)
         val status = when {
-            lines.status.width + gutter + toggleWidth <= contentWidth &&
+            lines.status.width + gutter + toggleWidth <= controlsWidth &&
                 lines.status.height <= toggleHeight -> StatusPlacement.BesideToggle
             lines.status.fits(contentWidth, spareHeight) -> StatusPlacement.AboveToggle
             else -> StatusPlacement.Hidden
@@ -78,7 +81,7 @@ internal object WidgetLayoutRule {
         // The room left is split above and below, which centres the content. The text column
         // takes the height between the insets, so they are set here rather than by centring.
         val verticalPadding = spareHeight / 2
-        return WidgetLayout(gutter, verticalPadding, showPhase, showTask, status, toggle, toggleHeight)
+        return WidgetLayout(gutter, verticalPadding, showPhase, showTask, status, toggle, toggleHeight, showTaskSwitch)
     }
 
     private fun toggleStyle(contentWidth: Float, label: TextExtent): ToggleStyle {

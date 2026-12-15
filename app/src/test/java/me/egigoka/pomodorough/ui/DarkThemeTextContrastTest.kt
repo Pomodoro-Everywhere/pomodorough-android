@@ -92,7 +92,7 @@ class DarkThemeTextContrastTest {
     @Config(qualifiers = TallScreen)
     fun darkFilledButtonLabelReadsOnPrimary() {
         render(darkTheme = true, phase = TimerPhase.Focus, network = openRoom)
-        openTab("Network")
+        openTab("Sync")
         assertReadable("Share")
     }
 
@@ -104,9 +104,9 @@ class DarkThemeTextContrastTest {
         render(darkTheme = true, phase = TimerPhase.Focus)
         openTab("Tasks")
         typeInto("Task", "Alpha")
-        assertReadable("ADD TASK")
-        openTab("Network")
-        listOf("CREATE ROOM", "JOIN ROOM").forEach(::assertReadable)
+        assertReadable("Add task")
+        openTab("Sync")
+        listOf("Create room", "Join room").forEach(::assertReadable)
     }
 
     @Test
@@ -158,7 +158,7 @@ class DarkThemeTextContrastTest {
     @Config(qualifiers = TallScreen)
     fun darkLeaveRoomKeepsDangerColourOnInk() {
         render(darkTheme = true, phase = TimerPhase.Focus, network = openRoom)
-        openTab("Network")
+        openTab("Sync")
         assertDangerLabel("Leave room")
     }
 
@@ -166,7 +166,7 @@ class DarkThemeTextContrastTest {
     @Config(qualifiers = TallScreen)
     fun darkLeaveRoomDialogConfirmKeepsDangerColour() {
         render(darkTheme = true, phase = TimerPhase.Focus, network = openRoom)
-        openTab("Network")
+        openTab("Sync")
         compose.onNodeWithText("Leave room").performClick()
         assertDangerLabel("Leave and restore")
     }
@@ -192,7 +192,7 @@ class DarkThemeTextContrastTest {
         render(darkTheme = false, phase = TimerPhase.Focus, network = openRoom, tasks = listOf(alphaTask))
         openTab("Tasks")
         assertDangerLabel("Delete")
-        openTab("Network")
+        openTab("Sync")
         assertDangerLabel("Leave room")
     }
 

@@ -964,7 +964,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
 
-          expected_total = 465
+          expected_total = 466
           expected_shards = set(range(4))
           root = Path("connected-shards")
           for api in ("35", "36"):

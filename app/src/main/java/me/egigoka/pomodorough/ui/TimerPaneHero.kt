@@ -85,6 +85,7 @@ internal fun timerPaneDialDiameter(paneWidth: Int, viewportHeight: Int, chromeHe
 private fun TimerPaneControls(state: TimerHeroState, actions: TimerHeroActions, card: TimerHeroCardStyle) {
     Column {
         Spacer(Modifier.height(6.dp))
+        TimerEndHint(state, card.textColor)
         PrimaryTimerButton(state, actions.onToggleTimer)
         Spacer(Modifier.height(6.dp))
         PortraitTimerActions(state, actions, card.palette)

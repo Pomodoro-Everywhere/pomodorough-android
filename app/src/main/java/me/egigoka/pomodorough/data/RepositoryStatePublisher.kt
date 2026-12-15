@@ -34,6 +34,10 @@ internal data class RepositoryPublication(
     val network: IrohNetworkState,
     val skipDestinationPhase: String? = null,
     val noticeAction: NoticeAction? = null,
+    val completedTaskIds: Set<String> = emptySet(),
+    val taskWorkspace: String = "",
+    val lastSyncAtMs: Long? = null,
+    val completionSyncError: Boolean = false,
 )
 
 internal class AccountPublicationLinearizer {
@@ -100,6 +104,10 @@ internal class RepositoryStatePublisher {
             network = value.network,
             skipDestinationPhase = value.skipDestinationPhase,
             noticeAction = value.noticeAction,
+            completedTaskIds = value.completedTaskIds,
+            taskWorkspace = value.taskWorkspace,
+            lastSyncAtMs = value.lastSyncAtMs,
+            completionSyncError = value.completionSyncError,
         )
     }
 

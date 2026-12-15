@@ -1,15 +1,12 @@
 package me.egigoka.pomodorough.ui
 
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import me.egigoka.pomodorough.data.TimerPhase
 import kotlin.math.hypot
@@ -26,7 +23,7 @@ private val FocusSkyStops = listOf(
     0.77f to Color(0xFFFFF5CD),
 )
 
-private val FocusSunsetStops = listOf(
+private val SunsetStops = listOf(
     0f to Color(0xFF162554),
     0.18f to Color(0xFF54558B),
     0.31f to Color(0xFFFFADA2),
@@ -34,17 +31,14 @@ private val FocusSunsetStops = listOf(
     0.54f to Color(0x00FFD4A8),
 )
 
-internal fun focusVisibility(phase: String, progress: Float): Float =
-    if (phase == TimerPhase.Focus) ((0.88f - progress) / 0.16f).coerceIn(0f, 1f) else 1f
-
-internal fun focusSunsetAlpha(phase: String, progress: Float): Float =
-    if (phase == TimerPhase.Focus) 1f - focusVisibility(phase, progress) else 0f
+internal fun sunsetAlpha(phase: String, progress: Float): Float =
+    if (phase == TimerPhase.ShortBreak) 0.8f + 0.2f * progress.coerceIn(0f, 1f) else 0f
 
 internal fun dialTickColor(phase: String, xFraction: Float, yFraction: Float, progress: Float): Color {
-    if (phase != TimerPhase.Focus) return Cloud.copy(alpha = TickAlpha)
+    if (phase == TimerPhase.LongBreak) return Cloud.copy(alpha = TickAlpha)
     val onDarkMountains = yFraction >= 0.65f || (xFraction > 0.5f && yFraction >= 0.62f)
     if (onDarkMountains) return Cloud.copy(alpha = TickAlpha)
-    val skyColor = focusSkyColorAt(yFraction, focusSunsetAlpha(phase, progress))
+    val skyColor = focusSkyColorAt(yFraction, sunsetAlpha(phase, progress))
     val base = if (relativeLuminance(skyColor) < DarkSkyLuminanceThreshold) Cloud else Midnight
     return base.copy(alpha = TickAlpha)
 }
@@ -52,7 +46,7 @@ internal fun dialTickColor(phase: String, xFraction: Float, yFraction: Float, pr
 internal fun focusSkyColorAt(yFraction: Float, sunsetAlpha: Float): Color {
     val day = sampleVerticalGradient(FocusSkyStops, yFraction)
     if (sunsetAlpha <= 0f) return day
-    val sunset = sampleVerticalGradient(FocusSunsetStops, yFraction)
+    val sunset = sampleVerticalGradient(SunsetStops, yFraction)
     return sunset.copy(alpha = sunset.alpha * sunsetAlpha).compositeOver(day)
 }
 
@@ -80,17 +74,17 @@ private fun lerpSrgb(start: Color, end: Color, fraction: Float): Color = Color(
 internal class AlpineDial(diameter: Float, private val phase: String) {
     private val unit = diameter / 100f
     private val horizon = when (phase) {
-        TimerPhase.ShortBreak -> Color(0xFF198B94)
+        TimerPhase.ShortBreak -> Color(0xFFCE725B)
         TimerPhase.LongBreak -> Color(0xFF674DA6)
         else -> Color(0xFF986680)
     }
     private val focus = phase == TimerPhase.Focus
-    private val sky = if (focus) {
+    private val sky = if (phase != TimerPhase.LongBreak) {
         Brush.verticalGradient(*FocusSkyStops.toTypedArray())
     } else {
         Brush.verticalGradient(listOf(Midnight, Color(0xFF142C5C), horizon))
     }
-    private val sunset = Brush.verticalGradient(*FocusSunsetStops.toTypedArray())
+    private val sunset = Brush.verticalGradient(*SunsetStops.toTypedArray())
     private val rim = Path().apply {
         addOval(androidx.compose.ui.geometry.Rect(0f, 0f, diameter, diameter))
     }
@@ -129,7 +123,7 @@ internal class AlpineDial(diameter: Float, private val phase: String) {
     }
 
     fun paint(scope: DrawScope, progress: Float = 0.5f) = with(scope) {
-        val sunsetAlpha = focusSunsetAlpha(phase, progress)
+        val sunsetAlpha = sunsetAlpha(phase, progress)
         clipPath(rim) {
             drawRect(sky)
             if (sunsetAlpha > 0f) drawRect(sunset, alpha = sunsetAlpha)
@@ -143,7 +137,7 @@ internal class AlpineDial(diameter: Float, private val phase: String) {
 }
 
 private fun phaseLight(phase: String) = when (phase) {
-    TimerPhase.ShortBreak -> Color(0xFFA8E7D7)
+    TimerPhase.ShortBreak -> Color(0xFFFFAB66)
     TimerPhase.LongBreak -> Butter
     else -> Color(0xFFFFF6B0)
 }
@@ -189,10 +183,14 @@ internal class PhaseSky(diameter: Float, private val phase: String) {
     fun paint(scope: DrawScope, progress: Float) = with(scope) {
         val position = 2f * progress - 1f
         val dx = 16f * position
-        val dy = 4f * position * position - 2f
+        val dy = when (phase) {
+            TimerPhase.Focus -> -4f * position + 2f * position * position - 2f
+            TimerPhase.ShortBreak -> 4f * position
+            else -> 4f * position * position - 2f
+        }
         val focus = phase == TimerPhase.Focus
-        val visibility = focusVisibility(phase, progress)
-        val night = if (focus) ((progress - 0.88f) / 0.12f).coerceIn(0f, 1f) else 1f - 0.45f * position * position
+        val visibility = if (phase == TimerPhase.ShortBreak) 1f - 0.35f * progress else 1f
+        val night = if (phase == TimerPhase.LongBreak) 1f - 0.45f * position * position else 0f
         val glow = if (focus) 0.28f + 0.32f * progress else 0.22f + 0.14f * night
         clipPath(rim) {
             if (focus) {
@@ -220,12 +218,7 @@ internal class PhaseSky(diameter: Float, private val phase: String) {
     private fun DrawScope.drawSymbol(visibility: Float) {
         when (phase) {
             TimerPhase.LongBreak -> drawPath(moon, light)
-            TimerPhase.ShortBreak -> {
-                drawCircle(light, unit * 3.2f, phaseCenter)
-                rotate(-20f, phaseCenter) {
-                    drawOval(light, Offset(44f, 16.7f) * unit, Size(12f, 2.6f) * unit, style = Stroke(unit * 0.5f))
-                }
-            }
+            TimerPhase.ShortBreak -> drawCircle(light, unit * 4.6f, phaseCenter, alpha = visibility)
             else -> drawCircle(sun, unit * 4.6f, phaseCenter, alpha = visibility)
         }
     }

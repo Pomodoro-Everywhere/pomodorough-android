@@ -357,7 +357,7 @@ internal fun timerHeroState(
     ),
     ready = state.ready && mutationsEnabled,
     tasks = state.tasks,
-    selectedTaskId = state.selectedTaskId,
+    selectedTaskId = state.displayedTaskId(),
     mutationsEnabled = mutationsEnabled,
     skipDestinationPhase = state.skipDestinationPhase,
 )
@@ -397,7 +397,7 @@ internal fun rememberTimerHeroState(
             longBreakProgress = longBreakProgress,
             ready = state.ready && mutationsEnabled,
             tasks = state.tasks,
-            selectedTaskId = state.selectedTaskId,
+            selectedTaskId = state.displayedTaskId(),
             mutationsEnabled = mutationsEnabled,
             skipDestinationPhase = state.skipDestinationPhase,
         )

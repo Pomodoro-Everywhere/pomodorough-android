@@ -36,6 +36,22 @@ def fallback_window():
         "mOwnerUid=1000 showForAllUsers=false package=com.android.settings")
 
 
+def immersive_window():
+    window = fixtures.window_snapshot().replace("a1 u0 com.example.launcher/.Home", "a1 u0 ImmersiveModeConfirmation")
+    return window.replace(
+        "mOwnerUid=10101 showForAllUsers=false package=com.example.launcher",
+        "mOwnerUid=1000 showForAllUsers=true package=android")
+
+
+def immersive_input(result="OK"):
+    # API 35 captured both states while the confirmation appeared during setup.
+    focus = fixtures.FOCUSED_HOME.replace("com.example.launcher/.Home", "ImmersiveModeConfirmation")
+    if result == "NOT_VISIBLE":
+        focus = "  FocusedWindows: <none>"
+    return fixtures.focus_requests(fixtures.INPUT.replace(fixtures.FOCUSED_HOME, focus),
+                                   f"displayId=0, name='a1 ImmersiveModeConfirmation' result='{result}'")
+
+
 def unfocused_input(api="35"):
     return fixtures.input_snapshot(api).replace(
         "  FocusedWindows:\n    displayId=0, name='a1 com.example.launcher/.Home'",
@@ -111,6 +127,43 @@ class StartupTestCase(unittest.TestCase):
 
 
 class StartupPhaseTests(StartupTestCase):
+    def test_immersive_confirmation_resets_stability_until_launcher_regains_focus(self):
+        def sample(normal, overlay):
+            return overlay if self.device.clock.now == 6 else normal
+
+        self.device.responses[WINDOW_COMMAND] = lambda: sample(fixtures.window_snapshot(), immersive_window())
+        self.device.responses[INPUT_COMMAND] = lambda: sample(fixtures.INPUT, immersive_input())
+        session = self.device.session()
+        READINESS.wait_for_health(session, "HOME", True)
+        self.assertEqual([item["healthy"] for item in self.observations(session)], [True, True, False] + [True] * 5)
+        self.assertEqual(self.device.clock.now, 21)
+
+    def test_immersive_confirmation_without_input_focus_cannot_pass_or_extend_startup(self):
+        self.device.responses[WINDOW_COMMAND] = immersive_window()
+        self.device.responses[INPUT_COMMAND] = immersive_input("NOT_VISIBLE")
+        session = self.device.session(15)
+        with self.assertRaisesRegex(READINESS.HealthFailure, "absolute deadline"):
+            READINESS.wait_for_health(session, "HOME", True)
+        self.assertEqual(self.device.clock.now, 15)
+        self.assertEqual([item["healthy"] for item in self.observations(session)], [False] * 5)
+
+    def test_immersive_confirmation_requires_system_owner_and_matching_startup_window(self):
+        window, inputs = immersive_window(), immersive_input()
+        with self.assertRaises(READINESS.HealthFailure):
+            READINESS.window_focus(window)
+        for bad_window, bad_inputs, reason in (
+            (window.replace("mOwnerUid=1000 ", "mOwnerUid=10101 "), inputs, "system-owned"),
+            (window.replace("package=android ", "package=com.example.launcher "), inputs, "system-owned"),
+            (window.replace("ImmersiveModeConfirmation", "ImmersiveModeConfirmationFake"), inputs, "component grammar"),
+            (fixtures.window_snapshot(), inputs, "component grammar"),
+            (window, inputs.replace("a1 Immersive", "a2 Immersive"), "component grammar"),
+            (window, inputs.replace("DispatchFrozen: false", "DispatchFrozen: true"), "dispatcher not ready"),
+        ):
+            with self.subTest(window=bad_window, inputs=bad_inputs):
+                self.device.responses[WINDOW_COMMAND] = bad_window
+                self.device.responses[INPUT_COMMAND] = bad_inputs
+                self.assert_startup_failure(reason)
+
     def test_authenticated_fallback_is_never_a_healthy_window(self):
         self.assertIsNone(READINESS.window_focus(fallback_window(), startup_home=True))
         with self.assertRaisesRegex(READINESS.HealthFailure, "startup HOME"):

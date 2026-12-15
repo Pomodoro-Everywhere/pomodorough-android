@@ -1,5 +1,8 @@
 package me.egigoka.pomodorough
 
+import me.egigoka.pomodorough.data.AppState
+import me.egigoka.pomodorough.data.AuthStatus
+import me.egigoka.pomodorough.data.TimerPhase
 import android.Manifest
 import android.app.AlarmManager
 import android.content.Intent
@@ -129,6 +132,10 @@ class MainActivity : ComponentActivity() {
 
     private fun taskEditingActions() = TaskEditingActions(
         onStartFocus = viewModel.startFocusTask,
+        onSelectNextTask = viewModel::selectNextTask,
+        onSetTaskDone = viewModel::setTaskDone,
+        onRepeatFocus = viewModel::repeatFocus,
+        onAddDuringFocus = viewModel::addDuringFocus,
         editingTaskId = viewModel.editingTaskId,
         onBeginRename = viewModel::beginTaskRename,
         onCancelRename = viewModel::cancelTaskRename,
@@ -152,7 +159,9 @@ class MainActivity : ComponentActivity() {
             promptDeclined = NotificationPromptChoice.isDeclined(this),
         )
         handleTimerAction(
-            pendingTimerAction.begin(decision == TimerNotificationPermissionAction.RequestPermission),
+            pendingTimerAction.begin(
+                !viewModel.state.value.firstLocalFocus() && decision == TimerNotificationPermissionAction.RequestPermission,
+            ),
         )
     }
 
@@ -163,7 +172,7 @@ class MainActivity : ComponentActivity() {
     private fun evaluateExactAlarm(callback: PendingTimerActionCallbackIdentity) {
         val exact = Build.VERSION.SDK_INT < 31 ||
             getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
-        val needsFallback =
+        val needsFallback = !viewModel.state.value.firstLocalFocus() &&
             me.egigoka.pomodorough.timer.ExactAlarmDisclosurePolicy.usesInexactFallback(
                 sdkInt = Build.VERSION.SDK_INT,
                 canScheduleExactAlarms = exact,
@@ -404,3 +413,8 @@ internal fun irohInviteShareContent(invite: String, subject: String) = IrohInvit
     subject = subject,
     text = invite,
 )
+
+
+internal fun AppState.firstLocalFocus(): Boolean =
+    authStatus == AuthStatus.SignedOut && timer == null && history.isEmpty() &&
+        settings.selectedPhase == TimerPhase.Focus

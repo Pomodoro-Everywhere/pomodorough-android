@@ -357,7 +357,7 @@ class PomodoroughRtlAccessibilityTest {
         cancel.assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).assertIsDisplayed()
         assertPlatformAccessibility()
         assertActionTarget(
-            context.getString(R.string.confirm_choice, context.getString(R.string.keep_both)),
+            context.getString(R.string.confirm_merge),
         ).performClick()
         composeRule.onNodeWithText(context.getString(R.string.choose_synchronized_state)).assertDoesNotExist()
     }

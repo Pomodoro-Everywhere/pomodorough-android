@@ -162,7 +162,10 @@ class P24SignedOutNetworkNavigationTest {
         composeRule.runOnIdle { state = state.copy(authStatus = AuthStatus.SignedOut) }
         navigation(MainTab.Network).assertIsSelected()
         assertSignedOutAccountRestrictions()
-        action(R.string.sign_in).assertIsDisplayed().performClick()
+        // The Cloud route also offers sign-in. Exercise the persistent header here.
+        val headerSignIn = hasText(label(R.string.sign_in)) and hasClickAction() and
+            hasText(label(R.string.cloud)).not()
+        composeRule.onNode(headerSignIn).assertIsDisplayed().performClick()
         composeRule.runOnIdle {
             assertEquals(1, signInCalls)
             assertEquals(emptyList<String>(), accountCalls)

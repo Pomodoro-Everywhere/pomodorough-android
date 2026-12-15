@@ -276,10 +276,10 @@ if [[ -n "$test_class" ]]; then
 else
   shard_count="${TEST_SHARD_COUNT:-8}"
   shard_indices_raw="${TEST_SHARD_INDICES:-}"
-  # Execution count, not source count: 397 @Test methods plus 15 extra
+  # Execution count, not source count: 407 @Test methods plus 15 extra
   # executions from PortraitTimerScrollRegressionTest (3 methods x 6 params = 18)
   # plus 44 extra from R49 parameterized suites (2 x 12 + 1 x 12 + 1 x 12 = 48).
-  expected_test_count="${EXPECTED_TEST_COUNT:-465}"
+  expected_test_count="${EXPECTED_TEST_COUNT:-466}"
   if [[ ! "$shard_count" =~ ^[1-9][0-9]*$ ]]; then
     echo "TEST_SHARD_COUNT must be a positive integer" >&2
     exit 1

@@ -234,7 +234,7 @@ class EmulatorLifecycleTests(unittest.TestCase):
                     [sys.executable, str(SOURCE.with_name("android-startup-diagnostics.py")),
                      "start", "--output", str(self.root / "passive")],
                     [str(self.sdk / "emulator/emulator"), "-avd", avd_root.name, "-port", "5554", "-cores", "4",
-                     "-memory", "4096", "-no-window", "-gpu", "swiftshader_indirect", "-no-snapshot",
+                     "-memory", "4096", "-no-window", "-gpu", "lavapipe", "-no-snapshot",
                      "-noaudio", "-no-boot-anim"]]
         adb = [str(self.sdk / "platform-tools/adb"), "-s", "emulator-5554"]
         expected.extend([[*adb, "wait-for-device"], [*adb, "shell", "getprop", "sys.boot_completed"],
@@ -257,7 +257,7 @@ class EmulatorLifecycleTests(unittest.TestCase):
 
     def test_fixed_hardware_flags_and_timeout_constants(self):
         self.assertEqual((RUNNER.CORES, RUNNER.MEMORY_MB, RUNNER.PROFILE, RUNNER.TARGET), (4, 4096, "pixel_6", "google_apis"))
-        self.assertEqual(RUNNER.EMULATOR_FLAGS, ("-no-window", "-gpu", "swiftshader_indirect", "-no-snapshot", "-noaudio", "-no-boot-anim"))
+        self.assertEqual(RUNNER.EMULATOR_FLAGS, ("-no-window", "-gpu", "lavapipe", "-no-snapshot", "-noaudio", "-no-boot-anim"))
         self.assertEqual((RUNNER.PORT, RUNNER.SERIAL, RUNNER.BOOT_SECONDS), (5554, "emulator-5554", 600))
         self.assertEqual(RUNNER.ANIMATIONS, ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"))
         self.assertEqual(self.invoke(), 0)
@@ -549,12 +549,22 @@ class EmulatorLifecycleTests(unittest.TestCase):
     def test_child_failure_is_preserved_and_never_retried_or_reclassified_health(self):
         self.runtime.outcomes["strict-command"] = {"returncode": 42}
         self.assertEqual(self.invoke(), 42)
+        self.assertNotIn("emulator_exit", self.result())
+        self.assertNotIn("Emulator exited", self.stderr.getvalue())
         self.assertEqual(len(self.records("strict-command")), 1)
         self.assertEqual(self.result()["exit_status"], 42)
         self.assertEqual(self.result()["health_assessment"], "not_performed")
         self.assertTrue(self.result()["child_invoked"])
         self.assertNotIn("guest_diagnostics", self.result())
         self.assertFalse(any(process.group_alive for process in self.runtime.processes))
+
+    def test_emulator_crash_during_tests_reports_both_statuses_without_retry(self):
+        self.runtime.outcomes["strict-command"] = {"returncode": 42, "emulator_exit": -signal.SIGSEGV}
+        self.assertEqual(self.invoke(), 42)
+        self.assertEqual(len(self.records("strict-command")), 1)
+        self.assertEqual(self.result()["error"]["message"], "strict-command exited 42")
+        self.assertEqual(self.result()["emulator_exit"], -signal.SIGSEGV)
+        self.assertIn("Emulator exited during strict-command: -11", self.stderr.getvalue())
 
     def test_child_timeout_cleans_child_group_then_emulator(self):
         self.runtime.outcomes["strict-command"] = {"timeout": True, "stubborn": True}

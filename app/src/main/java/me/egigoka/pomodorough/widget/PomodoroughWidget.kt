@@ -20,6 +20,7 @@ import androidx.glance.LocalSize
 import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionStartActivity
+import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.SizeMode
@@ -46,6 +47,8 @@ import androidx.glance.text.TextStyle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import me.egigoka.pomodorough.MainActivity
+import me.egigoka.pomodorough.R
+import me.egigoka.pomodorough.data.FocusTask
 import me.egigoka.pomodorough.PomodoroughApplication
 import me.egigoka.pomodorough.crash.CrashReporter
 import me.egigoka.pomodorough.data.TimerRepository
@@ -120,6 +123,19 @@ class ToggleTimerAction : ActionCallback {
     }
 }
 
+private val WidgetTaskId = ActionParameters.Key<String>("nextTaskId")
+
+/** Queue the task shown on the button. Never transfer a running session from a widget tap. */
+class SelectWidgetTaskAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val repository = PomodoroughWidget.timerRepository(context)
+        repository.initialize()
+        val task = nextWidgetTask(repository.state.value)
+        if (task != null && task.id == parameters[WidgetTaskId]) repository.selectNextTask(task.id)
+        PomodoroughWidget().update(context, glanceId)
+    }
+}
+
 private val WidgetColors = ColorProviders(
     light = lightColorScheme(
         primary = Violet,
@@ -165,6 +181,7 @@ internal fun WidgetContent(
         width = size.width.value,
         height = size.height.value,
         lines = WidgetTextMeasure.lines(context, copy),
+        canSwitchTask = snapshot.nextTask != null,
     )
     Column(
         modifier = GlanceModifier
@@ -178,7 +195,7 @@ internal fun WidgetContent(
         horizontalAlignment = direction.catalogStart,
     ) {
         WidgetTextColumn(copy, layout, direction)
-        WidgetToggleRow(copy, layout, snapshot.timing, direction)
+        WidgetToggleRow(copy, layout, snapshot, direction)
     }
 }
 
@@ -249,7 +266,7 @@ private fun WidgetLine(
 private fun WidgetToggleRow(
     copy: WidgetCopy,
     layout: WidgetLayout,
-    timing: TimerSurfaceTiming,
+    snapshot: WidgetSnapshot,
     direction: WidgetDirection,
 ) {
     val besideToggle = layout.status == StatusPlacement.BesideToggle
@@ -265,7 +282,8 @@ private fun WidgetToggleRow(
     ) {
         // The launcher orders the row in its own direction; R55-AV30 keeps the catalog's order.
         if (besideToggle && direction.mirrored) {
-            WidgetToggle(copy.toggle, layout, timing)
+            WidgetToggle(copy.toggle, layout, snapshot.timing)
+            if (layout.showTaskSwitch) snapshot.nextTask?.let { TaskSwitchButton(it) }
             WidgetLine(
                 text = copy.status,
                 role = WidgetLineRole.Status,
@@ -281,9 +299,20 @@ private fun WidgetToggleRow(
                     modifier = GlanceModifier.defaultWeight().padding(end = layout.horizontalPadding.dp),
                 )
             }
-            WidgetToggle(copy.toggle, layout, timing)
+            if (layout.showTaskSwitch) snapshot.nextTask?.let { TaskSwitchButton(it) }
+            WidgetToggle(copy.toggle, layout, snapshot.timing)
         }
     }
+}
+
+@Composable
+private fun TaskSwitchButton(task: FocusTask) {
+    CircleIconButton(
+        imageProvider = ImageProvider(android.R.drawable.ic_media_next),
+        contentDescription = LocalContext.current.getString(R.string.widget_next_task, task.title),
+        onClick = actionRunCallback<SelectWidgetTaskAction>(actionParametersOf(WidgetTaskId to task.id)),
+        modifier = GlanceModifier.size(WidgetLayoutRule.MinTouchTarget.dp),
+    )
 }
 
 @Composable

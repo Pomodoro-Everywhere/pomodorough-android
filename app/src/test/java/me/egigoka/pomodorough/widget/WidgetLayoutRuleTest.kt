@@ -11,6 +11,20 @@ class WidgetLayoutRuleTest {
     private val lines = WidgetLines(phase = line, task = line, status = line, toggleLabel = line)
 
     @Test
+    fun taskSwitchKeepsBothTouchTargetsAndGivesWayToTheTimerWhenTooNarrow() {
+        assertFalse(WidgetLayoutRule.choose(100f, 80f, lines, canSwitchTask = true).showTaskSwitch)
+        assertFalse(WidgetLayoutRule.choose(300f, 40f, lines, canSwitchTask = true).showTaskSwitch)
+        val compact = WidgetLayoutRule.choose(110f, 48f, lines, canSwitchTask = true)
+        assertTrue(compact.showTaskSwitch)
+        assertEquals(ToggleStyle.Icon, compact.toggle)
+        assertEquals(48f, compact.toggleHeight)
+        val wide = WidgetLayoutRule.choose(400f, 80f, lines, canSwitchTask = true)
+        assertTrue(wide.showTaskSwitch)
+        assertEquals(StatusPlacement.BesideToggle, wide.status)
+        assertFalse(WidgetLayoutRule.choose(400f, 80f, lines).showTaskSwitch)
+    }
+
+    @Test
     fun roomyWidgetShowsEveryLineAndStatusBesideToggle() {
         val layout = WidgetLayoutRule.choose(width = 400f, height = 300f, lines)
 

@@ -15,6 +15,21 @@ class WidgetSnapshotTest {
     private val anchorMs = 1_767_225_600_000L // 2026-01-01T00:00:00Z
 
     @Test
+    fun nextTaskCyclesPastCompletedTasksWithoutMovingTheActiveFocus() {
+        val tasks = listOf(FocusTask("a", "Draft"), FocusTask("b", "Done"), FocusTask("c", "Edit"))
+        val state = AppState(
+            timer = timer(TimerStatus.Running, TimerPhase.Focus, taskId = "a"),
+            tasks = tasks, selectedTaskId = "a", completedTaskIds = setOf("b"),
+        )
+        assertEquals(tasks.last(), nextWidgetTask(state))
+        val queued = WidgetSnapshot.from(state.copy(selectedTaskId = "c"), anchorMs)
+        assertEquals("Draft", queued.taskTitle)
+        assertEquals("Edit", queued.queuedTaskTitle)
+        assertEquals(tasks.first(), queued.nextTask)
+        assertNull(nextWidgetTask(state.copy(completedTaskIds = setOf("b", "c"))))
+    }
+
+    @Test
     fun runningTimerShowsItsPhaseTaskAndEndTime() {
         val state = AppState(
             timer = timer(TimerStatus.Running, TimerPhase.ShortBreak, taskId = "task-b"),
