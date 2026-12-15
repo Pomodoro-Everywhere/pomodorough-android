@@ -35,7 +35,9 @@ import me.egigoka.pomodorough.data.AuthStatus
 import me.egigoka.pomodorough.data.BootstrapStrategy
 import me.egigoka.pomodorough.data.CanonicalTimer
 import me.egigoka.pomodorough.data.FocusTask
+import me.egigoka.pomodorough.data.DurationsMs
 import me.egigoka.pomodorough.data.HistoryResolutionState
+import me.egigoka.pomodorough.data.WorkspacePreview
 import me.egigoka.pomodorough.data.ResolutionRecovery
 import me.egigoka.pomodorough.data.SyncStatus
 import me.egigoka.pomodorough.data.TaskDailySummary
@@ -77,12 +79,18 @@ class PomodoroughScreenTest {
                 ready = true,
                 authStatus = AuthStatus.SignedIn,
                 syncStatus = SyncStatus.Conflict,
-                historyResolution = HistoryResolutionState(2, 3),
+                historyResolution = HistoryResolutionState(
+                    2, 3,
+                    localPreview = WorkspacePreview(1, DurationsMs(), false),
+                    remotePreview = WorkspacePreview(2, DurationsMs(), true),
+                ),
             ),
             onResolve = { resolved = it },
         )
 
-        composeRule.onNodeWithText("Keep Local").performClick()
+        composeRule.onNodeWithText("This device · Tasks 1 · Sessions 2").assertExists()
+        composeRule.onNodeWithText("Account · Tasks 2 · Sessions 3").assertExists()
+        composeRule.onNodeWithText("Use this device").performClick()
         composeRule.onNodeWithText(
             "Account timer, history, tasks, settings, and queued changes will be replaced by this device's data. This cannot be undone.",
         ).assertExists()
@@ -91,11 +99,11 @@ class PomodoroughScreenTest {
         assertNull(resolved)
         composeRule.onNodeWithText("Choose synchronized state").assertExists()
 
-        composeRule.onNodeWithText("Keep Both").performClick()
+        composeRule.onNodeWithText("Keep both").performClick()
         composeRule.onNodeWithText(
             "Queued local changes will be merged into account data. Conflicts or rejected changes are possible.",
         ).assertExists()
-        composeRule.onNode(hasText("Confirm Keep Both") and hasClickAction()).performClick()
+        composeRule.onNode(hasText("Confirm merge") and hasClickAction()).performClick()
 
         assertEquals(BootstrapStrategy.Merge, resolved)
     }
@@ -114,9 +122,9 @@ class PomodoroughScreenTest {
         )
 
         composeRule.onNodeWithText("Sign in").assertExists()
-        composeRule.onNodeWithText("On device").assertExists()
+        composeRule.onNodeWithText("Saved on this device").assertExists()
         composeRule.onNodeWithText("Local clock · sign in to sync").assertDoesNotExist()
-        composeRule.onNode(hasText("Arrivals") or hasContentDescription("Arrivals")).performClick()
+        composeRule.onNode(hasText("History") or hasContentDescription("History")).performClick()
         composeRule.onNodeWithText("Recent arrivals").assertExists()
         composeRule.onNodeWithText("Focus · queued").assertDoesNotExist()
         val completedFocusRow = hasContentDescription("Focus, Completed", substring = true)
@@ -361,7 +369,7 @@ class PomodoroughScreenTest {
     fun navigationDestinationsHaveOneSemanticTargetEach() {
         setScreen(AppState(ready = true, authStatus = AuthStatus.SignedIn))
 
-        listOf("Timer", "Tasks", "Pattern", "Arrivals").forEach { label ->
+        listOf("Timer", "Tasks", "Pattern", "History").forEach { label ->
             composeRule.onAllNodes(hasText(label) or hasContentDescription(label))
                 .assertCountEquals(1)
         }
@@ -418,7 +426,7 @@ class PomodoroughScreenTest {
         }
 
         composeRule.onNode(hasText("Account") or hasContentDescription("Account")).performClick()
-        composeRule.onNodeWithText("Open Network routes").performScrollTo().performClick()
+        composeRule.onNodeWithText("Open Sync routes").performScrollTo().performClick()
         composeRule.onNodeWithText("Room").performClick()
         assertEquals(ReplicationMode.IROH, selectedMode)
         composeRule.runOnIdle {
@@ -427,7 +435,7 @@ class PomodoroughScreenTest {
         composeRule.onNodeWithText("Room invites grant full read and write access.", substring = true)
             .assertExists()
         composeRule.onNodeWithContentDescription("Room invite").performClick()
-        composeRule.onNodeWithText("JOIN ROOM").assertIsNotEnabled()
+        composeRule.onNodeWithText("Join room").assertIsNotEnabled()
         assertNull(joined)
     }
 
@@ -511,11 +519,11 @@ class PomodoroughScreenTest {
             onResolve = { resolved = it },
         )
 
-        composeRule.onNodeWithText("Review Keep Remote").performClick()
+        composeRule.onNodeWithText("Review account history").performClick()
         composeRule.onNodeWithText(
             "This device's timer, history, tasks, settings, and queued changes will be replaced by account data. This cannot be undone.",
         ).assertExists()
-        composeRule.onNode(hasText("Confirm Keep Remote") and hasClickAction()).performClick()
+        composeRule.onNode(hasText("Confirm account history") and hasClickAction()).performClick()
 
         assertEquals(BootstrapStrategy.KeepRemote, resolved)
     }

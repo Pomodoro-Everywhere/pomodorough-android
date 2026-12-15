@@ -128,6 +128,8 @@ class R55AV01FoldPaneContrastTest {
             assertEquals("$case half-open layout", 0, tagCount("timer_half_open"))
             if (case == TimerCase.Running) {
                 compose.onNodeWithText(SelectorLabels.first()).assertDoesNotExist()
+                compose.onNodeWithText("Finish").assertDoesNotExist()
+                compose.onNodeWithText("Cancel").assertDoesNotExist()
                 measure(case, immersive = true)
                 compose.onNodeWithText(FocusedTask.title).performTouchInput { click() }
                 compose.waitForIdle()
@@ -225,7 +227,8 @@ class R55AV01FoldPaneContrastTest {
         // A label is judged by its resolved colour and by what was painted in its
         // text box, so a draw-time fade that keeps the colour cannot pass.
         val taskLabels = if (immersive) listOf(FocusedTask.title) else SelectorLabels
-        (case.labels + taskLabels).forEach { label ->
+        val actions = if (immersive) listOf("Pause", "More controls") else case.labels
+        (actions + taskLabels).forEach { label ->
             val node = compose.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode()
             val box = frameBox(frame, node)
             val backdrop = dominantColor(frame, box)
@@ -238,7 +241,7 @@ class R55AV01FoldPaneContrastTest {
         // A button the scrolling hero cuts off is clipped to its visible slice,
         // whose middle rows miss the curved outline, so each one is scrolled into
         // view first.
-        val outlines = if (immersive) case.outlined else case.outlined + SelectorLabels.first()
+        val outlines = if (immersive) emptyList() else case.outlined + SelectorLabels.first()
         outlines.forEach { label ->
             val matcher = hasText(label) and hasClickAction()
             compose.onNode(matcher).performScrollTo()

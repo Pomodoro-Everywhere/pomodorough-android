@@ -55,9 +55,9 @@ class TimerWordingTest {
     fun networkHeadingsSayRoomLikeTheirButtons() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         assertEquals("Create a room", context.getString(R.string.create_a_room))
-        assertEquals("CREATE ROOM", context.getString(R.string.create_iroh_room))
+        assertEquals("Create room", context.getString(R.string.create_iroh_room))
         assertEquals("Join a room", context.getString(R.string.join_a_room))
-        assertEquals("JOIN ROOM", context.getString(R.string.join_room))
+        assertEquals("Join room", context.getString(R.string.join_room))
     }
 
     private fun assertChipWord(timer: CanonicalTimer?, expected: String?) {

@@ -96,7 +96,7 @@ class R56A04DialSkyLayerOrderTest {
     }
 
     @Test
-    fun upperMinuteTicksStayVisibleOverDaytimeCloudsAndDarkSunset() {
+    fun upperMinuteTicksStayVisibleOverMorningClouds() {
         var progress by mutableFloatStateOf(0.0f)
         compose.setContent {
             PomodoroughTheme(darkTheme = false) {
@@ -127,7 +127,7 @@ class R56A04DialSkyLayerOrderTest {
     }
 
     @Test
-    fun sunsetBackdropAndTopTickStayVisibleAtLargeFontScale() {
+    fun morningBackdropAndTopTickStayVisibleAtLargeFontScale() {
         var progress by mutableFloatStateOf(0.5f)
         var fontScale by mutableFloatStateOf(1.0f)
         compose.setContent {
@@ -158,27 +158,31 @@ class R56A04DialSkyLayerOrderTest {
         compose.waitForIdle()
         val largeFrame = renderRootBitmap(TimerDialTag)
         val topTickPatch = tickPatch(largeFrame, dialBoundsInRoot(), tickIndex = 0, tickCount = 25)
-        val topSky = dominantColorInBox(largeFrame, topTickPatch)
-        assertTrue("Expected dark sunset sky at top (lum=${relativeLuminance(topSky)})", relativeLuminance(topSky) < 0.10)
+        // At large font scales the dark tick can dominate its own patch. Sample adjacent sky separately.
+        val skyPatch = dialPercentBox(largeFrame, dialBoundsInRoot(), centerX = 0.46f, centerY = 0.07f, halfSpan = 0.01f)
+        val topSky = dominantColorInBox(largeFrame, skyPatch)
+        assertTrue("Expected bright morning sky at top (lum=${relativeLuminance(topSky)})", relativeLuminance(topSky) > 0.16)
         val tickPixel = strongestPixelInBox(largeFrame, topTickPatch, topSky)
         assertTrue(
-            "Expected legible 12 o'clock tick over sunset at large font scale",
+            "Expected legible 12 o'clock tick over morning sky at large font scale",
             contrastRatio(tickPixel, topSky) >= MinTickContrast,
         )
     }
 
     @Test
-    fun dialTickColorAdaptsAcrossFocusSunsetAndRespectsSkyClearanceAndProgressHelpers() {
-        for (progress in listOf(0.0f, 0.5f, 0.85f, 0.95f, 1.0f)) {
-            val sunsetAlpha = focusSunsetAlpha(TimerPhase.Focus, progress)
-            for (yPercent in listOf(0.06f, 0.12f, 0.18f, 0.28f, 0.42f)) {
-                val bg = focusSkyColorAt(yPercent, sunsetAlpha)
-                val tick = dialTickColor(TimerPhase.Focus, xFraction = 0.5f, yFraction = yPercent, progress = progress)
-                val ratio = contrastRatio(tick.compositeOver(bg), bg)
-                assertTrue(
-                    "progress=$progress y=$yPercent contrast %.2f:1 < $MinTickContrast:1".format(ratio),
-                    ratio >= MinTickContrast,
-                )
+    fun dialTickColorAdaptsAcrossMorningAndSunsetAndRespectsSkyClearanceAndProgressHelpers() {
+        for (phase in listOf(TimerPhase.Focus, TimerPhase.ShortBreak)) {
+            for (progress in listOf(0.0f, 0.5f, 0.85f, 0.95f, 1.0f)) {
+                val sunsetAlpha = sunsetAlpha(phase, progress)
+                for (yPercent in listOf(0.06f, 0.12f, 0.18f, 0.28f, 0.42f)) {
+                    val bg = focusSkyColorAt(yPercent, sunsetAlpha)
+                    val tick = dialTickColor(phase, xFraction = 0.5f, yFraction = yPercent, progress = progress)
+                    val ratio = contrastRatio(tick.compositeOver(bg), bg)
+                    assertTrue(
+                        "progress=$progress y=$yPercent contrast %.2f:1 < $MinTickContrast:1".format(ratio),
+                        ratio >= MinTickContrast,
+                    )
+                }
             }
         }
         assertTrue(skyFitsAboveLabels(ringDiameter = 300, labelTop = 78))

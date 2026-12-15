@@ -81,6 +81,8 @@ import me.egigoka.pomodorough.data.AuthStatus
 import me.egigoka.pomodorough.data.BootstrapStrategy
 import me.egigoka.pomodorough.data.HistoryItem
 import me.egigoka.pomodorough.data.HistoryResolutionState
+import me.egigoka.pomodorough.data.WorkspacePreview
+import me.egigoka.pomodorough.launchNotificationSettings
 import me.egigoka.pomodorough.data.NoticeAction
 import me.egigoka.pomodorough.data.PendingTaskDeletion
 import me.egigoka.pomodorough.data.ResolutionRecovery
@@ -107,7 +109,11 @@ internal fun TimerScreen(state: AppState, actions: TimerScreenActions) {
         ui.navigation.activeTab = MainTab.Timer
     }
     AutoDismissSeenNotice(state.notice, actions.onDismissNotice, offersRetry = state.noticeAction != null) {
-        TimerScreenLayout(state, actions, ui, mutationsEnabled, recentHistory)
+        val choices = focusChoices(state, actions)
+        ContinueWorkOffer(state, ui, actions, mutationsEnabled)
+        androidx.compose.runtime.CompositionLocalProvider(LocalRepeatFocus provides repeatAction(ui, actions, mutationsEnabled)) {
+            TimerScreenLayout(state, choices, ui, mutationsEnabled, recentHistory)
+        }
         TimerScreenDialogs(state, actions, ui)
     }
 }
@@ -198,8 +204,7 @@ private fun rememberTimerScreenUiState(state: AppState): TimerScreenUiState {
     val snackbarHost = remember { SnackbarHostState() }
     val snackbarHeightPx = remember { mutableIntStateOf(0) }
     val tasks = rememberLazyListState()
-    val context = LocalContext.current
-    val board = remember(tasks, context) { TaskBoard(context, tasks) }
+    val board = rememberTaskBoard(state, tasks)
     val pattern = rememberLazyListState()
     val arrivals = rememberLazyListState()
     val network = rememberLazyListState()
@@ -332,12 +337,16 @@ private fun MainScreenScaffold(
     val reveal = if (subdued) Modifier.pointerInput(Unit) {
         detectTapGestures { revealed = true }
     } else Modifier
-    CompositionLocalProvider(LocalTimerImmersive provides subdued) {
+    CompositionLocalProvider(
+        LocalTimerImmersive provides subdued,
+        LocalRevealTimerControls provides { revealed = true },
+    ) {
         TimerScaffold(navigationStyle, ui, subdued, reveal, dock, content)
     }
 }
 
 internal val LocalTimerImmersive = compositionLocalOf { false }
+internal val LocalRevealTimerControls = compositionLocalOf<() -> Unit> { {} }
 
 @Composable
 private fun TimerScaffold(
@@ -818,7 +827,7 @@ internal fun LazyListScope.taskTab(
         item { TaskColumnLabels(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
         val board = ui.board
         val ordered = board.visibleTasks(summaries)
-        board.completedToggle(this, summaries)
+        item { Column { board.Filters(summaries) } }
         items(ordered, key = { it.task.id }) { summary ->
             TaskSummaryRow(
                 summary,
@@ -826,9 +835,12 @@ internal fun LazyListScope.taskTab(
                 taskRowActions(actions, summary.task.id, ui, state.timer?.status),
                 with(board) { Modifier.dragTask(summary.task.id, ordered) }
                     .padding(horizontal = 16.dp, vertical = 5.dp),
-                isFocusTask = state.selectedTaskId == summary.task.id,
+                isFocusTask = state.displayedTaskId() == summary.task.id,
                 editing = editing.editingTaskId == summary.task.id,
             )
+            if (editing.editingTaskId != summary.task.id && !board.isDone(summary.task.id)) {
+                TaskPlanControls(board, summary.task, state.history, mutationsEnabled)
+            }
         }
     }
 }
@@ -837,7 +849,7 @@ private fun taskRowActions(
     actions: TimerScreenActions, taskId: String, ui: TimerScreenUiState, status: String?,
 ) = TaskRowActions(
     completed = ui.board.isDone(taskId),
-    onComplete = { ui.board.toggle(taskId) },
+    onComplete = { actions.taskEditing.onSetTaskDone(taskId, !ui.board.isDone(taskId)) },
     onStart = actions.taskEditing.onStartFocus?.takeUnless {
         status == TimerStatus.Running || status == TimerStatus.Paused || ui.board.isDone(taskId)
     }?.let { start ->
@@ -858,6 +870,12 @@ private fun LazyListScope.patternTab(
     actions: TimerScreenActions,
     mutationsEnabled: Boolean,
 ) {
+    item {
+        val context = LocalContext.current
+        TextButton(onClick = { launchNotificationSettings(context.packageName) { context.startActivity(it) } }) {
+            Text(stringResource(R.string.alert_settings))
+        }
+    }
     item {
         PatternSection(
             state.settings,
@@ -904,6 +922,10 @@ internal fun LazyListScope.arrivalsSummary(state: AppState, history: List<Histor
             Modifier.padding(horizontal = 16.dp, vertical = ArrivalsTitleVerticalPadding),
         )
     }
+    if (history.isNotEmpty()) {
+        item { WeeklyFocus(state, Modifier.padding(horizontal = 16.dp)) }
+        item { DailyTimetable(state, Modifier.padding(horizontal = 16.dp)) }
+    }
     item {
         CompletedFocusBreakdown(
             history,
@@ -935,6 +957,7 @@ internal fun LazyListScope.arrivalsRunLog(
                 state.authStatus == AuthStatus.SignedIn,
                 Modifier.padding(horizontal = 16.dp, vertical = rowVerticalPadding),
             )
+            RepeatFocusAction(state, historyItem)
         }
     }
 }
@@ -945,6 +968,12 @@ private fun LazyListScope.networkTab(
     mutationsEnabled: Boolean,
     roomNameDraft: RoomNameDraftState,
 ) {
+    if (state.completionSyncError) item {
+        Text(stringResource(R.string.completion_sync_error), color = dangerTextColor())
+        if (state.authStatus == AuthStatus.SignedIn) {
+            TextButton(onClick = actions.onRefresh) { Text(stringResource(R.string.retry)) }
+        }
+    }
     item {
         NetworkSection(
             state,
@@ -1314,7 +1343,7 @@ private fun historyResolutionTitle(
     resolution.corrupted -> stringResource(R.string.saved_history_choice_is_corrupted)
     resolution.submitting -> stringResource(R.string.applying_history_choice)
     resolution.pendingStrategy != null -> stringResource(R.string.retry_history_choice)
-    selected != null -> stringResource(R.string.confirm_choice, resolutionLabel(selected))
+    selected != null -> confirmationLabel(selected)
     else -> stringResource(R.string.choose_synchronized_state)
 }
 
@@ -1324,8 +1353,14 @@ private fun HistoryResolutionContent(
     selected: BootstrapStrategy?,
     confirmingKeepRemote: Boolean,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(historyResolutionMessage(resolution, selected, confirmingKeepRemote))
+        resolution.localPreview?.let {
+            WorkspaceSummary(stringResource(R.string.this_device), it, resolution.localHistoryCount)
+        }
+        resolution.remotePreview?.let {
+            WorkspaceSummary(stringResource(R.string.account), it, resolution.remoteHistoryCount)
+        }
         resolution.error?.let {
             Text(it, color = dangerTextColor(), fontWeight = FontWeight.Bold)
         }
@@ -1333,6 +1368,20 @@ private fun HistoryResolutionContent(
             Text(stringResource(R.string.retry_sends_the_exact_saved_request_id_and))
         }
     }
+}
+
+@Composable
+private fun WorkspaceSummary(source: String, preview: WorkspacePreview, sessions: Int) {
+    val durations = preview.durations
+    Text(catalogStringResource(R.string.workspace_summary, source, preview.taskCount, sessions),
+        style = MaterialTheme.typography.titleSmall)
+    Text(catalogStringResource(
+        R.string.workspace_settings,
+        formatTaskDuration(durations.focus),
+        formatTaskDuration(durations.shortBreak),
+        formatTaskDuration(durations.longBreak),
+        stringResource(if (preview.autoStartBreaks) R.string.automatic_breaks else R.string.manual_breaks),
+    ))
 }
 
 @Composable
@@ -1465,7 +1514,7 @@ private fun submitResolutionLabel(
     authStatus == AuthStatus.SigningIn -> stringResource(R.string.signing_in_to_retry)
     authStatus == AuthStatus.Loading -> stringResource(R.string.checking_account)
     pendingStrategy != null -> stringResource(R.string.retry)
-    else -> stringResource(R.string.confirm_choice, resolutionLabel(selected))
+    else -> confirmationLabel(selected)
 }
 
 @Composable

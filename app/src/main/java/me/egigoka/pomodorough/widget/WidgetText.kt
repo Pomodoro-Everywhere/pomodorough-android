@@ -10,8 +10,11 @@ import me.egigoka.pomodorough.timer.phaseName
 internal object WidgetText {
     fun phaseLabel(context: Context, phase: String): String = phaseName(context, phase)
 
-    fun taskTitle(context: Context, snapshot: WidgetSnapshot): String =
-        snapshot.taskTitle ?: context.getString(R.string.no_task)
+    fun taskTitle(context: Context, snapshot: WidgetSnapshot): String {
+        val current = snapshot.taskTitle ?: context.getString(R.string.no_task)
+        val queued = snapshot.queuedTaskTitle ?: return current
+        return context.getString(R.string.widget_queued_task, current, queued)
+    }
 
     fun status(
         context: Context,

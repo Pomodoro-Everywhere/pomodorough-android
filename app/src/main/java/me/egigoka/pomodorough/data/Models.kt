@@ -427,6 +427,12 @@ data class BootstrapResolutionRequest(
     val selectedTaskOperations: List<SelectedTaskOperation>? = null,
 )
 
+data class WorkspacePreview(
+    val taskCount: Int,
+    val durations: DurationsMs,
+    val autoStartBreaks: Boolean,
+)
+
 data class HistoryResolutionState(
     val localHistoryCount: Int,
     val remoteHistoryCount: Int,
@@ -436,6 +442,8 @@ data class HistoryResolutionState(
     val corrupted: Boolean = false,
     val recovery: ResolutionRecovery? = null,
     val error: String? = null,
+    val localPreview: WorkspacePreview? = null,
+    val remotePreview: WorkspacePreview? = null,
 )
 
 data class AccountSwitchState(
@@ -467,6 +475,7 @@ data class SyncResponse(
     // null fails decoding (CanonicalHlcFieldSerializer).
     @Serializable(with = CanonicalHlcFieldSerializer::class) val canonicalHlcWallMs: Long? = null,
     @Serializable(with = CanonicalHlcFieldSerializer::class) val canonicalHlcCounter: Long? = null,
+    @Transient val taskCompletionIncarnation: String? = null,
 ) {
     /**
      * Receiver rule: the canonical pair when both fields are present, else the

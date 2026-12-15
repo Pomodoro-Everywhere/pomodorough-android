@@ -680,7 +680,7 @@ private fun TaskRowButtons(
             Button(onClick = start, enabled = enabled) { Text(stringResource(R.string.widget_start)) }
         }
         actions.onComplete?.let { complete ->
-            TextButton(onClick = complete) {
+            TextButton(onClick = complete, enabled = enabled) {
                 Text(stringResource(if (actions.completed) R.string.undo else R.string.done))
             }
         }

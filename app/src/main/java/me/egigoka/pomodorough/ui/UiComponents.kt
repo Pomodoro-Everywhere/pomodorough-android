@@ -354,7 +354,7 @@ private fun focusPalette(): PhasePalette =
 
 @Composable
 internal fun syncLabel(state: AppState): String {
-    if (state.network.mode == ReplicationMode.OFFLINE) return stringResource(R.string.on_device)
+    if (state.network.mode == ReplicationMode.OFFLINE) return stringResource(R.string.local_only)
     if (state.network.mode == ReplicationMode.IROH) return when (state.network.status) {
         IrohConnectionStatus.STARTING -> stringResource(R.string.opening_peer_route)
         IrohConnectionStatus.LISTENING -> stringResource(R.string.ready_for_peers)
@@ -372,6 +372,7 @@ internal fun syncLabel(state: AppState): String {
             else -> stringResource(R.string.local_only)
         }
     }
+    if (state.completionSyncError) return stringResource(R.string.completion_sync_failed)
     return when (state.syncStatus) {
         SyncStatus.Offline -> if (state.pendingCount > 0) catalogPluralStringResource(R.plurals.offline_queued, state.pendingCount, state.pendingCount) else stringResource(R.string.offline_local)
         SyncStatus.Conflict -> if (state.pendingCount > 0) catalogPluralStringResource(R.plurals.conflict_queued, state.pendingCount, state.pendingCount) else stringResource(R.string.conflict)
@@ -379,8 +380,22 @@ internal fun syncLabel(state: AppState): String {
         SyncStatus.Retrying -> if (state.pendingCount > 0) catalogPluralStringResource(R.plurals.retrying_queued, state.pendingCount, state.pendingCount) else stringResource(R.string.retrying_sync)
         SyncStatus.Queued -> catalogPluralStringResource(R.plurals.waiting_to_sync, state.pendingCount, state.pendingCount)
         SyncStatus.Checking -> stringResource(R.string.checking_sync)
-        SyncStatus.Synced -> stringResource(R.string.in_sync)
+        SyncStatus.Synced -> syncedLabel(state.lastSyncAtMs)
     }
+}
+
+@Composable
+private fun syncedLabel(lastSyncAtMs: Long?): String {
+    if (lastSyncAtMs == null) return stringResource(R.string.in_sync)
+    val remaining = remember(lastSyncAtMs) { 60_000L - (System.currentTimeMillis() - lastSyncAtMs) }
+    var recent by remember(lastSyncAtMs) { mutableStateOf(remaining in 1..60_000L) }
+    LaunchedEffect(lastSyncAtMs) {
+        if (recent) {
+            delay(remaining)
+            recent = false
+        }
+    }
+    return stringResource(if (recent) R.string.synced_just_now else R.string.in_sync)
 }
 
 internal fun displayPhase(timer: CanonicalTimer?, settings: TimerSettings): String =
@@ -404,10 +419,10 @@ internal fun displayedTickCount(durationMs: Long): Int =
     maxOf(1, ceil(durationMs / 60_000.0).toInt())
 
 @Composable
-internal fun resolutionLabel(strategy: BootstrapStrategy): String = when (strategy) {
-    BootstrapStrategy.ReplaceRemote -> stringResource(R.string.keep_local)
-    BootstrapStrategy.KeepRemote -> stringResource(R.string.keep_remote)
-    BootstrapStrategy.Merge -> stringResource(R.string.keep_both)
+internal fun confirmationLabel(strategy: BootstrapStrategy): String = when (strategy) {
+    BootstrapStrategy.ReplaceRemote -> stringResource(R.string.confirm_device_history)
+    BootstrapStrategy.KeepRemote -> stringResource(R.string.confirm_keep_remote)
+    BootstrapStrategy.Merge -> stringResource(R.string.confirm_merge)
 }
 
 @Composable
@@ -453,7 +468,7 @@ private fun roomNeedsAttention(status: IrohConnectionStatus): Boolean =
 
 // Signed out, the Cloud route stays on this device and the chip reads "On device".
 private fun cloudNeedsAttention(state: AppState): Boolean = when {
-    state.historyResolution != null -> true
+    state.historyResolution != null || state.completionSyncError -> true
     state.authStatus == AuthStatus.SignedIn -> state.syncStatus != SyncStatus.Synced && state.syncStatus != SyncStatus.Offline
     else -> state.authStatus == AuthStatus.Loading || state.authStatus == AuthStatus.SigningIn
 }

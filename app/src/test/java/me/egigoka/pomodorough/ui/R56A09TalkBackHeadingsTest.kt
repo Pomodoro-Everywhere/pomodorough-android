@@ -54,7 +54,7 @@ class R56A09TalkBackHeadingsTest {
         }
         compose.onNodeWithText("pomodorough").assert(isHeading())
         compose.onNodeWithText("Sign in").assert(isHeading().not())
-        compose.onNodeWithText("On device").assert(isHeading().not())
+        compose.onNodeWithText("Saved on this device").assert(isHeading().not())
         assertEquals(listOf("pomodorough"), headingTexts())
     }
 
@@ -81,7 +81,7 @@ class R56A09TalkBackHeadingsTest {
         }
         compose.onNodeWithText("Task board").assert(isHeading())
         compose.onNodeWithText("TASK BOARD").assert(isHeading().not())
-        compose.onNodeWithText("ADD TASK").assert(isHeading().not())
+        compose.onNodeWithText("Add task").assert(isHeading().not())
         compose.onNodeWithContentDescription("Focus task, Write release notes").assert(isHeading().not())
         compose.onNodeWithContentDescription("Delete Write release notes").assert(isHeading().not())
         assertEquals(listOf("Task board"), headingTexts())
@@ -172,8 +172,8 @@ class R56A09TalkBackHeadingsTest {
         }
         compose.onNodeWithText("NETWORK ROUTE").assert(isHeading().not())
         compose.onNodeWithText("On device").assert(isHeading().not())
-        compose.onNodeWithText("CREATE ROOM").assert(isHeading().not())
-        compose.onNodeWithText("JOIN ROOM").assert(isHeading().not())
+        compose.onNodeWithText("Create room").assert(isHeading().not())
+        compose.onNodeWithText("Join room").assert(isHeading().not())
         compose.onNodeWithTag("crash_reporting_card").assert(isHeading().not())
         assertEquals(
             listOf(

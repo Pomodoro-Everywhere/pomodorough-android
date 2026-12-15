@@ -70,6 +70,33 @@ class R49A02SelectedTaskRetargetPersistenceTest {
     }
 
     @Test
+    fun useNextChangesOnlyTheSelectionUntilTheUserSwitchesCurrentFocus() = runBlocking {
+        quietReports()
+        val dao = FailingRetargetDao(database, database.timerDao())
+        val repository = repository(dao)
+        repository.initialize()
+        awaitSignedIn(repository)
+        val ids = setupPausedTimerOnA(repository)
+        val before = durableSnapshot(dao.delegate)
+
+        repository.selectNextTask(ids.second)
+
+        val next = durableSnapshot(dao.delegate)
+        assertEquals(before.selectedOps.size + 1, next.selectedOps.size)
+        assertEquals(before.commands.size, next.commands.size)
+        assertEquals(ids.second, repository.state.value.selectedTaskId)
+        assertEquals(ids.first, repository.state.value.timer?.taskId)
+
+        repository.selectTask(ids.second)
+
+        val switched = durableSnapshot(dao.delegate)
+        assertEquals(next.selectedOps.size, switched.selectedOps.size)
+        assertEquals(next.commands.size + 1, switched.commands.size)
+        assertEquals(CommandType.Retarget, switched.commands.last().toModel().type)
+        assertEquals(ids.second, repository.state.value.timer?.taskId)
+    }
+
+    @Test
     fun successPersistsBothWithSingleProjection() = runBlocking {
         quietReports()
         val dao = FailingRetargetDao(database, database.timerDao())

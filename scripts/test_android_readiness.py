@@ -613,6 +613,25 @@ class DumpGrammarTests(unittest.TestCase):
             with self.subTest(candidate=candidate, expected=expected), self.assertRaises(READINESS.HealthFailure):
                 READINESS.input_focus(candidate, expected)
 
+    def test_api36_launcher_losing_focus_requires_a_new_sample(self):
+        # Hosted run 49275193575, boot-s0sq80j9/038.stdout.
+        lost = api36_focus_handoff_input().replace(FOCUSED_HOME, "  FocusedWindows: <none>")
+        lost = lost.replace("hasFocus=true), seq=3", "hasFocus=false), seq=2")
+        lost = lost.replace("age=6ms, wait=5ms", "age=333ms, wait=281ms")
+        pending = focus_requests(lost, "displayId=0, name='<null>' result='NO_WINDOW'")
+        self.assertIsNone(READINESS.input_focus(pending, HOME))
+        for candidate in (
+            lost, pending.replace("hasFocus=false", "hasFocus=true"),
+            pending.replace("monitor=false", "monitor=true"),
+            pending.replace("age=333ms", "age=1001ms"),
+            pending.replace("wait=281ms", "wait=334ms"),
+            pending.replace("/.Home', status=NORMAL", "/.Other', status=NORMAL"),
+        ):
+            with self.subTest(candidate=candidate), self.assertRaises(READINESS.HealthFailure):
+                READINESS.input_focus(candidate, HOME)
+        with self.assertRaises(READINESS.HealthFailure):
+            READINESS.input_focus(pending)
+
     def test_api35_focus_handoff_rejects_unbound_or_unsafe_variants(self):
         snapshot = focus_handoff_input()
         second = snapshot.replace(

@@ -470,7 +470,7 @@ def input_connection_records(header: str, children: list[str]) -> list[tuple[str
     return records
 
 
-def input_focus_handoff(queues: list[str], version: str) -> bool:
+def input_focus_handoff(queues: list[str], version: str, *, losing_home: bool = False) -> bool:
     # API 36 omits empty queues and indents the event one level deeper.
     if version == "35":
         if queues == ["OutboundQueue: <empty>", "WaitQueue: <empty>"]:
@@ -484,7 +484,8 @@ def input_focus_handoff(queues: list[str], version: str) -> bool:
         indent = "    "
     if queues[:-1] != prefix:
         raise HealthFailure("Unsupported nonempty or malformed input connection queues")
-    event = re.fullmatch(indent + r"FocusEvent\(hasFocus=true\), seq=([1-9]\d{0,9}), "
+    state = "false" if losing_home else "true"
+    event = re.fullmatch(indent + r"FocusEvent\(hasFocus=" + state + r"\), seq=([1-9]\d{0,9}), "
                          r"targetFlags=0x0, age=(\d{1,4})ms, wait=(\d{1,4})ms", queues[-1])
     if event is None:
         raise HealthFailure("Unsupported input connection wait event")
@@ -499,16 +500,24 @@ def settled_input_focus(sections: list[tuple[str, list[str]]], version: str,
                         focus: tuple[str, str] | None, expected_home: str | None) -> tuple[str, str] | None:
     header, children = next(section for section in sections if section[0].startswith("Connections:"))
     records = input_connection_records(header, children)
+    # During startup API 36 can dispatch focus loss to HOME before another
+    # window exists. This sample can only delay readiness, never grant it.
+    losing_home = (version == "36" and sections[5][0] == "FocusedWindows: <none>"
+                   and sections[6][1] == ["displayId=0, name='<null>' result='NO_WINDOW'"])
     handoffs = [(channel, monitor) for channel, monitor, queues in records
-                if input_focus_handoff(queues, version)]
+                if input_focus_handoff(queues, version, losing_home=losing_home)]
     if not handoffs:
         return focus
-    if len(handoffs) != 1 or focus is None or expected_home is None or focus[1] != expected_home:
+    if len(handoffs) != 1 or expected_home is None:
         raise HealthFailure("Input focus handoff is not bound to current HOME")
     channel, monitor = handoffs[0]
     suffix = r" \(server\)" if version == "35" else ""
     match = re.fullmatch(r"([0-9a-f]+) ([^']+)" + suffix, channel)
-    if monitor or match is None or match[1] != focus[0] or canonical_component(match[2]) != focus[1]:
+    if monitor or match is None or canonical_component(match[2]) != expected_home:
+        raise HealthFailure("Input focus handoff connection does not match current HOME")
+    if losing_home:
+        return None
+    if focus != (match[1], expected_home):
         raise HealthFailure("Input focus handoff connection does not match current HOME")
     # API 36 still needs a fresh sample with an empty wait queue.
     return focus if version == "35" else None

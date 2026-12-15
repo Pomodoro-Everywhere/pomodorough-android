@@ -80,12 +80,12 @@ class ExpandedTabPanesScreenTest {
         assertInside("pattern settings", bounds(hasText(string(R.string.auto_start_breaks))), pattern.second)
 
         openTab(MainTab.Arrivals)
-        val arrivals = assertTwoPanesSideBySide("Arrivals")
+        val arrivals = assertTwoPanesSideBySide("History")
         assertInside("arrivals summary", bounds(hasText(string(R.string.recent_arrivals))), arrivals.first)
         assertInside("run log", bounds(hasText(string(R.string.no_arrivals_yet))), arrivals.second)
 
         openTab(MainTab.Network)
-        val network = assertTwoPanesSideBySide("Network")
+        val network = assertTwoPanesSideBySide("Sync")
         assertInside("routes", bounds(hasText(string(R.string.choose_where_time_travels))), network.first)
         assertInside("route detail", bounds(hasText(string(R.string.privacy_access))), network.second)
     }

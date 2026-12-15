@@ -26,6 +26,10 @@ interface TimerRepositoryContract {
     suspend fun changeDuration(phase: String, delta: Int)
     suspend fun setAutoStart(enabled: Boolean)
     suspend fun selectTask(taskId: String?)
+    suspend fun selectNextTask(taskId: String?) = selectTask(taskId)
+    suspend fun setTaskDone(taskId: String, done: Boolean) = Unit
+    suspend fun repeatFocus(taskId: String?) = Unit
+    suspend fun addDuringFocus(title: String, useNext: Boolean): Boolean = addTask(title)
     suspend fun addTask(title: String): Boolean
     suspend fun deleteTask(taskId: String)
 

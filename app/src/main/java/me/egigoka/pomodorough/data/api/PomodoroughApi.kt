@@ -6,6 +6,10 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import me.egigoka.pomodorough.data.TaskCompletionRequest
+import me.egigoka.pomodorough.data.TaskCompletionResponse
 import me.egigoka.pomodorough.data.ApiError
 import me.egigoka.pomodorough.data.BootstrapResolutionRequest
 import me.egigoka.pomodorough.data.DeleteAccountRequest
@@ -60,6 +64,11 @@ interface PomodoroughService {
         request: BootstrapResolutionRequest,
     ): SyncResponse
     suspend fun sync(accessToken: String, request: SyncRequest): SyncResponse
+    suspend fun taskCompletions(
+        accessToken: String,
+        incarnation: String,
+        request: TaskCompletionRequest,
+    ): TaskCompletionResponse = throw ApiException(404, "Task completion sync is unavailable")
     suspend fun logout(accessToken: String)
     suspend fun deleteAccount(accessToken: String, confirmation: String) {
         throw UnsupportedOperationException("Account deletion is not implemented")
@@ -119,8 +128,34 @@ class PomodoroughApi private constructor(
         request: BootstrapResolutionRequest,
     ): SyncResponse = post("bootstrap/resolve", json.encodeToString(request), accessToken)
 
-    override suspend fun sync(accessToken: String, request: SyncRequest): SyncResponse =
-        post("sync", json.encodeToString(request), accessToken)
+    override suspend fun sync(accessToken: String, request: SyncRequest): SyncResponse {
+        val call = requestBuilder("sync", accessToken)
+            .post(json.encodeToString(request).toRequestBody(jsonMediaType))
+            .build()
+        return execute(call).use { response ->
+            requireSuccess(response)
+            val body = readBody(response)
+            if (body.isBlank()) throw IOException("Server returned an empty response")
+            val snapshot = json.decodeServerResponse<SyncResponse>(body)
+            if (response.header("X-Pomodorough-Task-Completions") != "1") return@use snapshot
+            val id = json.parseToJsonElement(body).jsonObject["accountIncarnation"] as? JsonPrimitive
+            snapshot.copy(taskCompletionIncarnation = id?.takeIf {
+                it.isString && it.content.matches(Regex("[0-9a-f]{64}"))
+            }?.content)
+        }
+    }
+
+    override suspend fun taskCompletions(
+        accessToken: String,
+        incarnation: String,
+        request: TaskCompletionRequest,
+    ): TaskCompletionResponse {
+        val call = requestBuilder("task-completions", accessToken)
+            .header("X-Pomodorough-Account-Incarnation", incarnation)
+            .post(json.encodeToString(request).toRequestBody(jsonMediaType))
+            .build()
+        return executeJson(call)
+    }
 
     override suspend fun logout(accessToken: String) {
         val request = requestBuilder("auth/logout", accessToken)

@@ -77,7 +77,7 @@ class R55AV29CatalogNumbersTest {
                 syncLabel(signedIn.copy(syncStatus = SyncStatus.Retrying)),
             )
         }
-        assertEquals(listOf("Offline · 3 queued", "3 waiting to sync", "Retrying · 3 queued"), texts)
+        assertEquals(listOf("Offline · 3 queued", "3 changes waiting", "Retrying · 3 queued"), texts)
     }
 
     @Test

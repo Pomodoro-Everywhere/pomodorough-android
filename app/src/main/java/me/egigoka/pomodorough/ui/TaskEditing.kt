@@ -53,6 +53,10 @@ data class TaskEditingActions(
     val pendingDeletion: PendingTaskDeletion? = null,
     val onUndoDeletion: () -> Unit = {},
     val onConfirmDeletion: (String) -> Unit = {},
+    val onSelectNextTask: (String?) -> Unit = {},
+    val onSetTaskDone: (String, Boolean) -> Unit = { _, _ -> },
+    val onRepeatFocus: ((String?) -> Unit)? = null,
+    val onAddDuringFocus: ((String, Boolean, (Boolean) -> Unit) -> Unit)? = null,
 )
 
 /** The board hides a task while its deletion can still be undone. */

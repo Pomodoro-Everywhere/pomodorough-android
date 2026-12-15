@@ -83,6 +83,12 @@ class PomodoroughViewModel(
         repository.changeDuration(phase, delta)
     }
     fun setAutoStart(enabled: Boolean) = launch { repository.setAutoStart(enabled) }
+    fun selectNextTask(taskId: String?) = launch { repository.selectNextTask(taskId) }
+    fun setTaskDone(taskId: String, done: Boolean) = launch { repository.setTaskDone(taskId, done) }
+    fun repeatFocus(taskId: String?) = launch { repository.repeatFocus(taskId) }
+    fun addDuringFocus(title: String, useNext: Boolean, result: (Boolean) -> Unit) {
+        launch { result(repository.addDuringFocus(title, useNext)) }
+    }
     fun selectTask(taskId: String?) = launch { repository.selectTask(taskId) }
     fun addTask(title: String, onResult: (Boolean) -> Unit) {
         launch { onResult(repository.addTask(title)) }

@@ -13,6 +13,7 @@ import me.egigoka.pomodorough.data.BootstrapResolutionRequest
 import me.egigoka.pomodorough.data.BootstrapStrategy
 import me.egigoka.pomodorough.data.SyncRequest
 import me.egigoka.pomodorough.data.SyncResponse
+import me.egigoka.pomodorough.data.TaskCompletionRequest
 import me.egigoka.pomodorough.data.SelectedTaskOperation
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -43,6 +44,30 @@ class PomodoroughApiTest {
     @After
     fun tearDown() {
         server.shutdown()
+    }
+
+    @Test
+    fun completionsRequireBothAnAdvertisedFeatureAndAnIncarnation() = runTest {
+        val fixture = checkNotNull(javaClass.classLoader?.getResourceAsStream("protocol-fixtures-v1.json"))
+            .bufferedReader().use { Json.parseToJsonElement(it.readText()).jsonObject }
+        val incarnation = "f".repeat(64)
+        val body = fixture.getValue("syncResponse").toString().dropLast(1) +
+            ""","accountIncarnation":"$incarnation"}"""
+        val request = SyncRequest("fixture-decoder", 0, emptyList(), emptyList())
+        server.enqueue(jsonResponse(body))
+        assertEquals(null, api.sync("token", request).taskCompletionIncarnation)
+        server.enqueue(jsonResponse(body).addHeader("X-Pomodorough-Task-Completions", "1"))
+        assertEquals(incarnation, api.sync("token", request).taskCompletionIncarnation)
+        server.takeRequest()
+        server.takeRequest()
+        server.enqueue(jsonResponse("""{"completions":[]}"""))
+        assertTrue(api.taskCompletions("token", incarnation, TaskCompletionRequest(emptyList())).completions.isEmpty())
+        val sent = server.takeRequest()
+        assertEquals("POST", sent.method)
+        assertEquals("/api/v1/task-completions", sent.path)
+        assertEquals("Bearer token", sent.getHeader("Authorization"))
+        assertEquals(incarnation, sent.getHeader("X-Pomodorough-Account-Incarnation"))
+        assertEquals("""{"changes":[]}""", sent.body.readUtf8())
     }
 
     @Test

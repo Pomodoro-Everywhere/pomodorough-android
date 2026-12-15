@@ -27,7 +27,7 @@
     <string name="no_arrivals_yet">No arrivals yet</string>
     <string name="your_first_run_appears_here">Your first run appears here.</string>
     <string name="account_sync">Account &amp; sync</string>
-    <string name="open_network_routes">Open Network routes</string>
+    <string name="open_network_routes">Open Sync routes</string>
     <string name="privacy_policy">Privacy policy</string>
     <string name="sign_out">Sign out</string>
     <string name="delete_account">Delete account</string>
@@ -43,24 +43,26 @@
     <string name="different_account_detected">Different account detected</string>
     <string name="switch_and_remove_local_data">Switch and remove local data</string>
     <string name="keep_local_data">Keep local data</string>
-    <string name="confirm_keep_remote">Confirm Keep Remote</string>
+    <string name="confirm_device_history">Confirm device history</string>
+    <string name="confirm_merge">Confirm merge</string>
+    <string name="confirm_keep_remote">Confirm account history</string>
     <string name="local_changes_cannot_be_submitted">Local changes cannot be submitted</string>
     <string name="saved_history_choice_is_corrupted">Saved history choice is corrupted</string>
     <string name="applying_history_choice">Applying history choice</string>
     <string name="retry_history_choice">Retry history choice</string>
     <string name="choose_synchronized_state">Choose synchronized state</string>
-    <string name="local_queues_exceed_the_safe_request_limit_or">Local queues exceed the safe request limit or contain invalid saved data. Keep Remote is available, but it will discard those queues only after the server confirms.</string>
+    <string name="local_queues_exceed_the_safe_request_limit_or">Local queues exceed the safe request limit or contain invalid saved data. You can use account history. This discards those queues only after the server confirms.</string>
     <string name="discard_only_the_corrupted_saved_request_then_fetch">Discard only the corrupted saved request, then fetch account history again. Local timer, history, tasks, settings, and queued operations stay on this device.</string>
     <string name="this_device_and_your_account_both_contain_synchronized">This device and your account both contain synchronized timer, history, task, or settings data. Choose how to continue before making more changes.</string>
     <string name="retry_sends_the_exact_saved_request_id_and">Retry sends the exact saved request ID and operation payload.</string>
-    <string name="review_keep_remote">Review Keep Remote</string>
+    <string name="review_keep_remote">Review account history</string>
     <string name="sign_in_to_re_check">Sign in to re-check</string>
     <string name="signing_in">Signing in...</string>
     <string name="checking_account">Checking account...</string>
     <string name="discard_request_and_re_check">Discard request and re-check</string>
-    <string name="keep_local">Keep Local</string>
-    <string name="keep_remote">Keep Remote</string>
-    <string name="keep_both">Keep Both</string>
+    <string name="keep_local">Use this device</string>
+    <string name="keep_remote">Use account history</string>
+    <string name="keep_both">Keep both</string>
     <string name="sign_in_to_retry">Sign in to retry</string>
     <string name="signing_in_to_retry">Signing in to retry...</string>
     <string name="retry">Retry</string>
@@ -74,8 +76,8 @@
     <string name="timer">Timer</string>
     <string name="tasks">Tasks</string>
     <string name="pattern">Pattern</string>
-    <string name="arrivals">Arrivals</string>
-    <string name="network">Network</string>
+    <string name="arrivals">History</string>
+    <string name="network">Sync</string>
     <string name="network_route">NETWORK ROUTE</string>
     <string name="choose_where_time_travels">Choose where time travels</string>
     <string name="your_clock_always_works_on_this_device_routes">Your clock always works on this device. Routes change replication only; saved local and room workspaces stay intact.</string>
@@ -84,10 +86,10 @@
     <string name="leave_room">Leave room</string>
     <string name="create_a_room">Create a room</string>
     <string name="copy_1_64_characters_when_set">1–64 characters when set</string>
-    <string name="create_iroh_room">CREATE ROOM</string>
+    <string name="create_iroh_room">Create room</string>
     <string name="join_a_room">Join a room</string>
     <string name="pomodorough1">pomodorough1.…</string>
-    <string name="join_room">JOIN ROOM</string>
+    <string name="join_room">Join room</string>
     <string name="room_pass">Room pass</string>
     <string name="iroh_room_invite_treat_as_full_read_and">Room invite. Treat as full read and write access.</string>
     <string name="share">Share</string>
@@ -110,9 +112,9 @@
     <string name="selected">Selected</string>
     <string name="not_selected">Not selected</string>
     <string name="create_or_join_a_room_below_first">Create or join a room below first</string>
-    <string name="active">ACTIVE</string>
-    <string name="select">SELECT</string>
-    <string name="route_sign_in">SIGN IN</string>
+    <string name="active">Active</string>
+    <string name="select">Select</string>
+    <string name="route_sign_in">Sign in</string>
     <string name="route_stopped">Route stopped</string>
     <string name="opening_route">Opening route</string>
     <string name="ready_for_peers">Ready for peers</string>
@@ -142,7 +144,7 @@
     <string name="remove_control_characters">Remove control characters.</string>
     <string name="task_must_be_512_utf_8_bytes_or_fewer">Task must be 512 UTF-8 bytes or fewer.</string>
     <string name="that_task_already_exists">That task already exists.</string>
-    <string name="add_task">ADD TASK</string>
+    <string name="add_task">Add task</string>
     <string name="task">Task</string>
     <string name="finished">Finished</string>
     <string name="time">Time</string>
@@ -203,7 +205,7 @@
     <string name="peer_route_unavailable">Peer route unavailable</string>
     <string name="peer_route_stopped">Peer route stopped</string>
     <string name="history_choice_needed">History choice needed</string>
-    <string name="local_only">On device</string>
+    <string name="local_only">Saved on this device</string>
     <string name="offline_local">Offline · local</string>
     <string name="conflict">Conflict</string>
     <string name="syncing">Syncing</string>
@@ -264,7 +266,7 @@
     <plurals name="offline_queued"><item quantity="one">Offline · %1$d queued</item><item quantity="other">Offline · %1$d queued</item></plurals>
     <plurals name="conflict_queued"><item quantity="one">Conflict · %1$d queued</item><item quantity="other">Conflict · %1$d queued</item></plurals>
     <plurals name="retrying_queued"><item quantity="one">Retrying · %1$d queued</item><item quantity="other">Retrying · %1$d queued</item></plurals>
-    <plurals name="waiting_to_sync"><item quantity="one">%1$d waiting to sync</item><item quantity="other">%1$d waiting to sync</item></plurals>
+    <plurals name="waiting_to_sync"><item quantity="one">%1$d change waiting</item><item quantity="other">%1$d changes waiting</item></plurals>
     <plurals name="task_summary_accessibility"><item quantity="one">%1$s, %2$d finished pomodoro today, %3$s spent</item><item quantity="other">%1$s, %2$d finished pomodoros today, %3$s spent</item></plurals>
     <string name="history_planned_duration">Planned %1$s</string>
     <string name="finished_early">Finished early</string>
@@ -382,4 +384,48 @@
     <string name="route_failure_peer_accept_stopped">This device stopped accepting peers.</string>
     <!-- BCP 47 language of this catalog, so the app and the widget format numbers, dates and clock times in the language their text is shown in. Each translation sets this to its own language tag, never to a translated word. -->
     <string name="catalog_language_tag">en</string>
+    <string name="focus_assignment_explanation">Switch current session assigns all elapsed time to this task. Use next session leaves that time with the current task.</string>
+    <string name="switch_current_session">Switch current session</string>
+    <string name="use_next_session">Use next session</string>
+    <string name="continue_work">Continue %1$s?</string>
+    <string name="close_search">Close search</string>
+    <string name="search_tasks">Search tasks</string>
+    <string name="task_backlog">%1$s Backlog (%2$d)</string>
+    <string name="unpin_today">Today · Unpin</string>
+    <string name="pin_today">Pin for today</string>
+    <string name="set_estimate">Set estimate</string>
+    <string name="task_estimate_progress">%1$d of %2$d · %3$s</string>
+    <string name="estimated_focus_sessions">Estimated focus sessions</string>
+    <string name="estimate_hint">Enter a positive whole number. Leave blank to remove the estimate.</string>
+    <string name="repeat_unavailable">Task unavailable</string>
+    <string name="repeat_focus">Repeat focus</string>
+    <string name="last_seven_days">Last seven days</string>
+    <plurals name="weekly_focus"><item quantity="one">%1$s focused · %2$d session</item><item quantity="other">%1$s focused · %2$d sessions</item></plurals>
+    <string name="weekly_task">%1$s · %2$s</string>
+    <string name="previous_day">Previous day</string>
+    <string name="next_day">Next day</string>
+    <string name="no_sessions_day">No sessions on this day</string>
+    <string name="previous_session">Previous session</string>
+    <string name="next_session">Next session</string>
+    <string name="day_start">00:00</string>
+    <string name="day_end">24:00</string>
+    <string name="timeline_key">Select a block for details. Red marks interruptions. Gaps show time between sessions.</string>
+    <string name="unknown_start">Unknown</string>
+    <string name="session_details">%1$s · %2$s · %3$s</string>
+    <string name="session_interval">Approx. start %1$s · End %2$s. Pauses excluded.</string>
+    <string name="more_controls">More controls</string>
+    <string name="focus_finish_cancel">Finish counts elapsed focus time. Cancel excludes it from completed focus totals.</string>
+    <string name="long_break_ready">Long break ready</string>
+    <plurals name="focus_until_long_break"><item quantity="one">One focus until long break</item><item quantity="other">%1$d focuses until long break</item></plurals>
+    <string name="alert_settings">Timer notification settings</string>
+    <string name="completion_sync_error">Task completion changes could not sync. Check your connection and retry.</string>
+    <string name="completion_sync_failed">Check task sync</string>
+    <string name="this_device">This device</string>
+    <string name="workspace_summary">%1$s · Tasks %2$d · Sessions %3$d</string>
+    <string name="workspace_settings">Focus %1$s · Short break %2$s · Long break %3$s · %4$s</string>
+    <string name="automatic_breaks">Breaks start automatically</string>
+    <string name="manual_breaks">Breaks start manually</string>
+    <string name="synced_just_now">Synced just now</string>
+    <string name="widget_next_task">Select %1$s for the next focus</string>
+    <string name="widget_queued_task">%1$s · Next %2$s</string>
 </resources>
