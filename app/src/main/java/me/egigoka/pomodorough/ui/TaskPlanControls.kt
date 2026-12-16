@@ -37,12 +37,22 @@ internal fun rememberTaskBoard(state: AppState, tasks: LazyListState): TaskBoard
     }
 }
 
+internal data class TaskPlan(val board: TaskBoard, val history: List<HistoryItem>)
+
 @Composable
-internal fun TaskPlanControls(board: TaskBoard, task: FocusTask, history: List<HistoryItem>, enabled: Boolean) {
+internal fun TaskPlanControls(plan: TaskPlan, task: FocusTask, enabled: Boolean, expanded: Boolean) {
+    val (board, history) = plan
     var estimate by remember(board, task.id) { mutableIntStateOf(board.estimate(task.id)) }
     var editing by remember(board, task.id) { mutableStateOf(false) }
+    if (!expanded && estimate == 0) return
     val progress = remember(history, task.id) {
         history.filter { it.taskId == task.id && it.phase == TimerPhase.Focus && it.status == TimerStatus.Completed }
+    }
+    if (!expanded) {
+        Text(catalogStringResource(
+            R.string.task_estimate_progress, progress.size, estimate, formatTaskDuration(progress.sumOf { it.countedElapsedMs() }),
+        ))
+        return
     }
     FlowRow(Modifier.fillMaxWidth()) {
         TextButton(enabled = enabled, onClick = { board.togglePin(task.id) }) {

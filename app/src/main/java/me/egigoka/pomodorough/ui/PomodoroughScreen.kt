@@ -103,6 +103,7 @@ import kotlin.math.sin
 import kotlinx.coroutines.delay
 import me.egigoka.pomodorough.R
 import me.egigoka.pomodorough.data.AppState
+import me.egigoka.pomodorough.data.DurationsMs
 import me.egigoka.pomodorough.data.AuthStatus
 import me.egigoka.pomodorough.data.BootstrapStrategy
 import me.egigoka.pomodorough.data.CanonicalTimer
@@ -142,6 +143,7 @@ fun PomodoroughScreen(
     onJoinInviteChange: (String) -> Unit = {},
     taskEditing: TaskEditingActions = TaskEditingActions(),
     joinInviteFailed: Boolean = false,
+    onApplyPreset: ((DurationsMs) -> Unit)? = null,
 ) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         if (!state.ready) {
@@ -158,7 +160,7 @@ fun PomodoroughScreen(
                 onShareIrohInvite,
                 onDeleteAccount, onOpenPrivacy,
                 joinInviteDraft, onJoinInviteChange, taskEditing,
-                joinInviteFailed = joinInviteFailed,
+                joinInviteFailed = joinInviteFailed, onApplyPreset = onApplyPreset,
             ))
         }
     }
@@ -167,11 +169,11 @@ fun PomodoroughScreen(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun LoadingScreen() {
-    LightSystemBarIconsOnInk()
+    PanelSystemBarIcons()
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Ink)
+            .background(panelSurface())
             .systemBarsPadding(),
         contentAlignment = Alignment.Center,
     ) {
@@ -184,7 +186,7 @@ private fun LoadingScreen() {
             Spacer(Modifier.height(28.dp))
             Text(
                 stringResource(R.string.loading_your_timer),
-                color = darkModeTextColor(Cloud),
+                color = panelInk(),
                 style = MaterialTheme.typography.titleLarge,
             )
         }
@@ -211,4 +213,5 @@ internal data class TimerScreenActions(
     val onJoinInviteChange: (String) -> Unit = {},
     val taskEditing: TaskEditingActions = TaskEditingActions(),
     val joinInviteFailed: Boolean = false,
+    val onApplyPreset: ((DurationsMs) -> Unit)? = null,
 )

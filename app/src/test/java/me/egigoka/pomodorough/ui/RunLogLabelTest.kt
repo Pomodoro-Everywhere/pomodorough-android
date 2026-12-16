@@ -64,7 +64,7 @@ class RunLogLabelTest {
         }
 
         compose.onNodeWithText("RUN LOG / THIS DEVICE").assertExists()
-        compose.onNodeWithContentDescription("3 arrivals").assertExists()
+        compose.onNodeWithContentDescription("3 sessions").assertExists()
         compose.onNodeWithText("03").assertDoesNotExist()
     }
 }

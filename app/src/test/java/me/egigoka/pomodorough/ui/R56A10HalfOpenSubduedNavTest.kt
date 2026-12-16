@@ -273,7 +273,7 @@ class R56A10HalfOpenSubduedNavTest {
         const val PhonePortrait = "en-w411dp-h891dp-420dpi"
         const val FutureAnchor = "2999-01-01T00:00:00Z"
         const val ChannelTolerance = 0.03f
-        val SubduedIndicator = Cloud.copy(alpha = 0.14f).compositeOver(Ink)
+        val SubduedIndicator = Violet.copy(alpha = 0.14f).compositeOver(PaleSky)
         val NoActions = TimerContentActions(
             AppHeaderActions({}, {}, {}),
             TimerHeroActions({}, {}, {}, {}, {}),

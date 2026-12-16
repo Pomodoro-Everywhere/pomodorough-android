@@ -44,10 +44,10 @@ internal fun InkSurfaceOutlinedButton(
 // theme (1.00:1). A disabled label keeps the surface's content colour instead.
 @Composable
 internal fun inkSurfaceButtonColors(pressed: Boolean): ButtonColors {
-    val content = darkModeTextColor(Cloud)
+    val content = panelInk()
     return ButtonDefaults.outlinedButtonColors(
         containerColor = if (pressed) content else Color.Transparent,
-        contentColor = if (pressed) Ink else content,
+        contentColor = if (pressed) panelSurface() else content,
         disabledContentColor = content.copy(alpha = DisabledControlAlpha),
     )
 }

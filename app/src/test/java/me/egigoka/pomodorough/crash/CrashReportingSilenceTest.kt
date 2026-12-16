@@ -65,6 +65,7 @@ class CrashReportingSilenceTest {
         "me/egigoka/pomodorough/widget/WidgetRedrawReceiver.kt",
         "me/egigoka/pomodorough/widget/WidgetRefresh.kt",
         "me/egigoka/pomodorough/timer/BootReceiver.kt",
+        "me/egigoka/pomodorough/ui/FocusRain.kt",
         "me/egigoka/pomodorough/ui/TimerHero.kt",
         "me/egigoka/pomodorough/ui/TimerScreenScaffold.kt",
         "me/egigoka/pomodorough/ui/UiComponents.kt",

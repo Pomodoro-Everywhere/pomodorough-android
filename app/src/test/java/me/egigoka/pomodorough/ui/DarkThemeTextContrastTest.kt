@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -117,9 +118,8 @@ class DarkThemeTextContrastTest {
         snackbarLabels.forEach(::assertReadable)
     }
 
-    // The header is Ink in both themes; the light error role is dark red.
     @Test
-    fun lightHeaderResetLocalAccountReadsOnInk() {
+    fun lightHeaderResetLocalAccountReadsOnSky() {
         render(darkTheme = false, phase = TimerPhase.Focus, localAccountResetRequired = true)
         assertReadable("Reset local account")
     }
@@ -137,6 +137,7 @@ class DarkThemeTextContrastTest {
     fun darkTaskRowDeleteKeepsDangerColour() {
         render(darkTheme = true, phase = TimerPhase.Focus, tasks = listOf(alphaTask))
         openTab("Tasks")
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         assertDangerLabel("Delete")
     }
 
@@ -191,6 +192,7 @@ class DarkThemeTextContrastTest {
     fun lightDestructiveLabelsKeepDangerColour() {
         render(darkTheme = false, phase = TimerPhase.Focus, network = openRoom, tasks = listOf(alphaTask))
         openTab("Tasks")
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         assertDangerLabel("Delete")
         openTab("Sync")
         assertDangerLabel("Leave room")

@@ -52,6 +52,7 @@ class TaskRenameRowTest {
         focus.performClick()
         focus.assertIsSelected().assertIsEnabled()
         assertEquals(bounds, focus.fetchSemanticsNode().boundsInRoot)
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Rename Alpha").performClick()
         focus.assertDoesNotExist()
         compose.onNode(hasSetTextAction()).assertIsFocused()
@@ -61,6 +62,7 @@ class TaskRenameRowTest {
     fun pencilOpensFocusedEditorPrefilledWithTitle() {
         val row = renderRow()
 
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Rename Alpha").performClick()
 
         compose.onNode(hasSetTextAction()).assertTextContains("Alpha")
@@ -71,6 +73,7 @@ class TaskRenameRowTest {
     @Test
     fun doneCommitsChangedTitleWithTaskId() {
         val row = renderRow()
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Rename Alpha").performClick()
 
         compose.onNode(hasSetTextAction()).performTextClearance()
@@ -79,12 +82,13 @@ class TaskRenameRowTest {
 
         assertEquals(listOf("task-alpha" to "Beta"), row.renamed)
         assertEquals(0, row.cancels)
-        compose.onNodeWithContentDescription("Rename Alpha").assertExists()
+        compose.onNodeWithContentDescription("More actions for Alpha").assertExists()
     }
 
     @Test
     fun cancelIconEmitsNoRename() {
         val row = renderRow()
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Rename Alpha").performClick()
         compose.onNode(hasSetTextAction()).performTextInput(" draft")
 
@@ -92,12 +96,13 @@ class TaskRenameRowTest {
 
         assertEquals(emptyList<Pair<String, String>>(), row.renamed)
         assertEquals(1, row.cancels)
-        compose.onNodeWithContentDescription("Rename Alpha").assertExists()
+        compose.onNodeWithContentDescription("More actions for Alpha").assertExists()
     }
 
     @Test
     fun unchangedTitleCancelsOnDone() {
         val row = renderRow()
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Rename Alpha").performClick()
 
         compose.onNode(hasSetTextAction()).performImeAction()
@@ -109,6 +114,7 @@ class TaskRenameRowTest {
     @Test
     fun blankTitleCancelsOnDone() {
         val row = renderRow()
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Rename Alpha").performClick()
 
         compose.onNode(hasSetTextAction()).performTextClearance()
@@ -126,6 +132,7 @@ class TaskRenameRowTest {
     @Test
     fun editorOpensWithTheWholeTitleSelected() {
         renderRow(BulkTitle)
+        compose.onNodeWithContentDescription("More actions for $BulkTitle").performClick()
         compose.onNodeWithContentDescription("Rename $BulkTitle").performClick()
 
         val field = compose.onNode(hasSetTextAction())
@@ -137,6 +144,7 @@ class TaskRenameRowTest {
     @Test
     fun typingReplacesTheSelectedTitle() {
         val row = renderRow(BulkTitle)
+        compose.onNodeWithContentDescription("More actions for $BulkTitle").performClick()
         compose.onNodeWithContentDescription("Rename $BulkTitle").performClick()
 
         compose.onNode(hasSetTextAction()).performTextInput("Z")

@@ -191,9 +191,9 @@ class R55AV01FoldPaneContrastTest {
 
     private fun assertPartsInsetOnSurface(frame: Bitmap) {
         val readout = frameBox(frame, node(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)))
-        assertBesideEdges("readout", frame, readout, expected = Ink, onSurface = true)
+        assertBesideEdges("readout", frame, readout, expected = PaleSky, onSurface = true)
         val selector = frameBox(frame, node(hasText(SelectorLabels.first()) and hasClickAction()))
-        assertBesideEdges("task selector", frame, selector, expected = Ink, onSurface = true)
+        assertBesideEdges("task selector", frame, selector, expected = PaleSky, onSurface = true)
     }
 
     private fun assertBesideEdges(part: String, frame: Bitmap, box: IntRect, expected: Color, onSurface: Boolean) {

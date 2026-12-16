@@ -105,6 +105,10 @@ internal fun TaskDeletionUndoSnackbar(
 @Composable
 internal fun UndoSnackbarHost(host: SnackbarHostState, modifier: Modifier = Modifier) {
     SnackbarHost(host, modifier) { snackbar ->
+        if (snackbar.visuals.duration != SnackbarDuration.Indefinite) {
+            Snackbar(snackbar)
+            return@SnackbarHost
+        }
         val focus = remember { FocusRequester() }
         LaunchedEffect(snackbar) { focus.requestFocus() }
         TaskDeletionSnackbar(snackbar, Modifier.focusRequester(focus))

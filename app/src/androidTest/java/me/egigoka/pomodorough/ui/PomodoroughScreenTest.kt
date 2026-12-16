@@ -125,7 +125,7 @@ class PomodoroughScreenTest {
         composeRule.onNodeWithText("Saved on this device").assertExists()
         composeRule.onNodeWithText("Local clock · sign in to sync").assertDoesNotExist()
         composeRule.onNode(hasText("History") or hasContentDescription("History")).performClick()
-        composeRule.onNodeWithText("Recent arrivals").assertExists()
+        composeRule.onNodeWithText("Sessions").assertExists()
         composeRule.onNodeWithText("Focus · queued").assertDoesNotExist()
         val completedFocusRow = hasContentDescription("Focus, Completed", substring = true)
         arrivalsRunLogList().performScrollToNode(completedFocusRow)
@@ -206,7 +206,7 @@ class PomodoroughScreenTest {
         setScreen(AppState(ready = true, authStatus = AuthStatus.Loading))
 
         composeRule.onNodeWithText("Start focus").assertIsNotEnabled()
-        composeRule.onNode(hasText("Pattern") or hasContentDescription("Pattern")).performClick()
+        composeRule.onNode(hasText("Settings") or hasContentDescription("Settings")).performClick()
         composeRule.onNodeWithContentDescription("Increase Focus duration").assertIsNotEnabled()
     }
 
@@ -288,6 +288,7 @@ class PomodoroughScreenTest {
         composeRule.onNodeWithContentDescription(
             "Accessibility audit, 2 finished pomodoros today, 25 min spent",
         ).assertExists()
+        composeRule.onNodeWithContentDescription("More actions for Accessibility audit").performClick()
         composeRule.onNodeWithText("Delete").assertExists()
     }
 
@@ -351,7 +352,7 @@ class PomodoroughScreenTest {
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
 
-        composeRule.onNode(hasText("Pattern") or hasContentDescription("Pattern")).performClick()
+        composeRule.onNode(hasText("Settings") or hasContentDescription("Settings")).performClick()
         composeRule.onNodeWithContentDescription("Decrease Focus duration")
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
@@ -360,6 +361,7 @@ class PomodoroughScreenTest {
             .assertWidthIsAtLeast(48.dp)
 
         composeRule.onNode(hasText("Tasks") or hasContentDescription("Tasks")).performClick()
+        composeRule.onNodeWithContentDescription("More actions for Accessibility audit").performClick()
         composeRule.onNodeWithText("Delete")
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
@@ -369,7 +371,7 @@ class PomodoroughScreenTest {
     fun navigationDestinationsHaveOneSemanticTargetEach() {
         setScreen(AppState(ready = true, authStatus = AuthStatus.SignedIn))
 
-        listOf("Timer", "Tasks", "Pattern", "History").forEach { label ->
+        listOf("Timer", "Tasks", "Settings", "History").forEach { label ->
             composeRule.onAllNodes(hasText(label) or hasContentDescription(label))
                 .assertCountEquals(1)
         }

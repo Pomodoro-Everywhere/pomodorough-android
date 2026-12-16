@@ -10,12 +10,17 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Canvas as ComposeCanvas
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewRootForTest
@@ -24,6 +29,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
@@ -46,7 +52,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * R56-A04: verifies that AlpineDial backdrop, PhaseSky (clouds/stars/symbol),
  * and the orbit ring (progress arc + minute ticks) paint in back-to-front order
- * so ticks stay readable over clouds and sunset while large fonts still hide
+ * so ticks stay readable over clouds and stars while large fonts still hide
  * the celestial symbol when labelTop < ringPx * 0.26f.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -170,21 +176,144 @@ class R56A04DialSkyLayerOrderTest {
     }
 
     @Test
-    fun dialTickColorAdaptsAcrossMorningAndSunsetAndRespectsSkyClearanceAndProgressHelpers() {
-        for (phase in listOf(TimerPhase.Focus, TimerPhase.ShortBreak)) {
-            for (progress in listOf(0.0f, 0.5f, 0.85f, 0.95f, 1.0f)) {
-                val sunsetAlpha = sunsetAlpha(phase, progress)
-                for (yPercent in listOf(0.06f, 0.12f, 0.18f, 0.28f, 0.42f)) {
-                    val bg = focusSkyColorAt(yPercent, sunsetAlpha)
-                    val tick = dialTickColor(phase, xFraction = 0.5f, yFraction = yPercent, progress = progress)
-                    val ratio = contrastRatio(tick.compositeOver(bg), bg)
-                    assertTrue(
-                        "progress=$progress y=$yPercent contrast %.2f:1 < $MinTickContrast:1".format(ratio),
-                        ratio >= MinTickContrast,
-                    )
+    fun brightFocusSunAndDarkBreakCrescentsPersistAcrossDialThemes() {
+        val positions = mapOf(
+            TimerPhase.Focus to listOf(22, 16, 14),
+            TimerPhase.ShortBreak to listOf(14, 18, 22),
+            TimerPhase.LongBreak to listOf(20, 16, 20),
+        )
+        for (dusk in listOf(false, true)) {
+            val skies = mutableSetOf<Color>()
+            for ((phase, heights) in positions) {
+                for ((index, y) in heights.withIndex()) {
+                    val progress = index / 2f
+                    val dial = renderLandscape(phase, progress, dusk)
+                    val detail = "phase=$phase dusk=$dusk progress=$progress"
+                    val x = 34 + index * 16
+                    val left = dial.atPercent(x - 2, y)
+                    val right = dial.atPercent(x + 2, y)
+                    val sky = dial.atPercent(50, 7)
+                    if (index == 1) skies.add(sky)
+                    assertTrue("Missing illuminated edge $detail $left", relativeLuminance(left) > 0.52)
+                    if (phase == TimerPhase.Focus) {
+                        assertTrue("Expected daytime $detail $sky", relativeLuminance(sky) > 0.25)
+                        assertTrue("Expected full sun $detail $right", right.red > 0.9f && right.green > 0.70f)
+                    } else {
+                        assertTrue("Expected night $detail $sky", relativeLuminance(sky) < 0.12)
+                        assertTrue("Expected crescent $detail $right", contrastRatio(left, right) > 1.5)
+                    }
+                    assertTickContrast(dial, phase, detail)
                 }
             }
+            assertEquals("Distinct skies for each phase", positions.size, skies.size)
         }
+    }
+
+    @Test
+    fun completingFocusThenABreakFadesTheRealDialInBothDirections() {
+        val focus = focusDialState(1f)
+        var state by mutableStateOf(focus)
+        compose.setContent {
+            PomodoroughTheme(darkTheme = false) {
+                TimerOrbitDial(state, phasePalette(state.settings.selectedPhase), orbitSize = 318.dp)
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        fun skyLight(): Double {
+            val frame = renderRootBitmap(TimerDialTag)
+            // Sample clear sky outside the glow of both the setting and the rising sun.
+            val top = dialPercentBox(frame, dialBoundsInRoot(), 0.18f, 0.22f, 0.005f)
+            return relativeLuminance(dominantColorInBox(frame, top))
+        }
+        val day = skyLight()
+        changeScene {
+            state = focus.copy(
+                timer = requireNotNull(focus.timer).copy(status = TimerStatus.Completed),
+                settings = focus.settings.copy(selectedPhase = TimerPhase.ShortBreak),
+            )
+        }
+        compose.mainClock.advanceTimeBy(620)
+        val twilight = skyLight()
+        compose.mainClock.advanceTimeBy(740)
+        val night = skyLight()
+        assertTrue("Day $day / twilight $twilight / night $night", day > twilight && twilight > night)
+        assertTrue("Break sky $night", night < 0.12)
+        changeScene {
+            state = state.copy(
+                timer = requireNotNull(state.timer).copy(phase = TimerPhase.ShortBreak),
+                settings = focus.settings,
+            )
+        }
+        compose.mainClock.advanceTimeBy(620)
+        val dawn = skyLight()
+        assertTrue("Dawn $dawn", dawn > night && dawn < day)
+        compose.mainClock.advanceTimeBy(740)
+        assertEquals(day, skyLight(), 0.01)
+    }
+
+    @Test
+    fun skyKeepsBothOrbitsAndIgnoresTicksAndMotionDisabled() {
+        val focus = SkyPosition(TimerPhase.Focus, TimerStatus.Running, mutableFloatStateOf(0.99f))
+        val night = SkyPosition(TimerPhase.LongBreak, TimerStatus.Running, mutableFloatStateOf(0.01f))
+        var position by mutableStateOf(focus)
+        var motion by mutableStateOf(true)
+        lateinit var sky: DialSkyTransition
+        compose.setContent { sky = rememberDialSky(position, motion) }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        assertEquals(0f, sky.darkness.value)
+        changeScene { position = night }
+        compose.mainClock.advanceTimeBy(620)
+        assertEquals(focus, sky.day)
+        assertEquals(night, sky.night)
+        assertEquals(0.5f, sky.darkness.value, 0.08f)
+        changeScene { position = night.copy(progress = mutableFloatStateOf(0.02f)) }
+        compose.mainClock.advanceTimeBy(690)
+        assertEquals(1f, sky.darkness.value)
+        changeScene {
+            motion = false
+            position = focus
+        }
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(0f, sky.darkness.value)
+        changeScene { position = night }
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(1f, sky.darkness.value)
+    }
+
+    private fun changeScene(change: () -> Unit) {
+        compose.runOnUiThread {
+            change()
+            Snapshot.sendApplyNotifications()
+        }
+        compose.mainClock.advanceTimeByFrame()
+    }
+
+    private fun renderLandscape(phase: String, progress: Float, dusk: Boolean): Bitmap {
+        val frame = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
+        val size = Size(frame.width.toFloat(), frame.height.toFloat())
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, ComposeCanvas(frame.asImageBitmap()), size) {
+            AlpineDial(size.minDimension, phase, dusk).paint(this)
+            PhaseSky(size.minDimension, phase).paint(this, progress)
+        }
+        return frame
+    }
+
+    private fun Bitmap.atPercent(x: Int, y: Int) = Color(getPixel(width * x / 100, height * y / 100))
+
+    private fun assertTickContrast(dial: Bitmap, phase: String, detail: String) {
+        for (y in listOf(6, 12, 18, 28, 42)) {
+            val x = if (y == 6) 50 else 22
+            val background = dial.atPercent(x, y)
+            val tick = dialTickColor(phase, xFraction = x / 100f, yFraction = y / 100f)
+            val ratio = contrastRatio(tick.compositeOver(background), background)
+            assertTrue("$detail y=$y contrast $ratio < $MinTickContrast", ratio >= MinTickContrast)
+        }
+    }
+
+    @Test
+    fun skyRespectsLabelClearanceAndMotionSettings() {
         assertTrue(skyFitsAboveLabels(ringDiameter = 300, labelTop = 78))
         assertFalse(skyFitsAboveLabels(ringDiameter = 300, labelTop = 77))
         assertEquals(0.95f, dialSkyProgress(TimerStatus.Paused, 0.95f, animatorsEnabled = true), 0.001f)

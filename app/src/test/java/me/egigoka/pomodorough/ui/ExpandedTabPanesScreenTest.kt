@@ -54,7 +54,7 @@ class ExpandedTabPanesScreenTest {
         val (leading, trailing) = assertTwoPanesSideBySide("Timer")
         assertInside("dial", bounds(hasTestTag(TimerDialTag)), leading)
         assertInside("task picker", bounds(hasText(string(R.string.focus_task)) and inTrailingPane), trailing)
-        assertInside("task row", bounds(hasContentDescription("Delete Alpha")), trailing)
+        assertInside("task row", bounds(hasContentDescription("More actions for Alpha")), trailing)
     }
 
     // The dial uses the pane: it is larger than the phone maximum, and the
@@ -75,7 +75,7 @@ class ExpandedTabPanesScreenTest {
     fun tabletLandscapeShowsTwoPanesOnPatternArrivalsAndNetwork() {
         render()
         openTab(MainTab.Pattern)
-        val pattern = assertTwoPanesSideBySide("Pattern")
+        val pattern = assertTwoPanesSideBySide("Settings")
         assertInside("phase list", bounds(hasText(string(R.string.service_pattern))), pattern.first)
         assertInside("pattern settings", bounds(hasText(string(R.string.auto_start_breaks))), pattern.second)
 
@@ -121,11 +121,12 @@ class ExpandedTabPanesScreenTest {
         bounds(hasText(string(R.string.run_log_this_device)) and hasAnyAncestor(hasTestTag(LeadingPaneTag))).top
 
     @Test
-    fun tabletLandscapeKeepsTheTasksTabAsOnePane() {
+    fun tabletLandscapeKeepsTheTimerBesideTasks() {
         render()
         openTab(MainTab.Tasks)
-        assertEquals(0, paneCount())
-        compose.onNode(hasContentDescription("Delete Alpha")).assertExists()
+        val (timer, board) = assertTwoPanesSideBySide("Tasks")
+        assertInside("dial", bounds(hasTestTag(TimerDialTag)), timer)
+        assertInside("task row", bounds(hasContentDescription("More actions for Alpha")), board)
     }
 
     @Test

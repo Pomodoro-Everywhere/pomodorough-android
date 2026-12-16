@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Pomodorough</string>
-    <string name="timer_complete_channel">Timer arrivals</string>
+    <string name="timer_complete_channel">Timer alerts</string>
     <string name="timer_complete_title">Session complete</string>
     <string name="timer_complete_next">Next: %1$s</string>
     <string name="timer_end_awaiting_trusted_time">Pomodorough records the end when the device is back online.</string>
     <string name="stop_sound">Stop sound</string>
-    <string name="notification_intro_title">Never miss an arrival</string>
+    <string name="notification_intro_title">Get notified when a session ends</string>
     <string name="notification_intro_body">Allow notifications so Pomodorough can alert you when a timer finishes, including while another app is open.</string>
     <string name="notification_denied_title">Timer alerts are off</string>
     <string name="notification_denied_body">You can enable notifications in Settings. Timers still run, but no notification will appear when they finish.</string>
@@ -23,8 +23,8 @@
     <string name="changes_resolved_on_another_device">Changes resolved on another device</string>
     <string name="conflict_card_sentence">Some changes made here were not applied as they were, so Pomodorough kept the saved version; check your timer and tasks before you go on.</string>
     <string name="no_tasks_yet">No tasks yet</string>
-    <string name="add_a_task_then_assign_it_before_starting">Add a task, then assign it before starting focus.</string>
-    <string name="no_arrivals_yet">No arrivals yet</string>
+    <string name="add_a_task_then_assign_it_before_starting">Add a task, then tap Start focus to work on it.</string>
+    <string name="no_arrivals_yet">No sessions yet</string>
     <string name="your_first_run_appears_here">Your first run appears here.</string>
     <string name="account_sync">Account &amp; sync</string>
     <string name="open_network_routes">Open Sync routes</string>
@@ -75,7 +75,7 @@
     <string name="signing_in_2">Signing in</string>
     <string name="timer">Timer</string>
     <string name="tasks">Tasks</string>
-    <string name="pattern">Pattern</string>
+    <string name="pattern">Settings</string>
     <string name="arrivals">History</string>
     <string name="network">Sync</string>
     <string name="network_route">NETWORK ROUTE</string>
@@ -166,13 +166,13 @@
     <string name="resume">Resume</string>
     <string name="finish">Finish</string>
     <string name="route">ROUTE</string>
-    <string name="service_pattern">Service pattern</string>
-    <string name="choose_a_mode_and_duration">Choose a mode and duration</string>
+    <string name="service_pattern">Timer settings</string>
+    <string name="choose_a_mode_and_duration">Durations and auto-start sync.</string>
     <string name="deep_work">Deep work</string>
     <string name="quick_reset">Quick reset</string>
     <string name="full_recharge">Full recharge</string>
     <string name="auto_start_breaks">Auto-start breaks</string>
-    <string name="short_after_focus_long_every_fourth_completed_focus">Short after focus. Long every fourth completed focus.</string>
+    <string name="short_after_focus_long_every_fourth_completed_focus">Short after focus. Long after 4 sessions.</string>
     <string name="unassigned">Unassigned</string>
     <string name="deleted_task">Deleted task</string>
     <string name="completed_focus_summary_no_completed_focus_sessions">Completed focus summary. No completed focus sessions.</string>
@@ -182,8 +182,8 @@
     <string name="run_log_this_account">RUN LOG / THIS ACCOUNT</string>
     <string name="run_log_this_device">RUN LOG / THIS DEVICE</string>
     <string name="run_log_this_room">RUN LOG / THIS ROOM</string>
-    <plurals name="arrivals_count"><item quantity="one">%1$d arrival</item><item quantity="other">%1$d arrivals</item></plurals>
-    <string name="recent_arrivals">Recent arrivals</string>
+    <plurals name="arrivals_count"><item quantity="one">%1$d session</item><item quantity="other">%1$d sessions</item></plurals>
+    <string name="recent_arrivals">Sessions</string>
     <string name="queued"> · queued</string>
     <string name="dismiss">Dismiss</string>
     <string name="confirmation">Confirmation</string>
@@ -416,7 +416,7 @@
     <string name="more_controls">More controls</string>
     <string name="focus_finish_cancel">Finish counts elapsed focus time. Cancel excludes it from completed focus totals.</string>
     <string name="long_break_ready">Long break ready</string>
-    <plurals name="focus_until_long_break"><item quantity="one">One focus until long break</item><item quantity="other">%1$d focuses until long break</item></plurals>
+    <plurals name="focus_until_long_break"><item quantity="one">One session until long break</item><item quantity="other">%1$d sessions until long break</item></plurals>
     <string name="alert_settings">Timer notification settings</string>
     <string name="completion_sync_error">Task completion changes could not sync. Check your connection and retry.</string>
     <string name="completion_sync_failed">Check task sync</string>
@@ -428,4 +428,38 @@
     <string name="synced_just_now">Synced just now</string>
     <string name="widget_next_task">Select %1$s for the next focus</string>
     <string name="widget_queued_task">%1$s · Next %2$s</string>
+    <string name="complete_task">Complete %1$s</string>
+    <string name="reopen_task">Reopen %1$s</string>
+    <string name="more_task_actions">More actions for %1$s</string>
+    <string name="fewer_task_actions">Hide actions for %1$s</string>
+    <string name="start_focus">Start focus</string>
+    <string name="use_next">Use next</string>
+    <string name="next_focus">Up next</string>
+    <string name="focusing_now">Focusing now</string>
+    <string name="move_time_explanation">Move %1$s from %2$s to %3$s? Use next session keeps this time with %2$s.</string>
+    <string name="alpine">Alpine</string>
+    <string name="dusk">Dusk</string>
+    <string name="on_this_device">On this device</string>
+    <string name="local_preferences_hint">Dial theme, rain, presets, pins and estimates stay on this device.</string>
+    <string name="rain_sound">Gentle rain</string>
+    <string name="rain_hint">Plays during focus while the app is open. Stops when you pause or take a break.</string>
+    <string name="rain_failed">Rain stopped. Check audio output and try again.</string>
+    <string name="duration_presets">Duration presets</string>
+    <string name="preset_hint">Focus / short break / long break in minutes. Applying a preset updates workspace durations.</string>
+    <string name="save_durations">Save current durations</string>
+    <string name="preset_label">%1$d / %2$d / %3$d</string>
+    <string name="remove_preset">Remove preset %1$s</string>
+    <string name="current_preset">Current · %1$s</string>
+    <string name="remove_saved">Remove</string>
+    <string name="duration_unrecorded">Time unavailable</string>
+    <string name="task_session_credit">%1$s credited to %2$s · %3$s</string>
+    <plurals name="completed_of_estimate">
+        <item quantity="one">%1$d of %2$d session</item>
+        <item quantity="other">%1$d of %2$d sessions</item>
+    </plurals>
+    <string name="phase_started">%1$s. %2$s started · %3$s</string>
+    <string name="phase_ready">%1$s. Start %2$s · %3$s</string>
+    <string name="active_hours">Active hours</string>
+    <string name="full_day">Full day</string>
+    <string name="daily_trend_description">%1$s · %2$s</string>
 </resources>

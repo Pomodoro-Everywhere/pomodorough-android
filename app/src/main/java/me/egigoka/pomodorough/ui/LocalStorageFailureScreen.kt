@@ -26,11 +26,11 @@ import me.egigoka.pomodorough.R
 /** Startup could not read local storage; nothing was changed and Retry reads again. */
 @Composable
 internal fun LocalStorageFailureScreen(onRetry: () -> Unit) {
-    LightSystemBarIconsOnInk()
+    PanelSystemBarIcons()
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Ink)
+            .background(panelSurface())
             .systemBarsPadding(),
         contentAlignment = Alignment.Center,
     ) {
@@ -44,7 +44,7 @@ internal fun LocalStorageFailureScreen(onRetry: () -> Unit) {
             Text(
                 text = stringResource(R.string.local_storage_read_failed),
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                color = darkModeTextColor(Cloud),
+                color = panelInk(),
                 style = MaterialTheme.typography.titleLarge,
                 textAlign = TextAlign.Center,
             )

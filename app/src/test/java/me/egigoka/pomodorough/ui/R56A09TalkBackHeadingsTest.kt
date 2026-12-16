@@ -80,10 +80,10 @@ class R56A09TalkBackHeadingsTest {
             }
         }
         compose.onNodeWithText("Task board").assert(isHeading())
-        compose.onNodeWithText("TASK BOARD").assert(isHeading().not())
+        compose.onNodeWithText("TASK BOARD").assertDoesNotExist()
         compose.onNodeWithText("Add task").assert(isHeading().not())
         compose.onNodeWithContentDescription("Focus task, Write release notes").assert(isHeading().not())
-        compose.onNodeWithContentDescription("Delete Write release notes").assert(isHeading().not())
+        compose.onNodeWithContentDescription("More actions for Write release notes").assert(isHeading().not())
         assertEquals(listOf("Task board"), headingTexts())
     }
 
@@ -102,11 +102,11 @@ class R56A09TalkBackHeadingsTest {
                 )
             }
         }
-        compose.onNodeWithText("Service pattern").assert(isHeading())
-        compose.onNodeWithText("ROUTE").assert(isHeading().not())
+        compose.onNodeWithText("Timer settings").assert(isHeading())
+        compose.onNodeWithText("ROUTE").assertDoesNotExist()
         compose.onNodeWithText("Focus").assert(isHeading().not())
         compose.onNodeWithContentDescription("Auto-start breaks").assert(isHeading().not())
-        assertEquals(listOf("Service pattern"), headingTexts())
+        assertEquals(listOf("Timer settings"), headingTexts())
     }
 
     @Test
@@ -131,11 +131,11 @@ class R56A09TalkBackHeadingsTest {
                 }
             }
         }
-        compose.onNodeWithText("Recent arrivals").assert(isHeading())
+        compose.onNodeWithText("Sessions").assert(isHeading())
         compose.onNodeWithText("Completed focus").assert(isHeading())
         compose.onNodeWithContentDescription("Completed focus summary.", substring = true)
             .assert(isHeading().not())
-        assertEquals(listOf("Recent arrivals", "Completed focus"), headingTexts())
+        assertEquals(listOf("Sessions", "Completed focus"), headingTexts())
     }
 
     @Test

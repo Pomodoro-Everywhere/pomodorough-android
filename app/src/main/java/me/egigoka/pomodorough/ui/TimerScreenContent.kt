@@ -446,8 +446,8 @@ internal fun AppHeader(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = Ink,
-        contentColor = darkModeTextColor(Cloud),
+        color = panelSurface(),
+        contentColor = panelInk(),
         shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp),
     ) {
         Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 10.dp, bottom = 10.dp)) {
@@ -501,9 +501,7 @@ private fun HeaderAuthAction(state: AppState, actions: AppHeaderActions) {
             ) {
                 Text(
                     stringResource(if (reset) R.string.reset_local_account else R.string.sign_in),
-                    // The header is Ink in both themes, so the light error
-                    // role (dark red, 1.44:1 on Ink) cannot label it.
-                    color = if (reset) dangerTextColorOnInk() else darkModeTextColor(Butter),
+                    color = if (reset) dangerTextColor() else panelInk(),
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -514,7 +512,7 @@ private fun HeaderAuthAction(state: AppState, actions: AppHeaderActions) {
 @Composable
 private fun HeaderTextButton(label: String, onClick: () -> Unit, enabled: Boolean) {
     TextButton(onClick = onClick, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text(label, color = darkModeTextColor(Lavender))
+        Text(label, color = panelInk())
     }
 }
 
@@ -540,7 +538,7 @@ private fun HeaderSyncRow(state: AppState) {
             Text(
                 text = accountLabel,
                 modifier = Modifier.weight(1f),
-                color = darkModeTextColor(Cloud),
+                color = panelInk(),
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -583,24 +581,23 @@ private fun mainTabIcon(tab: MainTab): ImageVector = when (tab) {
 
 internal const val RailListTag = "landscapeRailList"
 
-// Station chrome: bar and rail share the header's Ink so the screen is
-// framed top and bottom, and the live destination lights in ticket gold.
+// The bar and rail share the header palette and gold selection indicator.
 @Composable
 private fun stationBarItemColors(subdued: Boolean) = NavigationBarItemDefaults.colors(
-    selectedIconColor = if (subdued) Cloud else Ink,
-    selectedTextColor = if (subdued) Cloud else Butter,
-    indicatorColor = if (subdued) Cloud.copy(alpha = 0.14f) else Butter,
-    unselectedIconColor = Lavender,
-    unselectedTextColor = Lavender,
+    selectedIconColor = if (subdued) panelInk(Cloud) else Ink,
+    selectedTextColor = if (subdued) panelInk(Cloud) else panelInk(Butter),
+    indicatorColor = if (subdued) panelInk(Cloud).copy(alpha = 0.14f) else Butter,
+    unselectedIconColor = panelInk(Lavender),
+    unselectedTextColor = panelInk(Lavender),
 )
 
 @Composable
 private fun stationRailItemColors(subdued: Boolean) = NavigationRailItemDefaults.colors(
-    selectedIconColor = if (subdued) Cloud else Ink,
-    selectedTextColor = if (subdued) Cloud else Butter,
-    indicatorColor = if (subdued) Cloud.copy(alpha = 0.14f) else Butter,
-    unselectedIconColor = Lavender,
-    unselectedTextColor = Lavender,
+    selectedIconColor = if (subdued) panelInk(Cloud) else Ink,
+    selectedTextColor = if (subdued) panelInk(Cloud) else panelInk(Butter),
+    indicatorColor = if (subdued) panelInk(Cloud).copy(alpha = 0.14f) else Butter,
+    unselectedIconColor = panelInk(Lavender),
+    unselectedTextColor = panelInk(Lavender),
 )
 
 @Composable
@@ -610,7 +607,7 @@ internal fun MainNavigationRail(
     onSelect: (MainTab) -> Unit,
 ) {
     val fontScale = LocalConfiguration.current.fontScale
-    NavigationRail(containerColor = Ink, contentColor = Cloud) {
+    NavigationRail(containerColor = panelSurface(), contentColor = panelInk(Cloud)) {
         // The rail column is fixed-height and unscrollable, so short
         // landscape clips trailing destinations. Weight bounds this list
         // to the remaining rail height and scrolls it without touching
@@ -642,7 +639,7 @@ internal fun MainNavigationBar(
     onSelect: (MainTab) -> Unit,
 ) {
     val fontScale = LocalConfiguration.current.fontScale
-    NavigationBar(containerColor = Ink, contentColor = Cloud) {
+    NavigationBar(containerColor = panelSurface(), contentColor = panelInk(Cloud)) {
         MainTab.entries.forEach { tab ->
             val label = stringResource(tab.labelRes)
             NavigationBarItem(

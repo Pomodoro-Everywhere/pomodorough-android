@@ -169,6 +169,7 @@ internal fun PatternPhaseList(
         PatternHeader()
         Spacer(Modifier.height(16.dp))
         PhaseCards(settings, mutationsEnabled && !active, onSelectPhase, onChangeDuration)
+        DurationPresets(settings.effectiveDurationsMs(), mutationsEnabled && !active)
     }
 }
 
@@ -185,13 +186,13 @@ internal fun PatternWideSettings(
     Column(modifier) {
         AutoStartBreaksCard(autoStartBreaks, mutationsEnabled, onSetAutoStart)
         Spacer(Modifier.height(12.dp))
+        LocalTimerSettings()
         VersionFooter(versionName = versionName)
     }
 }
 
 @Composable
 private fun PatternHeader() {
-    SectionLabel(stringResource(R.string.route))
     Text(
         stringResource(R.string.service_pattern),
         modifier = Modifier.semantics { heading() },
@@ -228,8 +229,8 @@ private fun AutoStartBreaksCard(checked: Boolean, enabled: Boolean, onCheckedCha
     val name = stringResource(R.string.auto_start_breaks)
     val state = stringResource(if (checked) R.string.switch_on else R.string.switch_off)
     Surface(
-        color = Ink,
-        contentColor = darkModeTextColor(Cloud),
+        color = panelSurface(),
+        contentColor = panelInk(),
         shape = MaterialTheme.shapes.large,
     ) {
         LabelledSwitchLayout(
@@ -253,7 +254,7 @@ private fun AutoStartBreaksLabel() {
         Text(stringResource(R.string.auto_start_breaks), style = MaterialTheme.typography.titleLarge)
         Text(
             stringResource(R.string.short_after_focus_long_every_fourth_completed_focus),
-            color = darkModeTextColor(Lavender),
+            color = panelInk(),
             style = MaterialTheme.typography.bodyMedium,
         )
     }

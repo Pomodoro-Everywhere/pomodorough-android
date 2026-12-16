@@ -43,7 +43,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -257,7 +260,7 @@ internal fun TaskSelectionMenu(
     }
 }
 
-// AND-12: the current choice carries a check mark and the selected state, so the open menu
+// AND-12: the current choice carries a radio indicator and the selected state, so the open menu
 // says which task the timer uses.
 @Composable
 private fun TaskSelectionItem(title: String, selected: Boolean, onClick: () -> Unit) {
@@ -270,7 +273,7 @@ private fun TaskSelectionItem(title: String, selected: Boolean, onClick: () -> U
             stateDescription = selectionDescription
         },
         trailingIcon = if (selected) {
-            { Icon(Icons.Outlined.Check, contentDescription = null) }
+            { RadioButton(selected = true, onClick = null) }
         } else null,
     )
 }
@@ -289,10 +292,21 @@ internal fun TaskBoardHeader(
     val submissionFailureCopy = stringResource(R.string.task_could_not_be_saved_try_again)
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
     Column(modifier) {
         TaskBoardSummary(summaries)
-        Spacer(Modifier.height(16.dp))
+        if (summaries.isNotEmpty() && !expanded && draftState.draft.isEmpty()) {
+            TextButton(onClick = { expanded = true }, enabled = mutationsEnabled) {
+                Text(stringResource(R.string.add_task))
+            }
+            return@Column
+        }
         TaskDraftCard(
+            requestFocus = expanded,
+            onCancel = if (summaries.isEmpty()) null else ({
+                expanded = false
+                draftState.onDraftChange("")
+            }),
             draft = draftState.draft,
             error = draftState.submissionError ?: validationError?.takeIf { draftState.draft.isNotEmpty() },
             valid = validationError == null,
@@ -305,6 +319,7 @@ internal fun TaskBoardHeader(
                     // stops covering the tab bar. A rejected draft keeps
                     // focus for an immediate correction.
                     if (accepted) {
+                        expanded = false
                         focusManager.clearFocus()
                         keyboard?.hide()
                     }
@@ -318,7 +333,6 @@ internal fun TaskBoardHeader(
 private fun TaskBoardSummary(summaries: List<TaskDailySummary>) {
     val totalFinished = summaries.sumOf(TaskDailySummary::finishedPomodoros)
     val totalTime = summaries.sumOf(TaskDailySummary::timeSpentMs)
-    SectionLabel(stringResource(R.string.task_board))
     Text(
         stringResource(R.string.task_board_2),
         modifier = Modifier.semantics { heading() },
@@ -339,6 +353,8 @@ private fun TaskBoardSummary(summaries: List<TaskDailySummary>) {
 
 @Composable
 private fun TaskDraftCard(
+    requestFocus: Boolean,
+    onCancel: (() -> Unit)?,
     draft: String,
     error: String?,
     valid: Boolean,
@@ -346,37 +362,28 @@ private fun TaskDraftCard(
     onDraftChange: (String) -> Unit,
     onSubmit: () -> Unit,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.tertiaryContainer,
-        contentColor = darkModeTextColor(Ink),
-        shape = MaterialTheme.shapes.large,
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            OutlinedTextField(
-                value = draft,
-                onValueChange = onDraftChange,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.task)) },
-                placeholder = { Text(stringResource(R.string.write_release_notes)) },
-                singleLine = true,
-                enabled = enabled,
-                isError = draft.isNotEmpty() && !valid,
-                supportingText = { error?.let { Text(it) } },
-                // The keyboard's Done key adds the task under the same gate as the button.
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { if (enabled && valid) onSubmit() }),
-            )
-            Spacer(Modifier.height(10.dp))
-            Button(
-                onClick = onSubmit,
-                enabled = enabled && valid,
-                // R52-A05: minimum touch target only. The button grows
-                // with enlarged text instead of clipping it inside a
-                // fixed height.
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = darkModeTextColor(Cloud)),
-            ) { Text(stringResource(R.string.add_task)) }
-        }
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(requestFocus) { if (requestFocus) requester.requestFocus() }
+    OutlinedTextField(
+        value = draft,
+        onValueChange = onDraftChange,
+        modifier = Modifier.fillMaxWidth().focusRequester(requester),
+        label = { Text(stringResource(R.string.task)) },
+        placeholder = { Text(stringResource(R.string.write_release_notes)) },
+        singleLine = true,
+        enabled = enabled,
+        isError = error != null,
+        supportingText = error?.let { { Text(it) } },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { if (enabled && valid) onSubmit() }),
+    )
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        onCancel?.let { TextButton(onClick = it) { Text(stringResource(R.string.cancel)) } }
+        Button(
+            onClick = onSubmit,
+            enabled = enabled && valid,
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) { Text(stringResource(R.string.add_task)) }
     }
 }
 
@@ -428,6 +435,10 @@ internal data class TaskRowActions(
     val completed: Boolean = false,
     val onComplete: (() -> Unit)? = null,
     val onStart: (() -> Unit)? = null,
+    val onNext: (() -> Unit)? = null,
+    val queued: Boolean = false,
+    val canReassign: Boolean = false,
+    val plan: TaskPlan? = null,
 )
 
 @Composable
@@ -675,18 +686,50 @@ private fun TaskRowButtons(
     isFocusTask: Boolean,
     modifier: Modifier,
 ) {
-    FlowRow(modifier, horizontalArrangement = Arrangement.End, itemVerticalAlignment = Alignment.CenterVertically) {
-        actions.onStart?.let { start ->
-            Button(onClick = start, enabled = enabled) { Text(stringResource(R.string.widget_start)) }
-        }
-        actions.onComplete?.let { complete ->
-            TextButton(onClick = complete, enabled = enabled) {
-                Text(stringResource(if (actions.completed) R.string.undo else R.string.done))
+    val title = summary.task.title
+    var expanded by remember(summary.task.id) { mutableStateOf(false) }
+    Column(modifier, horizontalAlignment = Alignment.End) {
+        FlowRow(horizontalArrangement = Arrangement.End, itemVerticalAlignment = Alignment.CenterVertically) {
+            actions.onComplete?.let { complete ->
+                val label = catalogStringResource(if (actions.completed) R.string.reopen_task else R.string.complete_task, title)
+                Checkbox(actions.completed, { complete() }, Modifier.semantics { contentDescription = label }, enabled)
+            }
+            if (!actions.completed) TaskStartAction(title, actions, enabled, isFocusTask)
+            IconButton(onClick = { expanded = !expanded }) {
+                Icon(Icons.Filled.MoreVert, contentDescription = catalogStringResource(
+                    if (expanded) R.string.fewer_task_actions else R.string.more_task_actions, title,
+                ))
             }
         }
-        TaskFocusButton(summary.task.title, actions.onSelectFocus, enabled, isFocusTask)
-        RenameTaskButton(summary.task.title, actions.onBeginRename, enabled)
-        DeleteTaskButton(summary.task.title, actions.onDelete, enabled, Modifier)
+        if (expanded) FlowRow(horizontalArrangement = Arrangement.End, itemVerticalAlignment = Alignment.CenterVertically) {
+            if (!actions.completed && actions.onStart != null) {
+                TaskFocusButton(title, actions.onSelectFocus, enabled, isFocusTask)
+            }
+            if (actions.canReassign && !isFocusTask && !actions.completed) {
+                TextButton(onClick = actions.onSelectFocus, enabled = enabled) {
+                    Text(stringResource(R.string.switch_current_session))
+                }
+            }
+            RenameTaskButton(title, actions.onBeginRename, enabled)
+            DeleteTaskButton(summary.task.title, actions.onDelete, enabled, Modifier)
+        }
+        actions.plan?.let { TaskPlanControls(it, summary.task, enabled, expanded) }
+    }
+}
+
+@Composable
+private fun TaskStartAction(title: String, actions: TaskRowActions, enabled: Boolean, current: Boolean) {
+    when {
+        actions.onStart != null -> Button(onClick = actions.onStart, enabled = enabled) {
+            Text(stringResource(R.string.start_focus))
+        }
+        actions.onNext != null -> {
+            if (current && actions.canReassign) Text(stringResource(R.string.focusing_now))
+            TextButton(onClick = actions.onNext, enabled = enabled && !actions.queued) {
+                Text(stringResource(if (actions.queued) R.string.next_focus else R.string.use_next))
+            }
+        }
+        else -> TaskFocusButton(title, actions.onSelectFocus, enabled, current)
     }
 }
 

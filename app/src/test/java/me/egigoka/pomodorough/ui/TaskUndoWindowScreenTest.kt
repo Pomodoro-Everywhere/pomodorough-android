@@ -55,6 +55,7 @@ class TaskUndoWindowScreenTest {
     fun leavingTasksTabCommitsDeleteAndClosesSnackbar() {
         val repository = render(twoTasks)
         openTab("Tasks")
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Delete Alpha").performClick()
         compose.onNodeWithText("Deleted “Alpha”").assertExists()
         assertEquals(emptyList<String>(), repository.deletions)
@@ -73,6 +74,7 @@ class TaskUndoWindowScreenTest {
     @Config(qualifiers = "en-w1280dp-h800dp-land")
     fun taskBoardBesideTheTimerKeepsTheUndoWindow() {
         val repository = render(twoTasks)
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Delete Alpha").performClick()
         compose.onNodeWithText("Deleted “Alpha”").assertExists()
         compose.mainClock.advanceTimeBy(LongWait)
@@ -80,7 +82,7 @@ class TaskUndoWindowScreenTest {
 
         assertEquals(emptyList<String>(), repository.deletions)
         compose.onNodeWithText("Undo").performClick()
-        compose.onNodeWithContentDescription("Delete Alpha").assertExists()
+        compose.onNodeWithContentDescription("More actions for Alpha").assertExists()
         assertEquals(emptyList<String>(), repository.deletions)
     }
 
@@ -88,11 +90,12 @@ class TaskUndoWindowScreenTest {
     @Config(qualifiers = "en-w1280dp-h800dp-land")
     fun leavingTheTimerPanesCommitsDeleteAndClosesSnackbar() {
         val repository = render(twoTasks)
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Delete Alpha").performClick()
         compose.onNodeWithText("Deleted “Alpha”").assertExists()
         assertEquals(emptyList<String>(), repository.deletions)
 
-        openTab("Pattern")
+        openTab("Settings")
         compose.waitForIdle()
 
         assertEquals(listOf("task-alpha"), repository.deletions)
@@ -103,6 +106,7 @@ class TaskUndoWindowScreenTest {
     fun undoSnackbarStaysOnTasksTabUntilUndo() {
         val repository = render(twoTasks)
         openTab("Tasks")
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Delete Alpha").performClick()
         // Settle the click so the snackbar is up before the clock jumps.
         compose.onNodeWithText("Deleted “Alpha”").assertExists()
@@ -112,7 +116,7 @@ class TaskUndoWindowScreenTest {
 
         assertEquals(emptyList<String>(), repository.deletions)
         compose.onNodeWithText("Undo").performClick()
-        compose.onNodeWithContentDescription("Delete Alpha").assertExists()
+        compose.onNodeWithContentDescription("More actions for Alpha").assertExists()
         assertEquals(emptyList<String>(), repository.deletions)
     }
 
@@ -120,13 +124,14 @@ class TaskUndoWindowScreenTest {
     fun lastTaskRowScrollsClearOfUndoSnackbar() {
         render(manyTasks)
         openTab("Tasks")
+        compose.onNodeWithContentDescription("More actions for Task 1").performClick()
         compose.onNodeWithContentDescription("Delete Task 1").performClick()
         compose.onNodeWithText("Deleted “Task 1”").assertExists()
 
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(LastListIndex)
         compose.waitForIdle()
 
-        val lastRowBottom = compose.onNodeWithContentDescription("Delete Task $TaskCount")
+        val lastRowBottom = compose.onNodeWithContentDescription("More actions for Task $TaskCount")
             .fetchSemanticsNode().boundsInRoot.bottom
         val snackbarTop = compose.onNode(snackbar).fetchSemanticsNode().boundsInRoot.top
         assertTrue(
@@ -141,6 +146,7 @@ class TaskUndoWindowScreenTest {
     fun rotationKeepsTheUndoWindowAndARealStopEndsIt() {
         val repository = render(twoTasks)
         openTab("Tasks")
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Delete Alpha").performClick()
         compose.onNodeWithText("Deleted “Alpha”").assertExists()
 
@@ -162,6 +168,7 @@ class TaskUndoWindowScreenTest {
     fun keyboardDeleteMovesFocusToUndo() {
         render(twoTasks, inputMode = InputMode.Keyboard)
         openTab("Tasks")
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         val delete = compose.onNodeWithContentDescription("Delete Alpha")
         delete.requestFocus()
         delete.assertIsFocused()

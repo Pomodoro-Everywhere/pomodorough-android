@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+internal val PaleSky = Color(0xFFD7EFFF)
 val Ink = Color(0xFF111923)
 val Violet = Color(0xFF142C5C)
 val Butter = Color(0xFFF5D05B)
@@ -42,6 +43,14 @@ internal val Signage = FontFamily(
 )
 
 internal val LocalPomodoroughDarkTheme = staticCompositionLocalOf { false }
+
+@Composable
+internal fun panelSurface(dark: Color = Ink): Color =
+    if (LocalPomodoroughDarkTheme.current) dark else PaleSky
+
+@Composable
+internal fun panelInk(dark: Color = Color.White): Color =
+    if (LocalPomodoroughDarkTheme.current) dark else Violet
 
 private val lightColors = lightColorScheme(
     primary = Violet,

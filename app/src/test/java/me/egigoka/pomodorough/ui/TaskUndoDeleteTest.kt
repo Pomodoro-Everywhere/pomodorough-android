@@ -68,23 +68,25 @@ class TaskUndoDeleteTest {
     fun deleteHidesRowAndShowsUndoSnackbarWithoutRepositoryCall() {
         val repository = render()
 
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Delete Alpha").performClick()
 
         compose.onNodeWithText("Deleted “Alpha”").assertExists()
         compose.onNodeWithText("Undo").assertExists()
-        compose.onNodeWithContentDescription("Delete Alpha").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Delete Beta").assertExists()
+        compose.onNodeWithContentDescription("More actions for Alpha").assertDoesNotExist()
+        compose.onNodeWithContentDescription("More actions for Beta").assertExists()
         assertEquals(emptyList<String>(), repository.deletions)
     }
 
     @Test
     fun undoRestoresRowWithoutRepositoryCall() {
         val repository = render()
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Delete Alpha").performClick()
 
         compose.onNodeWithText("Undo").performClick()
 
-        compose.onNodeWithContentDescription("Delete Alpha").assertExists()
+        compose.onNodeWithContentDescription("More actions for Alpha").assertExists()
         compose.onNodeWithText("Deleted “Alpha”").assertDoesNotExist()
         assertEquals(emptyList<String>(), repository.deletions)
     }
@@ -93,6 +95,7 @@ class TaskUndoDeleteTest {
     @Test
     fun undoStaysAvailableWithNoTimeLimit() {
         val repository = render()
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Delete Alpha").performClick()
         compose.onNodeWithText("Deleted “Alpha”").assertExists()
 
@@ -101,7 +104,7 @@ class TaskUndoDeleteTest {
 
         assertEquals(emptyList<String>(), repository.deletions)
         compose.onNodeWithText("Undo").performClick()
-        compose.onNodeWithContentDescription("Delete Alpha").assertExists()
+        compose.onNodeWithContentDescription("More actions for Alpha").assertExists()
         assertEquals(emptyList<String>(), repository.deletions)
     }
 
@@ -110,6 +113,7 @@ class TaskUndoDeleteTest {
     @Test
     fun secondButtonIsLabelledDeleteNow() {
         render()
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Delete Alpha").performClick()
 
         compose.onNode(dismissAction).assertExists().assertHasClickAction()
@@ -119,6 +123,7 @@ class TaskUndoDeleteTest {
     @Test
     fun dismissActionDeletesExactlyOnce() {
         val repository = render()
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Delete Alpha").performClick()
 
         compose.onNode(dismissAction).assertHasClickAction().performClick()
@@ -129,21 +134,23 @@ class TaskUndoDeleteTest {
         compose.waitForIdle()
         assertEquals(listOf("task-alpha"), repository.deletions)
         compose.onNodeWithText("Deleted “Alpha”").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Delete Alpha").assertDoesNotExist()
+        compose.onNodeWithContentDescription("More actions for Alpha").assertDoesNotExist()
     }
 
     @Test
     fun secondDeleteFlushesFirstThenDefersNew() {
         val repository = render()
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Delete Alpha").performClick()
 
+        compose.onNodeWithContentDescription("More actions for Beta").performClick()
         compose.onNodeWithContentDescription("Delete Beta").performClick()
 
         assertEquals(listOf("task-alpha"), repository.deletions)
         compose.onNodeWithText("Deleted “Beta”").assertExists()
         compose.onNodeWithText("Deleted “Alpha”").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Delete Alpha").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Delete Beta").assertDoesNotExist()
+        compose.onNodeWithContentDescription("More actions for Alpha").assertDoesNotExist()
+        compose.onNodeWithContentDescription("More actions for Beta").assertDoesNotExist()
 
         compose.onNode(dismissAction).performClick()
         compose.waitForIdle()
@@ -153,6 +160,7 @@ class TaskUndoDeleteTest {
     @Test
     fun leavingTasksScreenDeletesExactlyOnceAndClosesSnackbar() {
         val repository = render()
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Delete Alpha").performClick()
         compose.onNodeWithText("Deleted “Alpha”").assertExists()
 
@@ -171,6 +179,7 @@ class TaskUndoDeleteTest {
     @Test
     fun undoSnackbarIsAnnouncedAsLiveRegion() {
         render()
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Delete Alpha").performClick()
 
         val liveRegion = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
@@ -183,6 +192,7 @@ class TaskUndoDeleteTest {
     @Test
     fun aRebuiltScreenShowsTheWindowTheRepositoryHolds() {
         val repository = render()
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Delete Alpha").performClick()
         compose.waitForIdle()
 

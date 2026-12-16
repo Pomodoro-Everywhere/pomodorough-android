@@ -250,7 +250,7 @@ internal fun BrandMark(
         Text(
             stringResource(R.string.pomodorough),
             modifier = Modifier.semantics { heading() },
-            color = darkModeTextColor(Cloud),
+            color = panelInk(),
             style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
             maxLines = labelMaxLines,
             overflow = TextOverflow.Ellipsis,
@@ -294,18 +294,7 @@ internal fun darkModeTextColor(lightColor: Color): Color =
 @Composable
 internal fun dangerTextColor(): Color = MaterialTheme.colorScheme.error
 
-// Ink stays dark in both themes, so the light error role (dark red,
-// 1.44:1 on Ink) cannot label it. Coral reads on Ink in the light theme;
-// the dark error role already does.
-@Composable
-internal fun dangerTextColorOnInk(): Color =
-    if (LocalPomodoroughDarkTheme.current) MaterialTheme.colorScheme.error else Danger
-
-// A77: Lavender keeps Ink text in both themes. White-on-Lavender is
-// 2.48:1 (WCAG AA fail); Ink-on-Lavender is 7.13:1. The navy focus card
-// keeps Cloud text in both themes (11.5:1). Other containers keep the
-// dark-mode inversion (light Butter needs Ink, dark navy tertiary needs
-// White).
+// Lavender keeps Ink text in both themes for WCAG AA contrast.
 internal fun textColorOnLavender(): Color = Ink
 
 internal fun contrastRatio(foreground: Color, background: Color): Double {
@@ -329,6 +318,7 @@ internal fun linearChannel(value: Float): Double {
 @Composable
 internal fun contentColorForContainer(container: Color): Color = when (container) {
     Lavender -> textColorOnLavender()
+    PaleSky -> Violet
     Violet -> darkModeTextColor(Cloud)
     else -> darkModeTextColor(Ink)
 }
@@ -345,12 +335,9 @@ internal fun phasePalette(phase: String): PhasePalette = when (phase) {
     else -> focusPalette()
 }
 
-// The focus card is platform navy in both themes, the same surface the
-// web and Apple dials sit on: the progress arc lights up in signal red,
-// the ticks read in Cloud, and ticket gold stays for digits and accents.
 @Composable
 private fun focusPalette(): PhasePalette =
-    PhasePalette(container = Violet, accent = Danger, onContainer = Cloud)
+    PhasePalette(container = panelSurface(Violet), accent = Danger, onContainer = panelInk(Cloud))
 
 @Composable
 internal fun syncLabel(state: AppState): String {

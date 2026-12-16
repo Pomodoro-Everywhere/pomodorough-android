@@ -210,7 +210,7 @@ class PomodoroughRtlAccessibilityTest {
     private fun navigatePrimaryRoutes(context: Context) {
         listOf(
             R.string.timer to R.string.resume,
-            R.string.tasks to R.string.task_board,
+            R.string.tasks to R.string.task_board_2,
             R.string.pattern to R.string.service_pattern,
             R.string.arrivals to R.string.recent_arrivals,
         ).forEach { (navigationLabel, routeHeading) ->

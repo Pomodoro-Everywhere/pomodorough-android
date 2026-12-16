@@ -48,11 +48,10 @@ internal fun ExpandedTabPanes(tabs: MainTabInputs) {
                 PaneHeader(tabs, Modifier.heightIn(max = headerMaxHeight))
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     when (activeTab) {
-                        MainTab.Timer -> TimerPanes(tabs)
+                        MainTab.Timer, MainTab.Tasks -> TimerPanes(tabs)
                         MainTab.Pattern -> PatternPanes(tabs)
                         MainTab.Arrivals -> ArrivalsPanes(tabs)
                         MainTab.Network -> NetworkPanes(tabs)
-                        MainTab.Tasks -> error("The Tasks tab is the task board alone")
                     }
                 }
             }
@@ -116,11 +115,20 @@ private fun RowScope.TimerPanes(tabs: MainTabInputs) {
             TimerPane(heroState, heroActions)
         }
     }
+    TaskBoardPane(tabs, Modifier.trailingPane(this), includeHeader = false)
+}
+
+@Composable
+internal fun TaskBoardPane(tabs: MainTabInputs, modifier: Modifier, includeHeader: Boolean) {
+    val state = tabs.state
+    val selector = TaskSelectorState(state.tasks, state.displayedTaskId(), tabs.mutationsEnabled)
+    val heroActions = tabs.contentActions.hero
     ProvideTaskTableColumnNeeds {
-        PaneList(Modifier.trailingPane(this), tabs.ui, tabs.ui.navigation.tasks) {
+        PaneList(modifier, tabs.ui, tabs.ui.navigation.tasks) {
+            if (includeHeader) secondaryHeader(state, tabs.contentActions)
             item {
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    TaskSelector(heroState.taskSelectorState, heroActions.onSelectTask, heroActions.onAddTask)
+                    TaskSelector(selector, heroActions.onSelectTask, heroActions.onAddTask)
                 }
             }
             taskTab(state, tabs.actions, tabs.mutationsEnabled, tabs.ui)
@@ -132,7 +140,7 @@ private fun RowScope.TimerPanes(tabs: MainTabInputs) {
 // dial for. The margins sit inside the scroll container, so a pull that starts
 // anywhere in the pane, margins included, reaches pull to refresh (R55-AV32).
 @Composable
-private fun TimerPane(state: TimerHeroState, actions: TimerHeroActions) {
+internal fun TimerPane(state: TimerHeroState, actions: TimerHeroActions) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val viewportHeight = (maxHeight - TimerPaneVerticalMargin * 2).coerceAtLeast(0.dp)
         Box(

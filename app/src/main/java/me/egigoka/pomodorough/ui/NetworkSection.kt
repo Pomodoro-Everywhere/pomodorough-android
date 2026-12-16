@@ -407,7 +407,7 @@ private fun NetworkStatusCard(
     onSyncNow: () -> Unit,
     onLeave: () -> Unit,
 ) {
-    Surface(color = Ink, contentColor = darkModeTextColor(Cloud), shape = MaterialTheme.shapes.large) {
+    Surface(color = panelSurface(), contentColor = panelInk(), shape = MaterialTheme.shapes.large) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 networkStatusTitle(network.status),
@@ -417,7 +417,7 @@ private fun NetworkStatusCard(
             Text(
                 network.failure?.let { stringResource(routeFailureDescription(it)) }
                     ?: networkStatusDescription(network.status),
-                color = darkModeTextColor(Lavender),
+                color = panelInk(),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
@@ -439,7 +439,7 @@ private fun NetworkStatusCard(
                         enabled = enabled,
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
-                        Text(stringResource(R.string.leave_room), color = dangerTextColorOnInk())
+                        Text(stringResource(R.string.leave_room), color = dangerTextColor())
                     }
                 }
             }
@@ -451,7 +451,7 @@ private fun NetworkStatusCard(
 private fun NetworkRoomDetails(network: IrohNetworkState, roomId: String) {
     Text(
         network.roomName ?: stringResource(R.string.unnamed_room),
-        color = darkModeTextColor(Butter),
+        color = panelInk(),
         style = MaterialTheme.typography.labelLarge,
     )
     Text(

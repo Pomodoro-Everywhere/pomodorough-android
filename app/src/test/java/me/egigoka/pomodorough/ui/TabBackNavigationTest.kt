@@ -63,6 +63,7 @@ class TabBackNavigationTest {
     fun backWhileRenamingCancelsTheRenameBeforeLeavingTasks() {
         render()
         openTab(MainTab.Tasks)
+        compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         compose.onNodeWithContentDescription("Rename Alpha").performClick()
         compose.onNode(renameField).assertExists()
 

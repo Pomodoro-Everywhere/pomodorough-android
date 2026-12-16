@@ -14,6 +14,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import me.egigoka.pomodorough.R
+import me.egigoka.pomodorough.domain.TimerPresentation
 import me.egigoka.pomodorough.data.AppState
 import me.egigoka.pomodorough.data.FocusTask
 import me.egigoka.pomodorough.data.TimerPhase
@@ -36,7 +37,7 @@ internal fun focusChoices(state: AppState, actions: TimerScreenActions): TimerSc
         choice = null
     }
     choice?.let { request ->
-        FocusChoiceDialog(request.title) { next ->
+        FocusChoiceDialog(request.title, state) { next ->
             choice = null
             if (next == null) request.cancel() else request.submit(next)
         }
@@ -61,11 +62,13 @@ internal fun focusChoices(state: AppState, actions: TimerScreenActions): TimerSc
 }
 
 @Composable
-private fun FocusChoiceDialog(title: String, choose: (Boolean?) -> Unit) {
+private fun FocusChoiceDialog(title: String, state: AppState, choose: (Boolean?) -> Unit) {
+    val old = taskSelectorTitle(state.tasks, state.timer?.taskId, stringResource(R.string.no_task))
+    val elapsed = creditedDuration(TimerPresentation.elapsedAt(state.timer))
     AlertDialog(
         onDismissRequest = { choose(null) },
         title = { Text(title) },
-        text = { Text(stringResource(R.string.focus_assignment_explanation)) },
+        text = { Text(catalogStringResource(R.string.move_time_explanation, elapsed, old, title)) },
         confirmButton = {
             TextButton(onClick = { choose(false) }) { Text(stringResource(R.string.switch_current_session)) }
         },

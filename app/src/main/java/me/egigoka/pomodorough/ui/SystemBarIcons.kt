@@ -8,22 +8,18 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-/**
- * AND-30: a full-screen surface drawn on Ink keeps the status bar and navigation
- * bar icons light while it is shown. Edge-to-edge picks dark icons for the light
- * system theme, which are invisible on Ink. The previous appearance comes back
- * when the surface leaves the composition.
- */
+// Restore the previous appearance when startup leaves the composition.
 @Composable
-internal fun LightSystemBarIconsOnInk() {
+internal fun PanelSystemBarIcons() {
     val view = LocalView.current
-    DisposableEffect(view) {
+    val darkIcons = !LocalPomodoroughDarkTheme.current
+    DisposableEffect(view, darkIcons) {
         val window = view.context.findActivity()?.window ?: return@DisposableEffect onDispose {}
         val controller = WindowCompat.getInsetsController(window, view)
         val previousStatusBars = controller.isAppearanceLightStatusBars
         val previousNavigationBars = controller.isAppearanceLightNavigationBars
-        controller.isAppearanceLightStatusBars = false
-        controller.isAppearanceLightNavigationBars = false
+        controller.isAppearanceLightStatusBars = darkIcons
+        controller.isAppearanceLightNavigationBars = darkIcons
         onDispose {
             controller.isAppearanceLightStatusBars = previousStatusBars
             controller.isAppearanceLightNavigationBars = previousNavigationBars

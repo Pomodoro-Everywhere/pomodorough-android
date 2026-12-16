@@ -88,6 +88,7 @@ import me.egigoka.pomodorough.data.PendingTaskDeletion
 import me.egigoka.pomodorough.data.ResolutionRecovery
 import me.egigoka.pomodorough.data.SyncStatus
 import me.egigoka.pomodorough.data.TimerStatus
+import me.egigoka.pomodorough.data.TimerPhase
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -111,7 +112,15 @@ internal fun TimerScreen(state: AppState, actions: TimerScreenActions) {
     AutoDismissSeenNotice(state.notice, actions.onDismissNotice, offersRetry = state.noticeAction != null) {
         val choices = focusChoices(state, actions)
         ContinueWorkOffer(state, ui, actions, mutationsEnabled)
-        androidx.compose.runtime.CompositionLocalProvider(LocalRepeatFocus provides repeatAction(ui, actions, mutationsEnabled)) {
+        val context = LocalContext.current
+        val preferences = remember(context) { TimerPreferences(context) }
+        FocusRain(preferences, state.timer)
+        SessionTransition(state, ui, actions.taskEditing.pendingDeletion != null)
+        CompositionLocalProvider(
+            LocalRepeatFocus provides repeatAction(ui, actions, mutationsEnabled),
+            LocalTimerPreferences provides preferences,
+            LocalApplyPreset provides actions.onApplyPreset,
+        ) {
             TimerScreenLayout(state, choices, ui, mutationsEnabled, recentHistory)
         }
         TimerScreenDialogs(state, actions, ui)
@@ -229,7 +238,7 @@ private fun rememberTimerScreenUiState(state: AppState): TimerScreenUiState {
     }
 }
 
-private fun mutationsEnabled(state: AppState): Boolean =
+internal fun mutationsEnabled(state: AppState): Boolean =
     state.authStatus != AuthStatus.Loading &&
         state.authStatus != AuthStatus.SigningIn &&
         !state.localAccountResetRequired &&
@@ -247,26 +256,26 @@ private fun TimerScreenLayout(
     val contentActions = remember(actions, ui.dialogs) { timerContentActions(actions, ui.dialogs) }
     val foldState = rememberFoldWindowState()
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // Unavailable window info stays Flat; timerLayoutDecision then picks
-        // by the window size alone. Separating FLAT (isSeparating) keeps the
-        // fold split even when flat.
+        // A separating hinge still divides the window when fully open.
         val timerLayout = timerLayoutDecision(maxWidth, maxHeight, foldState.posture, foldState.isSeparating)
         val foldSplit = timerLayout == TimerLayoutDecision.FoldHalfOpen
         val panes = windowPaneLayout(maxWidth, maxHeight, foldSplit)
-        // The undo snackbar needs the board on screen, and the pane layout
-        // decides that for the Timer tab.
+        val activeTab = ui.navigation.activeTab
+        val book = foldSplit && foldState.hinge == FoldHingeOrientation.Vertical
+        val sharedBoard = book && (activeTab == MainTab.Timer || activeTab == MainTab.Tasks)
+        val editing = actions.taskEditing
         TaskDeletionUndoSnackbar(
-            actions.taskEditing.pendingDeletion,
-            ui.snackbarHost,
-            actions.taskEditing.onUndoDeletion,
-            actions.taskEditing.onConfirmDeletion,
-            onTasksScreen = taskBoardShown(ui.navigation.activeTab, panes),
+            editing.pendingDeletion, ui.snackbarHost, editing.onUndoDeletion, editing.onConfirmDeletion,
+            onTasksScreen = sharedBoard || taskBoardShown(activeTab, panes),
         )
-        if (ui.navigation.activeTab == MainTab.Timer && foldSplit) {
+        if (activeTab == MainTab.Timer && foldSplit || sharedBoard) {
             HalfOpenTimerScreen(
                 state, mutationsEnabled, contentActions, foldState, ui.navigation.activeTab,
                 onSelectTab = { ui.navigation.activeTab = it },
                 snackbarHost = ui.snackbarHost,
+                boardTabs = if (book) MainTabInputs(
+                    state, actions, contentActions, ui, mutationsEnabled, recentHistory, PaddingValues(),
+                ) else null,
             )
             return@BoxWithConstraints
         }
@@ -274,7 +283,7 @@ private fun TimerScreenLayout(
             mainNavigationStyle(maxWidth, maxHeight, foldSplit), ui,
             running = state.timer?.status == TimerStatus.Running,
             dock = {
-                if (ui.navigation.activeTab != MainTab.Timer) {
+                if (activeTab != MainTab.Timer && (activeTab != MainTab.Tasks || panes != WindowPaneLayout.TwoPane)) {
                     MiniTimer(state, mutationsEnabled, actions.onToggleTimer) { ui.navigation.activeTab = MainTab.Timer }
                 }
             },
@@ -296,14 +305,13 @@ internal class MainTabInputs(
     val padding: PaddingValues,
 )
 
-// AND-29: with two panes the Timer, Pattern, Arrivals and Network tabs split
-// the window. The Tasks tab is the task board alone in every layout.
+// Two-pane windows keep the dial visible while editing tasks.
 @Composable
 private fun MainTabContent(timerLayout: TimerLayoutDecision, panes: WindowPaneLayout, tabs: MainTabInputs) {
     val activeTab = tabs.ui.navigation.activeTab
     val state = tabs.state
     when {
-        panes == WindowPaneLayout.TwoPane && activeTab != MainTab.Tasks -> ExpandedTabPanes(tabs)
+        panes == WindowPaneLayout.TwoPane -> ExpandedTabPanes(tabs)
         activeTab != MainTab.Timer -> SecondaryTabList(
             state, tabs.actions, tabs.contentActions, tabs.ui, tabs.mutationsEnabled, tabs.recentHistory, tabs.padding,
         )
@@ -439,6 +447,7 @@ internal fun HalfOpenTimerScreen(
     activeTab: MainTab,
     onSelectTab: (MainTab) -> Unit,
     snackbarHost: SnackbarHostState = remember { SnackbarHostState() },
+    boardTabs: MainTabInputs? = null,
 ) {
     val subdued = isNavigationSubdued(state.timer?.status == TimerStatus.Running, activeTab)
     Scaffold(
@@ -451,7 +460,7 @@ internal fun HalfOpenTimerScreen(
         snackbarHost = { UndoSnackbarHost(snackbarHost) },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
-            MeasuredFoldContent(state, mutationsEnabled, actions, foldState)
+            MeasuredFoldContent(state, mutationsEnabled, actions, foldState, boardTabs)
         }
     }
 }
@@ -462,6 +471,7 @@ private fun MeasuredFoldContent(
     mutationsEnabled: Boolean,
     actions: TimerContentActions,
     foldState: FoldWindowState,
+    boardTabs: MainTabInputs?,
 ) {
     var contentBounds by remember { mutableStateOf<ContentBoundsInWindow?>(null) }
     Box(Modifier.fillMaxSize().testTag("timer_fold_content").onGloballyPositioned { coordinates ->
@@ -474,10 +484,12 @@ private fun MeasuredFoldContent(
         val hinge = windowHingeToContent(foldState.hingeBounds, bounds)
         val panes = hinge?.let { physicalFoldPanes(bounds, it, foldState.hinge) }
         if (panes == null) {
-            FoldSinglePane(state, mutationsEnabled, actions)
+            if (boardTabs != null && boardTabs.ui.navigation.activeTab == MainTab.Tasks) {
+                TaskBoardPane(boardTabs, FoldBoardModifier, includeHeader = true)
+            } else FoldSinglePane(state, mutationsEnabled, actions)
         } else {
             val spacing = with(LocalDensity.current) { foldTimerSpacing(bounds.width.toDp(), bounds.height.toDp()) }
-            FoldPhysicalPanes(state, mutationsEnabled, actions, foldContentLayout(panes), spacing)
+            FoldPhysicalPanes(state, mutationsEnabled, actions, foldContentLayout(panes), spacing, boardTabs)
         }
     }
 }
@@ -489,6 +501,7 @@ private fun FoldPhysicalPanes(
     actions: TimerContentActions,
     contentLayout: FoldContentLayout,
     spacing: LandscapeTimerSpacing,
+    boardTabs: MainTabInputs?,
 ) {
     val hero = rememberTimerHeroState(state, mutationsEnabled)
     val regions = when (contentLayout) {
@@ -500,18 +513,17 @@ private fun FoldPhysicalPanes(
         modifier = Modifier.fillMaxSize().testTag("timer_half_open"),
         content = {
             when (contentLayout) {
-                is FoldContentLayout.Split -> {
-                    FoldScrollablePane(
-                        Modifier.testTag("timer_fold_readout"),
-                        messages = { pane -> FoldMessages(state, actions, pane) },
-                    ) { pane ->
-                        FoldTimerSurface(pane) { surface -> FoldReadoutPane(hero, surface, spacing) }
+                is FoldContentLayout.Split -> if (boardTabs != null) {
+                    Box(Modifier.fillMaxSize().testTag("timer_fold_readout")) {
+                        TimerPane(hero, boardTabs.contentActions.hero)
                     }
-                    FoldScrollablePane(Modifier.testTag("timer_fold_controls")) { pane ->
-                        FoldTimerSurface(pane) { surface -> FoldControlsPane(hero, actions.hero, surface, spacing) }
-                    }
+                    TaskBoardPane(boardTabs, FoldBoardModifier, includeHeader = true)
+                } else FoldTimerPanes(state, actions, hero, spacing)
+                is FoldContentLayout.Single -> {
+                    if (boardTabs != null && boardTabs.ui.navigation.activeTab == MainTab.Tasks) {
+                        TaskBoardPane(boardTabs, FoldBoardModifier, includeHeader = true)
+                    } else FoldAvailablePane(state, hero, actions, spacing)
                 }
-                is FoldContentLayout.Single -> FoldAvailablePane(state, hero, actions, spacing)
                 FoldContentLayout.Occluded -> Unit
             }
         },
@@ -531,6 +543,23 @@ private fun FoldPhysicalPanes(
         Box(Modifier.fillMaxSize().testTag("timer_fold_occluded"))
     }
 }
+
+@Composable
+private fun FoldTimerPanes(
+    state: AppState, actions: TimerContentActions, hero: TimerHeroState, spacing: LandscapeTimerSpacing,
+) {
+    FoldScrollablePane(
+        Modifier.testTag("timer_fold_readout"),
+        messages = { pane -> FoldMessages(state, actions, pane) },
+    ) { pane ->
+        FoldTimerSurface(pane) { surface -> FoldReadoutPane(hero, surface, spacing) }
+    }
+    FoldScrollablePane(Modifier.testTag("timer_fold_controls")) { pane ->
+        FoldTimerSurface(pane) { surface -> FoldControlsPane(hero, actions.hero, surface, spacing) }
+    }
+}
+
+private val FoldBoardModifier = Modifier.fillMaxSize().testTag("timer_fold_controls")
 
 @Composable
 private fun FoldAvailablePane(
@@ -628,7 +657,7 @@ private fun FoldReadoutPane(hero: TimerHeroState, viewport: FoldViewport, spacin
         readout = { LandscapeTimerReadout(hero, viewport.width, viewport.height, spacing) },
         controls = {
             Column {
-                TimerEndHint(hero, Cloud)
+                TimerEndHint(hero, panelInk(Cloud))
                 LandscapeLongBreakProgress(hero.longBreakProgress)
             }
         },
@@ -781,7 +810,7 @@ private fun SecondaryTabList(
 internal fun tabListBottomPadding(ui: TimerScreenUiState): Dp =
     20.dp + with(LocalDensity.current) { ui.snackbarHeightPx.intValue.toDp() }
 
-private fun LazyListScope.secondaryHeader(state: AppState, actions: TimerContentActions) {
+internal fun LazyListScope.secondaryHeader(state: AppState, actions: TimerContentActions) {
     item { AppHeader(state, actions.header) }
     if (state.conflict != null) {
         item { ConflictCard(actions.onDismissConflict, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
@@ -832,26 +861,27 @@ internal fun LazyListScope.taskTab(
             TaskSummaryRow(
                 summary,
                 mutationsEnabled,
-                taskRowActions(actions, summary.task.id, ui, state.timer?.status),
+                taskRowActions(actions, summary.task.id, ui, state),
                 with(board) { Modifier.dragTask(summary.task.id, ordered) }
                     .padding(horizontal = 16.dp, vertical = 5.dp),
                 isFocusTask = state.displayedTaskId() == summary.task.id,
                 editing = editing.editingTaskId == summary.task.id,
             )
-            if (editing.editingTaskId != summary.task.id && !board.isDone(summary.task.id)) {
-                TaskPlanControls(board, summary.task, state.history, mutationsEnabled)
-            }
         }
     }
 }
 
 private fun taskRowActions(
-    actions: TimerScreenActions, taskId: String, ui: TimerScreenUiState, status: String?,
+    actions: TimerScreenActions, taskId: String, ui: TimerScreenUiState, state: AppState,
 ) = TaskRowActions(
     completed = ui.board.isDone(taskId),
+    queued = state.selectedTaskId == taskId,
+    canReassign = state.hasActiveTimer() && state.timer?.phase == TimerPhase.Focus,
+    onNext = if (state.hasActiveTimer()) ({ actions.taskEditing.onSelectNextTask(taskId) }) else null,
+    plan = if (ui.board.isDone(taskId)) null else TaskPlan(ui.board, state.history),
     onComplete = { actions.taskEditing.onSetTaskDone(taskId, !ui.board.isDone(taskId)) },
     onStart = actions.taskEditing.onStartFocus?.takeUnless {
-        status == TimerStatus.Running || status == TimerStatus.Paused || ui.board.isDone(taskId)
+        state.hasActiveTimer() || ui.board.isDone(taskId)
     }?.let { start ->
         {
             start(taskId)
@@ -923,8 +953,8 @@ internal fun LazyListScope.arrivalsSummary(state: AppState, history: List<Histor
         )
     }
     if (history.isNotEmpty()) {
-        item { WeeklyFocus(state, Modifier.padding(horizontal = 16.dp)) }
         item { DailyTimetable(state, Modifier.padding(horizontal = 16.dp)) }
+        item { WeeklyFocus(state, Modifier.padding(horizontal = 16.dp)) }
     }
     item {
         CompletedFocusBreakdown(

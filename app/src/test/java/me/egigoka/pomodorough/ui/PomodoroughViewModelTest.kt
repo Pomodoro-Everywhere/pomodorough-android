@@ -15,6 +15,9 @@ import kotlinx.coroutines.test.setMain
 import me.egigoka.pomodorough.crash.CrashReporter
 import me.egigoka.pomodorough.crash.CrashReportingRuntime
 import me.egigoka.pomodorough.data.AppState
+import me.egigoka.pomodorough.data.AuthStatus
+import me.egigoka.pomodorough.data.DurationsMs
+import me.egigoka.pomodorough.data.TimerPhase
 import me.egigoka.pomodorough.data.BootstrapStrategy
 import me.egigoka.pomodorough.data.CanonicalTimer
 import me.egigoka.pomodorough.data.TimerRepositoryContract
@@ -35,6 +38,29 @@ import org.junit.runner.Description
 class PomodoroughViewModelTest {
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
+
+    @Test
+    fun presetsUseValidatedDurationChangesOnceAndStopAtAnActiveTimer() = runTest(mainDispatcherRule.dispatcher) {
+        val repo = RecordingTimerRepository()
+        val state = AppState(ready = true, authStatus = AuthStatus.SignedOut)
+        repo.mutableState.value = state
+        val model = PomodoroughViewModel(repo)
+        val target = DurationsMs(30 * 60_000L, 10 * 60_000L, 12 * 60_000L)
+        model.applyPreset(target)
+        model.applyPreset(target)
+        runCurrent()
+        assertEquals(target, repo.state.value.settings.effectiveDurationsMs())
+        assertEquals(3, repo.events.count { it.startsWith("changeDuration:") })
+        val paused = CanonicalTimer("id", TimerPhase.Focus, TimerStatus.Paused, 60_000, 1_000, "2026-01-02T00:00:00Z")
+        repo.mutableState.value = state.copy(timer = paused)
+        model.applyPreset(target)
+        runCurrent()
+        assertEquals(3, repo.events.count { it.startsWith("changeDuration:") })
+        repo.mutableState.value = state.copy(localAccountResetRequired = true)
+        model.applyPreset(target)
+        runCurrent()
+        assertEquals(3, repo.events.count { it.startsWith("changeDuration:") })
+    }
 
     @Test
     fun initializesAndForwardsEveryUserAction() = runTest(mainDispatcherRule.dispatcher) {
@@ -419,8 +445,11 @@ private class RecordingTimerRepository : TimerRepositoryContract {
     override suspend fun cancelAndClearTimer() = record("cancelAndClearTimer")
     override suspend fun clearTimer() = record("clearTimer")
     override suspend fun selectPhase(phase: String) = record("selectPhase:$phase")
-    override suspend fun changeDuration(phase: String, delta: Int) =
+    override suspend fun changeDuration(phase: String, delta: Int) {
         record("changeDuration:$phase:$delta")
+        val settings = state.value.settings
+        mutableState.value = state.value.copy(settings = settings.withMinutes(phase, settings.minutesFor(phase) + delta))
+    }
     override suspend fun setAutoStart(enabled: Boolean) = record("setAutoStart:$enabled")
     override suspend fun selectTask(taskId: String?) = record("selectTask:$taskId")
     override suspend fun addTask(title: String): Boolean {

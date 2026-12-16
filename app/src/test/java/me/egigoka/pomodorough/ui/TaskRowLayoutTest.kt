@@ -90,8 +90,8 @@ class TaskRowLayoutTest {
         val heading = compose.onNodeWithText("Finished", useUnmergedTree = true)
         assertFalse("Finished heading cut", heading.isCut())
         val summary = summaryBounds()
-        val delete = deleteBounds()
-        assertTrue("Delete beside the title", delete.center.y in summary.top..summary.bottom)
+        val delete = moreBounds()
+        assertTrue("Overflow beside the title", delete.center.y in summary.top..summary.bottom)
     }
 
     // AND-29: the task board beside the timer on a 1280x800 tablet is about
@@ -104,7 +104,7 @@ class TaskRowLayoutTest {
     private fun assertStackedWithoutHeadings() {
         render()
         compose.onNodeWithText("Finished", useUnmergedTree = true).assertDoesNotExist()
-        assertTrue("Delete below the title", deleteBounds().top >= summaryBounds().bottom)
+        assertTrue("Overflow below the title", moreBounds().top >= summaryBounds().bottom)
     }
 
     // The row reads as one sentence: the title and counts are cleared into
@@ -113,8 +113,8 @@ class TaskRowLayoutTest {
         hasContentDescription(TaskTitle, substring = true) and SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick),
     ).fetchSemanticsNode().boundsInRoot
 
-    private fun deleteBounds() =
-        compose.onNodeWithContentDescription("Delete $TaskTitle", substring = true).fetchSemanticsNode().boundsInRoot
+    private fun moreBounds() =
+        compose.onNodeWithContentDescription("More actions for $TaskTitle", substring = true).fetchSemanticsNode().boundsInRoot
 
     // The board pads its labels and rows 16 dp from the screen edges.
     private fun render() {

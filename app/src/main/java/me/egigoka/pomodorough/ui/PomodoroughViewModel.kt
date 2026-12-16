@@ -18,6 +18,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.egigoka.pomodorough.data.BootstrapStrategy
 import me.egigoka.pomodorough.data.PendingTaskDeletion
+import me.egigoka.pomodorough.data.DurationLimits
+import me.egigoka.pomodorough.data.DurationsMs
+import me.egigoka.pomodorough.data.TimerPhase
 import me.egigoka.pomodorough.data.TimerRepositoryContract
 import me.egigoka.pomodorough.data.TimerStatus
 import me.egigoka.pomodorough.data.iroh.ReplicationMode
@@ -82,6 +85,25 @@ class PomodoroughViewModel(
     fun changeDuration(phase: String, delta: Int) = launch {
         repository.changeDuration(phase, delta)
     }
+    private var presetJob: Job? = null
+
+    fun applyPreset(target: DurationsMs) {
+        if (!target.isValid() || presetJob?.isActive == true) return
+        val workspace = state.value.taskWorkspace
+        presetJob = viewModelScope.launch {
+            for (phase in TimerPhase.all) {
+                val current = state.value
+                if (workspace != current.taskWorkspace || current.hasActiveTimer() || !mutationsEnabled(current)) break
+                val desired = target.forPhase(phase)
+                val change = desired - current.settings.durationMsFor(phase)
+                if (change == 0L) continue
+                // Each change must pass the same validation and durable queue as a manual adjustment.
+                repository.changeDuration(phase, (change / DurationLimits.MinuteMs).toInt())
+                if (state.value.settings.durationMsFor(phase) != desired) break
+            }
+        }
+    }
+
     fun setAutoStart(enabled: Boolean) = launch { repository.setAutoStart(enabled) }
     fun selectNextTask(taskId: String?) = launch { repository.selectNextTask(taskId) }
     fun setTaskDone(taskId: String, done: Boolean) = launch { repository.setTaskDone(taskId, done) }

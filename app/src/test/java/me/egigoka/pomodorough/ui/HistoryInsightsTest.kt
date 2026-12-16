@@ -73,6 +73,32 @@ class HistoryInsightsTest {
         assertFalse(fresh.copy(settings = TimerSettings(selectedPhase = TimerPhase.ShortBreak)).firstLocalFocus())
     }
 
+    @Test
+    fun activeWindowMagnifiesRecentWorkWithoutChangingTheDayOrHidingShortSessions() {
+        val blocks = dayBlocks(listOf(session("a", 9), session("b", 10).copy(elapsedMs = null)), day, zone)
+        val active = timelineWindow(blocks, day, zone, false)
+        val full = timelineWindow(blocks, day, zone, true)
+        assertEquals(blocks, full.blocks)
+        assertEquals(23 * 3_600_000L, full.end - full.start)
+        assertTrue(active.start < requireNotNull(blocks.first().start))
+        assertTrue(active.end > blocks.last().end)
+        assertTrue(active.blocks.first().right - active.blocks.first().left > 0.4f)
+        assertEquals(active.blocks.last().left, active.blocks.last().right)
+        val midnight = dayBlocks(listOf(session("old", 0).copy(elapsedMs = null)), day, zone)
+        assertEquals(full.start, timelineWindow(midnight, day, zone, false).start)
+    }
+
+    @Test
+    fun trendPreservesEmptyDaysAndCountsOnlyCompletedFocus() {
+        val rows = listOf(session("a", -144), session("b", 22), session("c", 10).copy(status = TimerStatus.Cancelled))
+        val days = focusByDay(weeklyFocus(rows, day, zone), day, zone)
+        assertEquals(7, days.size)
+        assertEquals(day.minusDays(6), days.keys.first())
+        assertEquals(day, days.keys.last())
+        assertEquals(listOf(rows.first(), rows[1]), days.values.flatten())
+        assertEquals(5, days.values.count { it.isEmpty() })
+    }
+
     private fun session(task: String, hours: Long) = HistoryItem(
         id = task, timerId = task, phase = TimerPhase.Focus, status = TimerStatus.Completed,
         plannedDurationMs = 7_200_000, elapsedMs = 3_600_000, taskId = task,

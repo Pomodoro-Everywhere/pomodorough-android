@@ -19,12 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/**
- * AND-30: the launch splash and the storage-failure screen draw on Ink, so the
- * status bar and navigation bar icons are light while they show, whatever the
- * system theme picked. The timer screen gets the previous appearance back, and
- * the splash names what it waits for: the local timer, not a clock sync.
- */
+// Startup controls the system bars temporarily so icons contrast against the panel.
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class, qualifiers = "en-w360dp-h640dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -32,13 +27,13 @@ class SplashSystemBarIconsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun splashKeepsSystemBarIconsLightAndRestoresThemAfterwards() {
-        assertInkScreenKeepsIconsLight(AppState())
+    fun darkSplashKeepsSystemBarIconsLightAndRestoresThemAfterwards() {
+        assertStartupIcons(AppState(), darkTheme = true)
     }
 
     @Test
-    fun storageFailureScreenKeepsSystemBarIconsLight() {
-        assertInkScreenKeepsIconsLight(AppState(localStorageReadFailed = true))
+    fun darkStorageFailureScreenKeepsSystemBarIconsLight() {
+        assertStartupIcons(AppState(localStorageReadFailed = true), darkTheme = true)
     }
 
     @Test
@@ -48,14 +43,24 @@ class SplashSystemBarIconsTest {
         compose.onNodeWithText("Loading your timer").assertExists()
     }
 
-    private fun assertInkScreenKeepsIconsLight(state: AppState) {
-        compose.runOnUiThread { controller().setDarkIcons(true) }
-        var startupShown by mutableStateOf(true)
-        compose.setContent { if (startupShown) Screen(state) }
+    @Test
+    fun lightSplashKeepsDarkIconsOnSky() {
+        assertStartupIcons(AppState(), darkTheme = false)
+    }
 
-        compose.runOnIdle { assertEquals(false to false, controller().darkIcons()) }
+    @Test
+    fun lightStorageFailureScreenKeepsDarkIconsOnSky() {
+        assertStartupIcons(AppState(localStorageReadFailed = true), darkTheme = false)
+    }
+
+    private fun assertStartupIcons(state: AppState, darkTheme: Boolean) {
+        compose.runOnUiThread { controller().setDarkIcons(darkTheme) }
+        var startupShown by mutableStateOf(true)
+        compose.setContent { if (startupShown) Screen(state, darkTheme) }
+
+        compose.runOnIdle { assertEquals(!darkTheme to !darkTheme, controller().darkIcons()) }
         startupShown = false
-        compose.runOnIdle { assertEquals(true to true, controller().darkIcons()) }
+        compose.runOnIdle { assertEquals(darkTheme to darkTheme, controller().darkIcons()) }
     }
 
     private fun controller(): WindowInsetsControllerCompat =
@@ -69,7 +74,7 @@ class SplashSystemBarIconsTest {
     private fun WindowInsetsControllerCompat.darkIcons() = isAppearanceLightStatusBars to isAppearanceLightNavigationBars
 
     @Composable
-    private fun Screen(state: AppState) = PomodoroughTheme(darkTheme = false) {
+    private fun Screen(state: AppState, darkTheme: Boolean = false) = PomodoroughTheme(darkTheme = darkTheme) {
         PomodoroughScreen(
             state = state, onSignIn = {}, onLogout = {}, onResetLocalAccount = {}, onRefresh = {},
             onToggleTimer = {}, onFinishTimer = {}, onCancelTimer = {}, onSelectPhase = {},

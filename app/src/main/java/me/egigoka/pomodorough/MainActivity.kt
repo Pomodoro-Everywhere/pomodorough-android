@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
                 onCancelTimer = viewModel::cancelTimer,
                 onSelectPhase = viewModel::selectPhase,
                 onChangeDuration = viewModel::changeDuration,
+                onApplyPreset = viewModel::applyPreset,
                 onSetAutoStart = viewModel::setAutoStart,
                 onSelectTask = viewModel::selectTask,
                 onAddTask = viewModel::addTask,

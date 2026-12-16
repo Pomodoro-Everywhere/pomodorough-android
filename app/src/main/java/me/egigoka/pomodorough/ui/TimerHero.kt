@@ -162,15 +162,13 @@ internal fun TimerHero(
     }
 }
 
-// R55-AV01: the landscape timer parts (readout, long-break dots, task selector,
-// actions) paint Butter and Cloud, which read only on Ink. This surface owns
-// that backdrop, so every layout that shows the parts places them through it.
+// Keep timer controls on their matching backplate in landscape and fold layouts.
 @Composable
 internal fun LandscapeTimerSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = Ink,
-        contentColor = darkModeTextColor(Cloud),
+        color = panelSurface(),
+        contentColor = panelInk(),
         shape = RoundedCornerShape(24.dp),
         content = content,
     )
@@ -442,7 +440,7 @@ internal fun LandscapeTimerHero(
                 readout = { LandscapeReadoutCard(state, readoutFontSize, spacing) },
                 controls = { LandscapeTimerActions(state, actions, spacing) },
             )
-            TimerEndHint(state, Cloud)
+            TimerEndHint(state, panelInk(Cloud))
             LandscapeLongBreakProgress(state.longBreakProgress)
             LandscapeTaskSelector(state.taskSelectorState, spacing, actions.onSelectTask, actions.onAddTask)
         }
@@ -451,7 +449,7 @@ internal fun LandscapeTimerHero(
 
 @Composable
 internal fun LandscapeLongBreakProgress(progress: Int) {
-    LongBreakProgress(progress, darkModeTextColor(Butter))
+    LongBreakProgress(progress, panelInk())
 }
 
 // A75: landscape readout derives from constraints (portrait-orbit
@@ -512,11 +510,11 @@ internal fun LandscapeTimerActions(state: TimerHeroState, actions: TimerHeroActi
     ) {
         LandscapePrimaryTimerAction(state, actions.onToggleTimer, controls.status)
         if (controls.active && LocalTimerImmersive.current) {
-            RevealControls(Cloud)
+            RevealControls(panelInk(Cloud))
         } else if (controls.active) {
             LandscapeFinishAction(actions.onFinishTimer, state.ready)
             LandscapeCancelAction(actions.onCancelTimer, state.ready)
-            if (state.timer?.phase == TimerPhase.Focus) FinishExplanation(Cloud)
+            if (state.timer?.phase == TimerPhase.Focus) FinishExplanation(panelInk(Cloud))
         } else if (controls.hasActiveCompletionAlert) {
             LandscapeStopSoundAction(actions.onStopSound, state.ready)
         } else {
@@ -531,7 +529,7 @@ private fun LandscapeSkipAction(state: TimerHeroState, onSelectPhase: (String) -
     InkSurfaceOutlinedButton(
         onClick = { onSelectPhase(destination) },
         enabled = state.ready,
-        border = BorderStroke(1.5.dp, Cloud.copy(alpha = 0.55f)),
+        border = BorderStroke(1.5.dp, panelInk(Cloud).copy(alpha = 0.55f)),
         modifier = Modifier.heightIn(min = 48.dp),
     ) { Text(stringResource(R.string.skip_to_phase, phaseLabel(destination).lowercase())) }
 }
@@ -569,7 +567,7 @@ private fun LandscapeCancelAction(onClick: () -> Unit, enabled: Boolean) {
     InkSurfaceOutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        border = BorderStroke(1.5.dp, Cloud.copy(alpha = 0.65f)),
+        border = BorderStroke(1.5.dp, panelInk(Cloud).copy(alpha = 0.65f)),
         modifier = Modifier.heightIn(min = 48.dp),
     ) { Text(stringResource(R.string.cancel)) }
 }
@@ -579,7 +577,7 @@ private fun LandscapeStopSoundAction(onClick: () -> Unit, enabled: Boolean) {
     InkSurfaceOutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        border = BorderStroke(1.5.dp, Cloud.copy(alpha = 0.65f)),
+        border = BorderStroke(1.5.dp, panelInk(Cloud).copy(alpha = 0.65f)),
         modifier = Modifier.heightIn(min = 48.dp),
     ) {
         Text(stringResource(R.string.stop_sound))
@@ -608,7 +606,7 @@ internal fun LongBreakProgress(progress: Int, color: Color) {
     val explanation = if (remaining == 0) stringResource(R.string.long_break_ready)
         else catalogPluralStringResource(R.plurals.focus_until_long_break, remaining, remaining)
     Text(
-        text = "●".repeat(progress) + "○".repeat(remaining) + "  " + explanation,
+        text = "●".repeat(progress) + "○".repeat(remaining),
         modifier = Modifier
             .fillMaxWidth()
             .clearAndSetSemantics {
@@ -642,12 +640,12 @@ private fun LandscapeReadoutCard(
     fontSize: androidx.compose.ui.unit.TextUnit,
     spacing: LandscapeTimerSpacing,
 ) {
-    val textColor = Butter
+    val textColor = panelInk(Butter)
     val readout = timerReadout(state, "Landscape timer progress")
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Midnight, LandscapeReadoutCardShape)
+            .background(panelSurface(Midnight), LandscapeReadoutCardShape)
             .clearAndSetSemantics {
                 progressBarRangeInfo = ProgressBarRangeInfo(readout.progressState.value, 0f..1f)
                 contentDescription = readout.description
@@ -823,7 +821,7 @@ private fun TimerProgressBar(progressState: State<Float>, animationLabel: String
     HorizontalProgressTrack(
         progressState = animatedProgress,
         height = 9.dp,
-        trackColor = Cloud.copy(alpha = 0.15f),
+        trackColor = panelInk(Cloud).copy(alpha = 0.15f),
         fillColor = Danger,
     )
 }
@@ -863,7 +861,7 @@ internal fun LandscapeTaskSelector(
     onAddTask: AddTimerTask? = null,
 ) {
     if (LocalTimerImmersive.current) {
-        RunningTaskTitle(state, Cloud)
+        RunningTaskTitle(state, panelInk(Cloud))
         return
     }
     var expanded by remember { mutableStateOf(false) }
@@ -876,10 +874,11 @@ internal fun LandscapeTaskSelector(
 
 @Composable
 private fun LandscapeTaskSelectorButton(state: TaskSelectorPresentation, labelGap: Dp, onClick: () -> Unit) {
+    val outlineAlpha = if (LocalPomodoroughDarkTheme.current) 0.5f else 0.65f
     InkSurfaceOutlinedButton(
         onClick = onClick,
         enabled = state.enabled,
-        border = BorderStroke(1.dp, Cloud.copy(alpha = 0.5f)),
+        border = BorderStroke(1.dp, panelInk(Cloud).copy(alpha = outlineAlpha)),
         // R52-A05: minimum touch target only, same as the portrait
         // selector. The button grows with enlarged text instead of
         // clipping it inside a fixed height.
@@ -892,8 +891,8 @@ private fun LandscapeTaskSelectorButton(state: TaskSelectorPresentation, labelGa
             )
             Text(
                 state.title,
-                // A pressed selector fills with Cloud, where Butter fades; the title follows the label.
-                color = if (pressed) LocalContentColor.current else darkModeTextColor(Butter),
+                // A pressed selector inverts the panel colours.
+                color = if (pressed) LocalContentColor.current else panelInk(),
                 maxLines = LandscapeTaskTitleMaxLines,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -924,6 +923,7 @@ internal fun TimerOrbit(
 internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitSize: Dp) {
     val safeOrbitSize = orbitSize.coerceAtLeast(0.dp)
     val readout = timerReadout(state, "Timer progress")
+    val sky = rememberDialSky(SkyPosition(readout.phase, readout.status, readout.progressState))
     val accent = when (readout.phase) {
         TimerPhase.ShortBreak -> Color(0xFFA8D9CB)
         TimerPhase.LongBreak -> Butter
@@ -933,18 +933,15 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
         ringSize = safeOrbitSize,
         ringStroke = orbitRingClearInset(safeOrbitSize),
         content = TimerDialContent(
-            backdrop = { TimerDialBackdrop(readout.phase, readout.status, readout.progressState) },
-            sky = {
-                TimerDialSky(readout.phase, readout.status, readout.progressState, state.activeCompletionAlertTimerId)
-            },
+            backdrop = { TimerDialBackdrop(sky) },
+            sky = { TimerDialSky(sky, state.activeCompletionAlertTimerId) },
             ring = {
                 TimerOrbitCanvas(
                     readout.progressState,
                     readout.animationLabel,
                     displayedTickCount(readout.duration),
                     accent,
-                    readout.phase,
-                    readout.status,
+                    sky,
                 )
             },
             countdown = { DepartureBoard(readout.minutes, readout.seconds, readout.paused, safeOrbitSize, readout.phase) },
@@ -969,34 +966,36 @@ internal fun dialSkyProgress(
 }
 
 @Composable
-private fun TimerDialBackdrop(phase: String, status: String, progressState: State<Float>) {
+private fun TimerDialBackdrop(sky: DialSkyTransition) {
+    val dusk = LocalTimerPreferences.current?.dusk == true
     Box(
         Modifier
             .fillMaxSize()
             .drawWithCache {
-                val landscape = AlpineDial(size.minDimension, phase)
+                val day = sky.day?.let { AlpineDial(size.minDimension, it.phase, dusk) }
+                val night = sky.night?.let { AlpineDial(size.minDimension, it.phase, dusk) }
                 onDrawBehind {
-                    landscape.paint(this, dialSkyProgress(status, progressState.value))
+                    val darkness = sky.darkness.value
+                    if (darkness < 1f) day?.paint(this)
+                    if (darkness > 0f) night?.paint(this, opacity = darkness)
                 }
             },
     )
 }
 
 @Composable
-private fun TimerDialSky(
-    phase: String,
-    status: String,
-    progressState: State<Float>,
-    completionAlertTimerId: String?,
-) {
+private fun TimerDialSky(sky: DialSkyTransition, completionAlertTimerId: String?) {
     val light = completionSunrise(completionAlertTimerId)
     Box(
         Modifier
             .fillMaxSize()
             .drawWithCache {
-                val sky = PhaseSky(size.minDimension, phase)
+                val day = sky.day?.let { PhaseSky(size.minDimension, it.phase) }
+                val night = sky.night?.let { PhaseSky(size.minDimension, it.phase) }
                 onDrawBehind {
-                    sky.paint(this, dialSkyProgress(status, progressState.value))
+                    val darkness = sky.darkness.value
+                    if (darkness < 1f && sky.day != null) day?.paint(this, sky.day.orbit(), 1f - darkness)
+                    if (darkness > 0f && sky.night != null) night?.paint(this, sky.night.orbit(), darkness)
                     if (light.value > 0f) {
                         drawRect(
                             Brush.radialGradient(
@@ -1082,8 +1081,7 @@ private fun TimerOrbitCanvas(
     animationLabel: String,
     tickCount: Int,
     accent: Color,
-    phase: String,
-    status: String,
+    sky: DialSkyTransition,
 ) {
     val animatedProgress = animateFloatAsState(
         targetValue = progressState.value,
@@ -1108,10 +1106,9 @@ private fun TimerOrbitCanvas(
                 )
                 onDrawBehind {
                     val progress = animatedProgress.value
-                    val skyProgress = dialSkyProgress(status, progressState.value)
                     drawOrbitArc(trackColor, 360f, inset, arcSize, arcStroke)
                     drawOrbitArc(accent, 360f * progress, inset, arcSize, arcStroke)
-                    drawOrbitTicks(ticks, phase, skyProgress, tickStroke)
+                    drawOrbitTicks(ticks, sky.tickPhase, tickStroke)
                     if (progress > 0f) {
                         val angle = (360f * progress - 90f) * (PI.toFloat() / 180f)
                         drawCircle(
@@ -1175,12 +1172,11 @@ private fun DrawScope.drawOrbitArc(
 private fun DrawScope.drawOrbitTicks(
     ticks: List<OrbitTickLine>,
     phase: String,
-    skyProgress: Float,
     strokeWidth: Float,
 ) {
     for (tick in ticks) {
         drawLine(
-            color = dialTickColor(phase, tick.xFraction, tick.yFraction, skyProgress),
+            color = dialTickColor(phase, tick.xFraction, tick.yFraction),
             start = tick.start,
             end = tick.end,
             strokeWidth = strokeWidth,

@@ -2,6 +2,8 @@ package me.egigoka.pomodorough.ui
 
 import android.app.Application
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -41,7 +43,7 @@ class R55AV29CatalogCallSitesTest {
             PomodoroughTheme(darkTheme = false) { LongBreakProgress(progress = 3, color = Color.Black) }
         }
         compose.onNodeWithContentDescription("Pomodoro progress: 3 of 4 today", useUnmergedTree = true)
-            .assertExists()
+            .assert(hasStateDescription("One session until long break"))
     }
 
     @Test
