@@ -253,6 +253,50 @@ class R56A04DialSkyLayerOrderTest {
     }
 
     @Test
+    fun paintedLightsLeaveOnTheRightAndEnterFromTheLeft() {
+        val focus = focusDialState(0.5f)
+        var state by mutableStateOf(focus)
+        compose.setContent {
+            PomodoroughTheme(darkTheme = false) {
+                TimerOrbitDial(state, phasePalette(state.settings.selectedPhase), orbitSize = 318.dp)
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        changeScene {
+            state = focus.copy(timer = null, settings = focus.settings.copy(selectedPhase = TimerPhase.ShortBreak))
+        }
+        compose.mainClock.advanceTimeBy(464)
+        assertTrue("Setting sun", lightCenterX(TimerPhase.Focus) > 0.62)
+        compose.mainClock.advanceTimeBy(320)
+        assertTrue("Rising crescent", lightCenterX(TimerPhase.ShortBreak) < 0.38)
+        compose.mainClock.advanceTimeBy(600)
+        changeScene { state = focus }
+        compose.mainClock.advanceTimeBy(464)
+        assertTrue("Setting crescent", lightCenterX(TimerPhase.ShortBreak) > 0.62)
+        compose.mainClock.advanceTimeBy(320)
+        assertTrue("Rising sun", lightCenterX(TimerPhase.Focus) < 0.38)
+    }
+
+    private fun lightCenterX(phase: String): Double {
+        val frame = renderRootBitmap(TimerDialTag)
+        val dial = dialBoundsInRoot()
+        val samples = mutableListOf<Int>()
+        for (x in 12..88) {
+            for (y in 12..38) {
+                val color = Color(frame.getPixel(dial.left + dial.width * x / 100, dial.top + dial.height * y / 100))
+                val match = when (phase) {
+                    TimerPhase.Focus -> color.red > 0.98f && color.green > 0.68f && color.blue < 0.65f
+                    else -> color.red in 0.64f..0.68f && color.green in 0.89f..0.93f && color.blue in 0.82f..0.87f
+                }
+                if (match) samples.add(x)
+            }
+        }
+        assertTrue("Expected visible $phase light", samples.size > 10)
+        return samples.average() / 100
+    }
+
+    @Test
     fun skyKeepsBothOrbitsAndIgnoresTicksAndMotionDisabled() {
         val focus = SkyPosition(TimerPhase.Focus, TimerStatus.Running, mutableFloatStateOf(0.99f))
         val night = SkyPosition(TimerPhase.LongBreak, TimerStatus.Running, mutableFloatStateOf(0.01f))
@@ -280,6 +324,35 @@ class R56A04DialSkyLayerOrderTest {
         changeScene { position = night }
         compose.mainClock.advanceTimeByFrame()
         assertEquals(1f, sky.darkness.value)
+    }
+
+    @Test
+    fun sunsetAndSunriseKeepTheirArcsUntilSettled() {
+        val focus = SkyPosition(TimerPhase.Focus, TimerStatus.Paused, mutableFloatStateOf(1f))
+        val night = SkyPosition(TimerPhase.ShortBreak, TimerStatus.Paused, mutableFloatStateOf(0f))
+        var position by mutableStateOf(focus)
+        lateinit var sky: DialSkyTransition
+        compose.setContent { sky = rememberDialSky(position, motion = true) }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        changeScene { position = night }
+        compose.mainClock.advanceTimeBy(620)
+        assertTrue(sky.settingSun)
+        assertEquals(0.5f, sky.darkness.value, 0.08f)
+        changeScene { position = focus }
+        compose.mainClock.advanceTimeBy(120)
+        assertTrue("Interrupting the sunset must not swap the light positions", sky.settingSun)
+        compose.mainClock.advanceTimeBy(1250)
+        assertEquals(0f, sky.darkness.value)
+        changeScene { position = night }
+        compose.mainClock.advanceTimeBy(1300)
+        assertEquals(1f, sky.darkness.value)
+        changeScene { position = focus }
+        compose.mainClock.advanceTimeBy(620)
+        assertFalse(sky.settingSun)
+        assertEquals(0.5f, sky.darkness.value, 0.08f)
+        compose.mainClock.advanceTimeBy(740)
+        assertEquals(0f, sky.darkness.value)
     }
 
     private fun changeScene(change: () -> Unit) {

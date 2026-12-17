@@ -135,19 +135,11 @@ internal class PhaseSky(diameter: Float, private val phase: String) {
         cubicTo(51f * unit, 21f * unit, 48f * unit, 17f * unit, 51f * unit, 14f * unit)
     }
 
-    fun paint(scope: DrawScope, progress: Float, visibility: Float = 1f) = with(scope) {
+    fun paint(scope: DrawScope, progress: Float, visibility: Float = 1f, setting: Boolean = false) = with(scope) {
         if (visibility <= 0f) return@with
-        // The departing light sets before the next one rises. Clouds and
-        // stars linger through twilight, keeping the horizon continuous.
-        val lightAlpha = (2f * visibility - 1f).coerceAtLeast(0f)
-        val drop = 1f - lightAlpha
+        val symbol = skyLight(phase, progress, visibility, setting)
+        val shift = symbol.center * unit - phaseCenter
         val position = 2f * progress - 1f
-        val dx = 16f * position + if (phase == TimerPhase.Focus) 3f * drop else -3f * drop
-        val dy = 10f * drop * drop + when (phase) {
-            TimerPhase.Focus -> -4f * position + 2f * position * position - 2f
-            TimerPhase.ShortBreak -> 4f * position
-            else -> 4f * position * position - 2f
-        }
         val focus = phase == TimerPhase.Focus
         val night = if (focus) 0f else 1f - 0.45f * position * position
         val glow = if (focus) 0.28f + 0.32f * progress else 0.22f + 0.14f * night
@@ -156,20 +148,20 @@ internal class PhaseSky(diameter: Float, private val phase: String) {
                 drawPath(westCloud, Color.White, alpha = 0.85f * visibility)
                 drawPath(eastCloud, Color.White, alpha = 0.70f * visibility)
             } else {
-                drawStars(night * visibility, dx, dy)
+                drawStars(night * visibility, symbol.center)
             }
-            translate(unit * dx, unit * dy) {
-                drawCircle(radiance, 30f * unit, phaseCenter, alpha = glow * visibility)
-                drawCircle(halo, 13f * unit, phaseCenter, alpha = lightAlpha)
-                if (focus) drawCircle(sun, unit * 4.6f, phaseCenter, alpha = lightAlpha)
-                else drawPath(moon, light, alpha = lightAlpha)
+            translate(shift.x, shift.y) {
+                drawCircle(radiance, 30f * unit, phaseCenter, alpha = glow * symbol.opacity)
+                drawCircle(halo, 13f * unit, phaseCenter, alpha = symbol.opacity)
+                if (focus) drawCircle(sun, unit * 4.6f, phaseCenter, alpha = symbol.opacity)
+                else drawPath(moon, light, alpha = symbol.opacity)
             }
         }
     }
 
-    private fun DrawScope.drawStars(night: Float, dx: Float, dy: Float) {
+    private fun DrawScope.drawStars(night: Float, center: Offset) {
         for ((x, y, radius) in stars) {
-            val distance = hypot(50f + dx - x, 18f + dy - y)
+            val distance = hypot(center.x - x, center.y - y)
             val clearance = ((distance - 7f) / 6f).coerceIn(0f, 1f)
             val brightness = clearance * night.pow(0.5f / radius) * 0.9f
             drawCircle(Cloud, unit * radius, Offset(x, y) * unit, alpha = brightness)

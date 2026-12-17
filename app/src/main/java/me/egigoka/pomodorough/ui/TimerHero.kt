@@ -994,8 +994,12 @@ private fun TimerDialSky(sky: DialSkyTransition, completionAlertTimerId: String?
                 val night = sky.night?.let { PhaseSky(size.minDimension, it.phase) }
                 onDrawBehind {
                     val darkness = sky.darkness.value
-                    if (darkness < 1f && sky.day != null) day?.paint(this, sky.day.orbit(), 1f - darkness)
-                    if (darkness > 0f && sky.night != null) night?.paint(this, sky.night.orbit(), darkness)
+                    if (darkness < 1f && sky.day != null) {
+                        day?.paint(this, sky.day.orbit(), 1f - darkness, setting = sky.settingSun)
+                    }
+                    if (darkness > 0f && sky.night != null) {
+                        night?.paint(this, sky.night.orbit(), darkness, setting = !sky.settingSun)
+                    }
                     if (light.value > 0f) {
                         drawRect(
                             Brush.radialGradient(
