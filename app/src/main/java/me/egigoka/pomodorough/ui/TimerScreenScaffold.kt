@@ -658,7 +658,7 @@ private fun FoldReadoutPane(hero: TimerHeroState, viewport: FoldViewport, spacin
         controls = {
             Column {
                 TimerEndHint(hero, panelInk(Cloud))
-                LandscapeLongBreakProgress(hero.longBreakProgress)
+                LandscapeLongBreakProgress(hero)
             }
         },
     )

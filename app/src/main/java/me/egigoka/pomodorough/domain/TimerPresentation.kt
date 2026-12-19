@@ -22,12 +22,14 @@ object TimerPresentation {
         history: List<HistoryItem>,
         reference: Instant = Instant.now(),
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): Int {
+    ): Int = completedFocusForDay(history, reference, zoneId).count()
+
+    internal fun completedFocusForDay(history: List<HistoryItem>, reference: Instant, zoneId: ZoneId): Sequence<HistoryItem> {
         val today = reference.atZone(zoneId).toLocalDate()
-        return history.count { item ->
-            if (item.status != TimerStatus.Completed || item.phase != TimerPhase.Focus) return@count false
-            val timestamp = item.completedAt ?: item.endedAt ?: return@count false
-            val instant = runCatching { Instant.parse(timestamp) }.getOrNull() ?: return@count false
+        return history.asSequence().filter { item ->
+            if (item.status != TimerStatus.Completed || item.phase != TimerPhase.Focus) return@filter false
+            val timestamp = item.completedAt ?: item.endedAt ?: return@filter false
+            val instant = runCatching { Instant.parse(timestamp) }.getOrNull() ?: return@filter false
             instant.atZone(zoneId).toLocalDate() == today
         }
     }

@@ -91,8 +91,11 @@ internal class AlpineDial(diameter: Float, phase: String, private val dusk: Bool
     }
 }
 
+internal val MoonMint = Color(0xFFA8E7D7)
+internal val SunIvory = Color(0xFFFFFBD2)
+
 private fun phaseLight(phase: String) = when (phase) {
-    TimerPhase.ShortBreak -> Color(0xFFA8E7D7)
+    TimerPhase.ShortBreak -> MoonMint
     TimerPhase.LongBreak -> Butter
     else -> Color(0xFFFFF6B0)
 }
@@ -123,7 +126,7 @@ internal class PhaseSky(diameter: Float, private val phase: String) {
         close()
     }
     private val radiance = Brush.radialGradient(listOf(light, light.copy(alpha = 0f)), phaseCenter, 30f * unit)
-    private val sun = Brush.verticalGradient(listOf(Color(0xFFFFFBD2), Color(0xFFFFB121)), 13f * unit, 23f * unit)
+    private val sun = Brush.verticalGradient(listOf(SunIvory, Color(0xFFFFB121)), 13f * unit, 23f * unit)
     private val stars = listOf(
         Triple(26f, 20f, 0.43f), Triple(34f, 15f, 0.32f), Triple(38f, 18f, 0.5f), Triple(47f, 12f, 0.27f),
         Triple(59f, 16f, 0.26f), Triple(67f, 21f, 0.5f), Triple(74f, 18f, 0.35f), Triple(55f, 22f, 0.25f),

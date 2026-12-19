@@ -16,7 +16,12 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-internal data class SkyPosition(val phase: String, val status: String, val progress: State<Float>) {
+internal data class SkyPosition(
+    val phase: String,
+    val status: String,
+    val progress: State<Float>,
+    val tickCount: Int = 1,
+) {
     fun orbit() = dialSkyProgress(status, progress.value)
 }
 
@@ -26,7 +31,7 @@ internal class DialSkyTransition(
     val darkness: State<Float>,
     val settingSun: Boolean,
 ) {
-    val tickPhase get() = if (darkness.value < 0.4f) TimerPhase.Focus else night?.phase ?: TimerPhase.Focus
+    val longBreak get() = night?.phase == TimerPhase.LongBreak
 }
 
 internal data class SkyLight(val center: Offset, val opacity: Float)
@@ -54,7 +59,8 @@ internal fun skyLight(phase: String, progress: Float, visibility: Float, setting
     return SkyLight(center, 1f - fade * fade * (3f - 2f * fade))
 }
 
-private val SkyEasing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
+internal val SkyEasing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
+internal const val SkyDurationMillis = 1200
 
 @Composable
 internal fun rememberDialSky(
@@ -73,7 +79,7 @@ internal fun rememberDialSky(
     val darkness = if (motion) {
         animateFloatAsState(
             target,
-            tween(1200, easing = SkyEasing),
+            tween(SkyDurationMillis, easing = SkyEasing),
             label = "Dial twilight",
             finishedListener = { settingSun.value = it == 0f },
         )

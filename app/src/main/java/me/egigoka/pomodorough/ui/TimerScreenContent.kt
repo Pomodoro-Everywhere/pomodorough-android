@@ -370,20 +370,18 @@ internal fun rememberTimerHeroState(
     zoneId: () -> ZoneId = ZoneId::systemDefault,
 ): TimerHeroState {
     val dayKey = rememberLocalDayKey(now, zoneId)
-    val longBreakProgress = remember(state.history, dayKey) {
-        TimerPresentation.longBreakProgress(
-            TimerPresentation.completedFocusCountForDay(
-                state.history,
-                dayKey.startOfDayInstant(),
-                dayKey.zone,
-            ),
-        )
+    val completed = remember(state.history, dayKey) {
+        TimerPresentation.completedFocusForDay(state.history, dayKey.startOfDayInstant(), dayKey.zone)
+            .map { it.timerId }.toList()
     }
+    val longBreakProgress = TimerPresentation.longBreakProgress(completed.size)
+    val firework = rememberFocusFirework(state, completed)
     return remember(
         state.timer,
         state.completionAlertTimerId,
         state.settings,
         longBreakProgress,
+        firework,
         state.ready,
         state.tasks,
         state.selectedTaskId,
@@ -395,6 +393,7 @@ internal fun rememberTimerHeroState(
             activeCompletionAlertTimerId = state.completionAlertTimerId,
             settings = state.settings,
             longBreakProgress = longBreakProgress,
+            firework = firework,
             ready = state.ready && mutationsEnabled,
             tasks = state.tasks,
             selectedTaskId = state.displayedTaskId(),

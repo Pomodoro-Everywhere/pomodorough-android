@@ -90,7 +90,7 @@ private fun TimerPaneControls(state: TimerHeroState, actions: TimerHeroActions, 
         Spacer(Modifier.height(6.dp))
         PortraitTimerActions(state, actions, card.palette)
         Spacer(Modifier.height(6.dp))
-        LongBreakProgress(state.longBreakProgress, card.textColor)
+        LongBreakProgress(state.longBreakProgress, card.textColor, state.firework)
         if (timerOutcomeMessage(state.timer?.status) != null) {
             Spacer(Modifier.height(8.dp))
             TimerOutcome(state.timer?.status, card.textColor)
