@@ -142,7 +142,7 @@ class R55AV14FoldNoticeReadoutTest {
     // At font 2.0 on a tabletop window the cue cuts a lone notice card near
     // its top, so its text is cut off. The display time waits for the whole
     // card.
-    @Config(qualifiers = LandscapeWindow)
+    @Config(qualifiers = "en-w841dp-h800dp-420dpi")
     @Test fun noticePartlyInThePaneWaitsForTheWholeCard() {
         showWithDisplayTime(Hinge.Tabletop, Scene(Messages.One, 2f))
         compose.mainClock.autoAdvance = false
