@@ -23,9 +23,7 @@
     <string name="changes_resolved_on_another_device">Changes resolved on another device</string>
     <string name="conflict_card_sentence">Some changes made here were not applied as they were, so Pomodorough kept the saved version; check your timer and tasks before you go on.</string>
     <string name="no_tasks_yet">No tasks yet</string>
-    <string name="add_a_task_then_assign_it_before_starting">Add a task, then tap Start focus to work on it.</string>
     <string name="no_arrivals_yet">No sessions yet</string>
-    <string name="your_first_run_appears_here">Your first run appears here.</string>
     <string name="account_sync">Account &amp; sync</string>
     <string name="open_network_routes">Open Sync routes</string>
     <string name="privacy_policy">Privacy policy</string>
@@ -54,7 +52,6 @@
     <string name="local_queues_exceed_the_safe_request_limit_or">Local queues exceed the safe request limit or contain invalid saved data. You can use account history. This discards those queues only after the server confirms.</string>
     <string name="discard_only_the_corrupted_saved_request_then_fetch">Discard only the corrupted saved request, then fetch account history again. Local timer, history, tasks, settings, and queued operations stay on this device.</string>
     <string name="this_device_and_your_account_both_contain_synchronized">This device and your account both contain synchronized timer, history, task, or settings data. Choose how to continue before making more changes.</string>
-    <string name="retry_sends_the_exact_saved_request_id_and">Retry sends the exact saved request ID and operation payload.</string>
     <string name="review_keep_remote">Review account history</string>
     <string name="sign_in_to_re_check">Sign in to re-check</string>
     <string name="signing_in">Signing in...</string>
@@ -78,9 +75,7 @@
     <string name="pattern">Settings</string>
     <string name="arrivals">History</string>
     <string name="network">Sync</string>
-    <string name="network_route">NETWORK ROUTE</string>
-    <string name="choose_where_time_travels">Choose where time travels</string>
-    <string name="your_clock_always_works_on_this_device_routes">Your clock always works on this device. Routes change replication only; saved local and room workspaces stay intact.</string>
+    <string name="choose_where_time_travels">Choose how to sync</string>
     <string name="unnamed_room">Unnamed room</string>
     <string name="sync_now">Sync now</string>
     <string name="leave_room">Leave room</string>
@@ -138,7 +133,6 @@
     <string name="task_board">TASK BOARD</string>
     <string name="task_board_2">Task board</string>
     <string name="task_board_completed_section">%1$s Completed (%2$d)</string>
-    <string name="write_release_notes">Task name</string>
     <string name="task_could_not_be_saved_try_again">Task could not be saved. Try again.</string>
     <string name="enter_printable_task_text">Enter printable task text.</string>
     <string name="remove_control_characters">Remove control characters.</string>
@@ -168,9 +162,6 @@
     <string name="route">ROUTE</string>
     <string name="service_pattern">Timer settings</string>
     <string name="choose_a_mode_and_duration">Durations and auto-start sync.</string>
-    <string name="deep_work">Deep work</string>
-    <string name="quick_reset">Quick reset</string>
-    <string name="full_recharge">Full recharge</string>
     <string name="auto_start_breaks">Auto-start breaks</string>
     <string name="short_after_focus_long_every_fourth_completed_focus">Short after focus. Long after 4 sessions.</string>
     <string name="unassigned">Unassigned</string>
@@ -409,7 +400,7 @@
     <string name="next_session">Next session</string>
     <string name="day_start">00:00</string>
     <string name="day_end">24:00</string>
-    <string name="timeline_key">Select a block for details. Red marks interruptions. Gaps show time between sessions.</string>
+    <string name="timeline_key">Red marks interruptions.</string>
     <string name="unknown_start">Unknown</string>
     <string name="session_details">%1$s · %2$s · %3$s</string>
     <string name="session_interval">Approx. start %1$s · End %2$s. Pauses excluded.</string>

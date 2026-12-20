@@ -387,16 +387,10 @@ private fun identityRecoveryConfirmLabel(kind: IrohIdentityRecoveryKind): String
 
 @Composable
 private fun NetworkSectionHeader() {
-    SectionLabel(stringResource(R.string.network_route))
     Text(
         stringResource(R.string.choose_where_time_travels),
         modifier = Modifier.semantics { heading() },
         style = MaterialTheme.typography.headlineMedium,
-    )
-    Text(
-        stringResource(R.string.your_clock_always_works_on_this_device_routes),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.bodyLarge,
     )
 }
 
