@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -29,16 +28,6 @@ internal fun LocalTimerSettings() {
         style = MaterialTheme.typography.titleLarge,
     )
     Text(stringResource(R.string.local_preferences_hint), style = MaterialTheme.typography.bodyMedium)
-    FlowRow {
-        FilterChip(
-            selected = !preferences.dusk, onClick = { preferences.chooseDusk(false) },
-            label = { Text(stringResource(R.string.alpine)) },
-        )
-        FilterChip(
-            selected = preferences.dusk, onClick = { preferences.chooseDusk(true) },
-            label = { Text(stringResource(R.string.dusk)) },
-        )
-    }
     val rainLabel = stringResource(R.string.rain_sound)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {

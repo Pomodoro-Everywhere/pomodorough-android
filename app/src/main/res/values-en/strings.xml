@@ -437,10 +437,8 @@
     <string name="next_focus">Up next</string>
     <string name="focusing_now">Focusing now</string>
     <string name="move_time_explanation">Move %1$s from %2$s to %3$s? Use next session keeps this time with %2$s.</string>
-    <string name="alpine">Alpine</string>
-    <string name="dusk">Dusk</string>
     <string name="on_this_device">On this device</string>
-    <string name="local_preferences_hint">Dial theme, rain, presets, pins and estimates stay on this device.</string>
+    <string name="local_preferences_hint">Rain, presets, pins and estimates stay on this device.</string>
     <string name="rain_sound">Gentle rain</string>
     <string name="rain_hint">Plays during focus while the app is open. Stops when you pause or take a break.</string>
     <string name="rain_failed">Rain stopped. Check audio output and try again.</string>

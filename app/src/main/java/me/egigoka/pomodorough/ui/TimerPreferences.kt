@@ -14,8 +14,6 @@ internal val LocalApplyPreset = compositionLocalOf<((DurationsMs) -> Unit)?> { n
 internal class TimerPreferences(context: Context) {
     private val file = context.getSharedPreferences("timer_preferences", Context.MODE_PRIVATE)
 
-    var dusk by mutableStateOf(file.getBoolean("dusk", false))
-        private set
     var rain by mutableStateOf(file.getBoolean("rain", false))
         private set
     var playbackFailed by mutableStateOf(false)
@@ -24,11 +22,6 @@ internal class TimerPreferences(context: Context) {
         file.getStringSet("presets", emptySet()).orEmpty().mapNotNull(::parsePreset).toSet(),
     )
         private set
-
-    fun chooseDusk(enabled: Boolean) {
-        dusk = enabled
-        file.edit { putBoolean("dusk", enabled) }
-    }
 
     fun chooseRain(enabled: Boolean) {
         rain = enabled
