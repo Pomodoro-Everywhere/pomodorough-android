@@ -21,26 +21,25 @@ internal fun dialTickColor(phase: String, xFraction: Float, yFraction: Float): C
     return base.copy(alpha = TickAlpha)
 }
 
-private fun dialSky(phase: String, dusk: Boolean): Brush = when (phase) {
+private fun dialSky(phase: String): Brush = when (phase) {
     TimerPhase.ShortBreak -> Brush.verticalGradient(
-        if (dusk) listOf(Midnight, Color(0xFF483461), Color(0xFFAD667B))
-        else listOf(Midnight, Color(0xFF164664), Color(0xFF41867D)),
+        listOf(Midnight, Color(0xFF164664), Color(0xFF41867D)),
     )
     TimerPhase.LongBreak -> Brush.verticalGradient(
-        listOf(Midnight, if (dusk) Color(0xFF543D79) else Color(0xFF142C5C), Color(0xFF674DA6)),
+        listOf(Midnight, Color(0xFF142C5C), Color(0xFF674DA6)),
     )
     else -> Brush.verticalGradient(
-        0f to if (dusk) Color(0xFFB6B9FF) else Color(0xFF4DAFF9),
-        0.42f to if (dusk) Color(0xFFFFCDD4) else Color(0xFFA3E2FF),
+        0f to Color(0xFF4DAFF9),
+        0.42f to Color(0xFFA3E2FF),
         0.77f to Color(0xFFFFF5CD),
     )
 }
 
 // Cache the landscape with the dial geometry. Only the symbol and arc follow the clock.
-internal class AlpineDial(diameter: Float, phase: String, private val dusk: Boolean) {
+internal class AlpineDial(diameter: Float, phase: String) {
     private val unit = diameter / 100f
     private val focus = phase == TimerPhase.Focus
-    private val sky = dialSky(phase, dusk)
+    private val sky = dialSky(phase)
     private val rim = Path().apply {
         addOval(androidx.compose.ui.geometry.Rect(0f, 0f, diameter, diameter))
     }
@@ -81,12 +80,12 @@ internal class AlpineDial(diameter: Float, phase: String, private val dusk: Bool
     fun paint(scope: DrawScope, opacity: Float = 1f) = with(scope) {
         clipPath(rim) {
             drawRect(sky, alpha = opacity)
-            val peaks = if (dusk) Color(0xFF605186) else if (focus) Color(0xFF6798B7) else Color(0xFF30496A)
+            val peaks = if (focus) Color(0xFF6798B7) else Color(0xFF30496A)
             drawPath(distant, peaks, alpha = opacity)
             drawPath(ice, snow, alpha = opacity)
             drawPath(summit, snow, alpha = opacity)
-            drawPath(valley, if (focus && !dusk) Color(0xFF317786) else Color(0xFF1E3556), alpha = opacity)
-            drawPath(foothills, if (focus && !dusk) Color(0xFF174562) else Midnight, alpha = opacity)
+            drawPath(valley, if (focus) Color(0xFF317786) else Color(0xFF1E3556), alpha = opacity)
+            drawPath(foothills, if (focus) Color(0xFF174562) else Midnight, alpha = opacity)
         }
     }
 }

@@ -176,37 +176,35 @@ class R56A04DialSkyLayerOrderTest {
     }
 
     @Test
-    fun brightFocusSunAndDarkBreakCrescentsPersistAcrossDialThemes() {
+    fun brightFocusSunAndDarkBreakCrescentsPersistAcrossPhases() {
         val positions = mapOf(
             TimerPhase.Focus to listOf(22, 16, 14),
             TimerPhase.ShortBreak to listOf(14, 18, 22),
             TimerPhase.LongBreak to listOf(20, 16, 20),
         )
-        for (dusk in listOf(false, true)) {
-            val skies = mutableSetOf<Color>()
-            for ((phase, heights) in positions) {
-                for ((index, y) in heights.withIndex()) {
-                    val progress = index / 2f
-                    val dial = renderLandscape(phase, progress, dusk)
-                    val detail = "phase=$phase dusk=$dusk progress=$progress"
-                    val x = 34 + index * 16
-                    val left = dial.atPercent(x - 2, y)
-                    val right = dial.atPercent(x + 2, y)
-                    val sky = dial.atPercent(50, 7)
-                    if (index == 1) skies.add(sky)
-                    assertTrue("Missing illuminated edge $detail $left", relativeLuminance(left) > 0.52)
-                    if (phase == TimerPhase.Focus) {
-                        assertTrue("Expected daytime $detail $sky", relativeLuminance(sky) > 0.25)
-                        assertTrue("Expected full sun $detail $right", right.red > 0.9f && right.green > 0.70f)
-                    } else {
-                        assertTrue("Expected night $detail $sky", relativeLuminance(sky) < 0.12)
-                        assertTrue("Expected crescent $detail $right", contrastRatio(left, right) > 1.5)
-                    }
-                    assertTickContrast(dial, phase, detail)
+        val skies = mutableSetOf<Color>()
+        for ((phase, heights) in positions) {
+            for ((index, y) in heights.withIndex()) {
+                val progress = index / 2f
+                val dial = renderLandscape(phase, progress)
+                val detail = "phase=$phase progress=$progress"
+                val x = 34 + index * 16
+                val left = dial.atPercent(x - 2, y)
+                val right = dial.atPercent(x + 2, y)
+                val sky = dial.atPercent(50, 7)
+                if (index == 1) skies.add(sky)
+                assertTrue("Missing illuminated edge $detail $left", relativeLuminance(left) > 0.52)
+                if (phase == TimerPhase.Focus) {
+                    assertTrue("Expected daytime $detail $sky", relativeLuminance(sky) > 0.25)
+                    assertTrue("Expected full sun $detail $right", right.red > 0.9f && right.green > 0.70f)
+                } else {
+                    assertTrue("Expected night $detail $sky", relativeLuminance(sky) < 0.12)
+                    assertTrue("Expected crescent $detail $right", contrastRatio(left, right) > 1.5)
                 }
+                assertTickContrast(dial, phase, detail)
             }
-            assertEquals("Distinct skies for each phase", positions.size, skies.size)
         }
+        assertEquals("Distinct skies for each phase", positions.size, skies.size)
     }
 
     @Test
@@ -363,11 +361,11 @@ class R56A04DialSkyLayerOrderTest {
         compose.mainClock.advanceTimeByFrame()
     }
 
-    private fun renderLandscape(phase: String, progress: Float, dusk: Boolean): Bitmap {
+    private fun renderLandscape(phase: String, progress: Float): Bitmap {
         val frame = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
         val size = Size(frame.width.toFloat(), frame.height.toFloat())
         CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, ComposeCanvas(frame.asImageBitmap()), size) {
-            AlpineDial(size.minDimension, phase, dusk).paint(this)
+            AlpineDial(size.minDimension, phase).paint(this)
             PhaseSky(size.minDimension, phase).paint(this, progress)
         }
         return frame

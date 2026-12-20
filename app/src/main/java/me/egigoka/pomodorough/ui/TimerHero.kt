@@ -957,13 +957,12 @@ internal fun dialSkyProgress(
 
 @Composable
 private fun TimerDialBackdrop(sky: DialSkyTransition) {
-    val dusk = LocalTimerPreferences.current?.dusk == true
     Box(
         Modifier
             .fillMaxSize()
             .drawWithCache {
-                val day = sky.day?.let { AlpineDial(size.minDimension, it.phase, dusk) }
-                val night = sky.night?.let { AlpineDial(size.minDimension, it.phase, dusk) }
+                val day = sky.day?.let { AlpineDial(size.minDimension, it.phase) }
+                val night = sky.night?.let { AlpineDial(size.minDimension, it.phase) }
                 onDrawBehind {
                     val darkness = sky.darkness.value
                     drawCircle(sky.rimGlow(size.minDimension), radius = size.minDimension * 0.61f)
