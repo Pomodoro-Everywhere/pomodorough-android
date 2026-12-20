@@ -32,7 +32,13 @@ internal class TimerDialContent(
  * fits beside the phase; the dial description always carries the status.
  */
 @Composable
-internal fun TimerDialLayout(ringSize: Dp, ringStroke: Dp, content: TimerDialContent, modifier: Modifier = Modifier) {
+internal fun TimerDialLayout(
+    ringSize: Dp,
+    ringStroke: Dp,
+    content: TimerDialContent,
+    modifier: Modifier = Modifier,
+    onStackedChanged: (Boolean) -> Unit = {},
+) {
     Layout(
         contents = listOf(
             content.backdrop,
@@ -50,7 +56,9 @@ internal fun TimerDialLayout(ringSize: Dp, ringStroke: Dp, content: TimerDialCon
         val ringPx = ringSize.roundToPx()
         val phaseGapPx = DialPhaseGap.roundToPx()
         val chipGapPx = DialChipGap.roundToPx()
-        if (ringHoldsLabels(ringPx, ringStroke.roundToPx(), labels.naturalSizes(), phaseGapPx, chipGapPx)) {
+        val fits = ringHoldsLabels(ringPx, ringStroke.roundToPx(), labels.naturalSizes(), phaseGapPx, chipGapPx)
+        onStackedChanged(!fits)
+        if (fits) {
             ringDial(layers, labels, ringPx)
         } else {
             stackedDial(labels, slots[6].single(), constraints.maxWidth)

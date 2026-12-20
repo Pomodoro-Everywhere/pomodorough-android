@@ -927,6 +927,8 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
     val sky = rememberDialSky(
         SkyPosition(readout.phase, readout.status, readout.progressState, displayedTickCount(readout.duration)),
     )
+    var stacked by remember { mutableStateOf(false) }
+    val stackedInk = if (stacked) palette.onContainer else null
     TimerDialLayout(
         ringSize = safeOrbitSize,
         ringStroke = orbitRingClearInset(safeOrbitSize),
@@ -934,15 +936,16 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
             backdrop = { TimerDialBackdrop(sky) },
             sky = { TimerDialSky(sky, state.activeCompletionAlertTimerId) },
             ring = { TimerOrbitCanvas(readout.progressState, readout.animationLabel, sky) },
-            countdown = { DepartureBoard(readout, safeOrbitSize, sky) },
-            phase = { TimerDialPhase(readout.phase, safeOrbitSize, sky) },
-            statusChip = { TimerDialStatusChip(readout.status, readout.duration, readout.phase, sky) },
+            countdown = { DepartureBoard(readout, safeOrbitSize, sky, stackedInk) },
+            phase = { TimerDialPhase(readout.phase, safeOrbitSize, sky, stackedInk) },
+            statusChip = { TimerDialStatusChip(readout.status, readout.duration, readout.phase, safeOrbitSize, sky, stackedInk) },
             progressBar = { StackedDialProgress(readout.progressState, readout.animationLabel, palette) },
         ),
         modifier = Modifier.testTag(TimerDialTag).clearAndSetSemantics {
             progressBarRangeInfo = ProgressBarRangeInfo(readout.progressState.value, 0f..1f)
             contentDescription = readout.description
         },
+        onStackedChanged = { if (stacked != it) stacked = it },
     )
 }
 
@@ -1198,15 +1201,20 @@ private fun DrawScope.drawOrbitTicks(
 // Padding follows the dial so the board never pushes the digits past
 // the ring at large font scales.
 @Composable
-private fun DepartureBoard(readout: TimerReadoutState, orbitSize: Dp, sky: DialSkyTransition) {
+private fun DepartureBoard(
+    readout: TimerReadoutState,
+    orbitSize: Dp,
+    sky: DialSkyTransition,
+    stackedInk: Color? = null,
+) {
     val phase = readout.phase
     val safeOrbitSize = orbitSize.coerceAtLeast(0.dp)
-    val digits = if (phase == TimerPhase.Focus) Midnight else Butter
+    val digits = stackedInk ?: if (phase == TimerPhase.Focus) Midnight else Butter
     val fontScale = LocalConfiguration.current.fontScale
     Text(
         text = timerTimeText(readout.minutes, readout.seconds, readout.paused, digits),
         modifier = Modifier
-            .dialHalo(phase, sky, Butter)
+            .then(if (stackedInk == null) Modifier.dialHalo(phase, sky, safeOrbitSize, Butter) else Modifier)
             .digitTransition(readout.seconds, readout.paused)
             .padding(horizontal = safeOrbitSize * 0.035f, vertical = safeOrbitSize * 0.01f),
         color = digits,
@@ -1222,29 +1230,41 @@ private fun DepartureBoard(readout: TimerReadoutState, orbitSize: Dp, sky: DialS
 }
 
 @Composable
-internal fun TimerDialPhase(phase: String, orbitSize: Dp, sky: DialSkyTransition? = null) {
+internal fun TimerDialPhase(
+    phase: String,
+    orbitSize: Dp,
+    sky: DialSkyTransition? = null,
+    stackedInk: Color? = null,
+) {
     val safeOrbitSize = orbitSize.coerceAtLeast(0.dp)
     Text(
         text = phaseLabel(phase),
         modifier = Modifier
-            .dialHalo(phase, sky)
+            .then(if (stackedInk == null) Modifier.dialHalo(phase, sky, safeOrbitSize) else Modifier)
             .padding(horizontal = safeOrbitSize * 0.035f, vertical = safeOrbitSize * 0.01f),
-        color = dialLabelColor(phase),
+        color = stackedInk ?: dialLabelColor(phase),
         style = MaterialTheme.typography.titleLarge,
     )
 }
 
 @Composable
-private fun TimerDialStatusChip(status: String, duration: Long, phase: String, sky: DialSkyTransition) {
+private fun TimerDialStatusChip(
+    status: String,
+    duration: Long,
+    phase: String,
+    orbitSize: Dp,
+    sky: DialSkyTransition,
+    stackedInk: Color? = null,
+) {
     if (status != TimerStatus.Paused && status != TimerStatus.Running) {
         // Keep the dial layout slot. Start already signals readiness.
         Box(Modifier)
         return
     }
     Surface(
-        modifier = Modifier.dialHalo(phase, sky),
+        modifier = if (stackedInk == null) Modifier.dialHalo(phase, sky, orbitSize.coerceAtLeast(0.dp)) else Modifier,
         color = Color.Transparent,
-        contentColor = dialLabelColor(phase),
+        contentColor = stackedInk ?: dialLabelColor(phase),
     ) {
         ServiceStatusChip(status, duration)
     }

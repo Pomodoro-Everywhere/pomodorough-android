@@ -1,11 +1,16 @@
 package me.egigoka.pomodorough.ui
 
 import android.app.Application
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -21,11 +26,13 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
 import me.egigoka.pomodorough.data.AppState
 import me.egigoka.pomodorough.data.AuthStatus
+import me.egigoka.pomodorough.data.CanonicalTimer
 import me.egigoka.pomodorough.data.FocusTask
 import me.egigoka.pomodorough.data.PendingTaskDeletion
 import me.egigoka.pomodorough.data.TaskDailySummary
 import me.egigoka.pomodorough.data.TimerPhase
 import me.egigoka.pomodorough.data.TimerSettings
+import me.egigoka.pomodorough.data.TimerStatus
 import me.egigoka.pomodorough.data.User
 import me.egigoka.pomodorough.data.iroh.IrohConnectionStatus
 import me.egigoka.pomodorough.data.iroh.IrohNetworkState
@@ -56,10 +63,16 @@ class DarkThemeTextContrastTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun dialLabelsStayReadableOverEverySkyAndStackedCard() {
-        for (phase in listOf(TimerPhase.Focus, TimerPhase.ShortBreak, TimerPhase.LongBreak)) {
+    fun dialLabelsStayReadableOverEverySkyAndHaveZeroSteadyShadow() {
+        val skyByPhase = mapOf(
+            TimerPhase.Focus to listOf(Color(0xFF4DAFF9), Color(0xFFA3E2FF), Color(0xFFFFF5CD)),
+            TimerPhase.ShortBreak to listOf(Midnight, Color(0xFF164664)),
+            TimerPhase.LongBreak to listOf(Midnight, Color(0xFF142C5C)),
+        )
+        for ((phase, skies) in skyByPhase) {
+            assertTrue("$phase steady shadow must be transparent", dialBackdrop(phase).alpha == 0f)
             val digits = if (phase == TimerPhase.Focus) Midnight else Butter
-            for (sky in listOf(Color.White, Color.Black)) {
+            for (sky in skies) {
                 val background = dialBackdrop(phase).compositeOver(sky)
                 for (ink in listOf(dialLabelColor(phase), digits, digits.copy(alpha = 0.8f))) {
                     val ratio = contrastRatio(ink.compositeOver(background), background)
@@ -67,6 +80,26 @@ class DarkThemeTextContrastTest {
                 }
             }
         }
+        assertTrue(twilightShadowAlpha(0f) == 0f)
+        assertTrue(twilightShadowAlpha(1f) == 0f)
+        assertTrue(twilightShadowAlpha(0.5f) in 0.58f..0.60f)
+    }
+
+    @Test
+    @Config(qualifiers = "en-w360dp-h640dp")
+    fun stackedPausedShortBreakReadsOnLavenderAtLargeFontScale() {
+        val paused = CanonicalTimer(
+            id = "timer-1",
+            phase = TimerPhase.ShortBreak,
+            status = TimerStatus.Paused,
+            plannedDurationMs = 300_000L,
+            elapsedAtAnchorMs = 60_000L,
+            anchorAt = "2026-01-01T00:00:00Z",
+        )
+        render(darkTheme = false, phase = TimerPhase.ShortBreak, activeTimer = paused, fontScale = 1.75f)
+        compose.waitForIdle()
+        assertReadable("Short break")
+        assertReadable("04:00")
     }
 
     @Test
@@ -242,8 +275,9 @@ class DarkThemeTextContrastTest {
         return layouts.single().layoutInput.style.color
     }
 
-    // Glyphs cover the smaller share of a label's box, so the most frequent
-    // rendered pixel is the surface the label sits on.
+    // Sample the top and bottom edges of the label box so smooth vertical sky
+    // gradients (with no opaque blob) are measured directly instead of letting
+    // solid glyph strokes win a histogram over distinct gradient rows.
     private fun renderedContainerColor(label: String): Color {
         val node = compose.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode()
         val view = (node.root as ViewRootForTest).view
@@ -256,7 +290,10 @@ class DarkThemeTextContrastTest {
             box.right.toInt(),
             box.bottom.toInt(),
         )
-        return dominantColorInBox(frame, rect)
+        if (rect.height < 2) return dominantColorInBox(frame, rect)
+        val topRow = boxPixels(frame, androidx.compose.ui.unit.IntRect(rect.left, rect.top, rect.right, rect.top + 1))
+        val bottomRow = boxPixels(frame, androidx.compose.ui.unit.IntRect(rect.left, rect.bottom - 1, rect.right, rect.bottom))
+        return dominantColorInPixels(topRow + bottomRow)
     }
 
     private fun hex(color: Color) = "#%08X".format(color.value.shr(32).toLong())
@@ -269,6 +306,8 @@ class DarkThemeTextContrastTest {
         localAccountResetRequired: Boolean = false,
         tasks: List<FocusTask> = emptyList(),
         user: User? = null,
+        activeTimer: CanonicalTimer? = null,
+        fontScale: Float? = null,
     ) {
         val state = AppState(
             ready = true,
@@ -276,25 +315,32 @@ class DarkThemeTextContrastTest {
             user = user,
             tasks = tasks,
             taskSummaries = tasks.map { TaskDailySummary(it, 0, 0L) },
+            activeTimer = activeTimer,
             settings = TimerSettings(selectedPhase = phase),
             network = network,
             localAccountResetRequired = localAccountResetRequired,
         )
         compose.setContent {
-            PomodoroughTheme(darkTheme = darkTheme) {
-                PomodoroughScreen(
-                    state = state, onSignIn = {}, onLogout = {}, onResetLocalAccount = {}, onRefresh = {},
-                    onToggleTimer = {}, onFinishTimer = {}, onCancelTimer = {}, onSelectPhase = {},
-                    onChangeDuration = { _, _ -> }, onSetAutoStart = {}, onSelectTask = {},
-                    onAddTask = { _, _ -> }, onDeleteTask = {}, onResolveHistory = {},
-                    onRecoverHistoryResolution = {}, onConfirmAccountSwitch = {}, onCancelAccountSwitch = {},
-                    onDismissConflict = {}, onDismissNotice = {}, onSetReplicationMode = {},
-                    onCreateIrohRoom = {}, onJoinIrohRoom = {}, onLeaveIrohRoom = {},
-                    onRefreshIrohInvite = {}, onSyncIrohNow = {}, onShareIrohInvite = {},
-                    onRetryStartup = {},
-                    taskEditing = TaskEditingActions(pendingDeletion = pendingDeletion),
-                    joinInviteDraft = "pomodorough1-invite",
-                )
+            val baseConfig = LocalConfiguration.current
+            val baseDensity = LocalDensity.current
+            val scaledConfig = fontScale?.let { scale -> Configuration(baseConfig).apply { this.fontScale = scale } } ?: baseConfig
+            val scaledDensity = fontScale?.let { scale -> Density(baseDensity.density, fontScale = scale) } ?: baseDensity
+            CompositionLocalProvider(LocalConfiguration provides scaledConfig, LocalDensity provides scaledDensity) {
+                PomodoroughTheme(darkTheme = darkTheme) {
+                    PomodoroughScreen(
+                        state = state, onSignIn = {}, onLogout = {}, onResetLocalAccount = {}, onRefresh = {},
+                        onToggleTimer = {}, onFinishTimer = {}, onCancelTimer = {}, onSelectPhase = {},
+                        onChangeDuration = { _, _ -> }, onSetAutoStart = {}, onSelectTask = {},
+                        onAddTask = { _, _ -> }, onDeleteTask = {}, onResolveHistory = {},
+                        onRecoverHistoryResolution = {}, onConfirmAccountSwitch = {}, onCancelAccountSwitch = {},
+                        onDismissConflict = {}, onDismissNotice = {}, onSetReplicationMode = {},
+                        onCreateIrohRoom = {}, onJoinIrohRoom = {}, onLeaveIrohRoom = {},
+                        onRefreshIrohInvite = {}, onSyncIrohNow = {}, onShareIrohInvite = {},
+                        onRetryStartup = {},
+                        taskEditing = TaskEditingActions(pendingDeletion = pendingDeletion),
+                        joinInviteDraft = "pomodorough1-invite",
+                    )
+                }
             }
         }
     }
