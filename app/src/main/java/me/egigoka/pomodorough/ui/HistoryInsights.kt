@@ -136,7 +136,7 @@ internal fun DailyTimetable(state: AppState, modifier: Modifier = Modifier) {
     var selected by remember(day, blocks) { mutableIntStateOf(0) }
     val earlier = days.lastOrNull { it < day }
     val later = days.firstOrNull { it > day }
-    Column(modifier) {
+    Column(modifier.animateResize().fadeOnChange(day to selected)) {
         Text(day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)),
             style = MaterialTheme.typography.titleMedium)
         FlowRow {
@@ -274,7 +274,7 @@ private fun DayTimeline(blocks: List<DayBlock>, day: LocalDate, zone: ZoneId, se
     TextButton(onClick = { full = !full }) {
         Text(stringResource(if (full) R.string.active_hours else R.string.full_day))
     }
-    Timeline(window.blocks, selected, choose)
+    Column(Modifier.fadeOnChange(full)) { Timeline(window.blocks, selected, choose) }
     val formatter = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
         .withLocale(CatalogLocale.of(LocalContext.current)).withZone(zone)
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {

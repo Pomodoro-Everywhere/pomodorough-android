@@ -36,7 +36,10 @@ internal fun MiniTimer(state: AppState, mutationsEnabled: Boolean, onToggle: () 
     } else null
     val seconds by rememberTimerClock(timer, timer.plannedDurationMs).totalSecondsState
     val openTimer = stringResource(R.string.timer)
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+    Surface(
+        modifier = Modifier.fadeOnChange(paused to title),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(
                 onClick = onOpen,

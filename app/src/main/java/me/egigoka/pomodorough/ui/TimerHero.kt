@@ -257,7 +257,7 @@ private fun PortraitTimerHero(
     orbitMaxSize: Dp,
 ) {
     // PortraitTimerScreen owns scrolling for the header, messages, and hero together.
-    Column(Modifier.padding(PortraitHeroPadding)) {
+    Column(Modifier.animateResize().padding(PortraitHeroPadding)) {
         TimerOrbit(state, palette, orbitMaxSize)
         TimerEndHint(state, textColor)
         if (LocalTimerImmersive.current) {
@@ -294,7 +294,8 @@ internal fun PrimaryTimerButton(state: TimerHeroState, onClick: () -> Unit) {
         modifier = Modifier.marksPrimaryTimerControlBottom().fillMaxWidth().heightIn(min = 48.dp),
         colors = primaryTimerButtonColors(),
     ) {
-        Text(timerToggleLabel(state.timer?.status ?: "idle", state.settings.selectedPhase))
+        val label = timerToggleLabel(state.timer?.status ?: "idle", state.settings.selectedPhase)
+        Text(label, Modifier.fadeOnChange(label))
     }
 }
 
@@ -505,7 +506,7 @@ internal fun LandscapeTimerActions(state: TimerHeroState, actions: TimerHeroActi
     // touch targets let buttons grow with wrapped text. The outer
     // landscape column already scrolls, so growth never clips.
     FlowRow(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().animateResize(),
         horizontalArrangement = Arrangement.spacedBy(spacing.gap),
         verticalArrangement = Arrangement.spacedBy(spacing.gap),
     ) {
@@ -550,7 +551,10 @@ private fun LandscapePrimaryTimerAction(state: TimerHeroState, onClick: () -> Un
         enabled = state.ready,
         modifier = Modifier.marksPrimaryTimerControlBottom().heightIn(min = 48.dp),
         colors = landscapePrimaryTimerButtonColors(),
-    ) { Text(timerToggleLabel(status, state.settings.selectedPhase)) }
+    ) {
+        val label = timerToggleLabel(status, state.settings.selectedPhase)
+        Text(label, Modifier.fadeOnChange(label))
+    }
 }
 
 @Composable
@@ -887,6 +891,7 @@ private fun LandscapeTaskSelectorButton(state: TaskSelectorPresentation, labelGa
             )
             Text(
                 state.title,
+                modifier = Modifier.fadeOnChange(state.title),
                 // A pressed selector inverts the panel colours.
                 color = if (pressed) LocalContentColor.current else panelInk(),
                 maxLines = LandscapeTaskTitleMaxLines,

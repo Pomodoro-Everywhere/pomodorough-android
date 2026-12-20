@@ -141,8 +141,8 @@ private fun RouteChoice(row: RouteRow, selected: Boolean, onClick: () -> Unit) {
             stateDescription = selectionDescription
             role = if (row.action == RouteRowAction.SignIn) Role.Button else Role.RadioButton
         },
-        color = if (selected) Violet else MaterialTheme.colorScheme.surface,
-        contentColor = if (dimmed) baseContent.copy(alpha = DisabledContentAlpha) else baseContent,
+        color = selectionColor(if (selected) Violet else MaterialTheme.colorScheme.surface),
+        contentColor = selectionColor(if (dimmed) baseContent.copy(alpha = DisabledContentAlpha) else baseContent),
         shape = routeShape(row.mode),
         border = BorderStroke(
             1.dp,

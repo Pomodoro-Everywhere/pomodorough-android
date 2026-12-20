@@ -79,7 +79,7 @@ private val PaneSectionPadding = Modifier.padding(horizontal = 16.dp, vertical =
 
 @Composable
 private fun PaneHeader(tabs: MainTabInputs, modifier: Modifier) {
-    Column(modifier.verticalScroll(rememberScrollState())) {
+    Column(modifier.verticalScroll(rememberScrollState()).animateResize()) {
         AppHeader(tabs.state, tabs.contentActions.header)
         TimerScreenMessages(tabs.state, tabs.contentActions, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
     }

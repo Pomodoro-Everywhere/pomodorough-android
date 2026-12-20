@@ -145,7 +145,10 @@ fun PomodoroughScreen(
     joinInviteFailed: Boolean = false,
     onApplyPreset: ((DurationsMs) -> Unit)? = null,
 ) {
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    Surface(
+        modifier = Modifier.fillMaxSize().fadeOnChange(state.ready to state.localStorageReadFailed),
+        color = MaterialTheme.colorScheme.background,
+    ) {
         if (!state.ready) {
             if (state.localStorageReadFailed) LocalStorageFailureScreen(onRetryStartup) else LoadingScreen()
         } else {

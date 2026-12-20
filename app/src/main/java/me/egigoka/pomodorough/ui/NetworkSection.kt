@@ -141,7 +141,7 @@ internal fun NetworkSection(
 ) {
     val joinInvite = JoinInviteDraft(joinCode, joinInviteFailed, onJoinCodeChange)
     NetworkSectionArrangement(state, enabled, actions, roomNameDraft, joinInvite) { parts ->
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(modifier.animateResize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             parts.routes(this)
             parts.routeDetails(this)
         }
@@ -408,7 +408,10 @@ private fun NetworkStatusCard(
     onLeave: () -> Unit,
 ) {
     Surface(color = panelSurface(), contentColor = panelInk(), shape = MaterialTheme.shapes.large) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            Modifier.animateResize().fadeOnChange(network.status to network.failure).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Text(
                 networkStatusTitle(network.status),
                 modifier = Modifier.semantics { heading() },

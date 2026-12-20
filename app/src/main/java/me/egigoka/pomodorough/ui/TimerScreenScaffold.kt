@@ -289,7 +289,9 @@ private fun TimerScreenLayout(
             },
         ) { padding ->
             val tabs = MainTabInputs(state, actions, contentActions, ui, mutationsEnabled, recentHistory, padding)
-            MainTabContent(timerLayout, panes, tabs)
+            Box(Modifier.fillMaxSize().fadeOnChange(activeTab)) {
+                MainTabContent(timerLayout, panes, tabs)
+            }
         }
     }
 }
@@ -637,7 +639,9 @@ private fun FoldScrollablePane(
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(panePadding)) {
                 content(viewport)
                 if (messages != null) {
-                    Column(Modifier.onSizeChanged { below.messagesHeight = it.height }) { messages(viewport) }
+                    Column(Modifier.onSizeChanged { below.messagesHeight = it.height }.animateResize()) {
+                        messages(viewport)
+                    }
                 }
             }
             if (messages != null) FoldMessagesBelowCue(below, panePadding)
@@ -810,17 +814,21 @@ private fun SecondaryTabList(
 internal fun tabListBottomPadding(ui: TimerScreenUiState): Dp =
     20.dp + with(LocalDensity.current) { ui.snackbarHeightPx.intValue.toDp() }
 
+private enum class HeaderMessage { Conflict, Notice }
+
 internal fun LazyListScope.secondaryHeader(state: AppState, actions: TimerContentActions) {
     item { AppHeader(state, actions.header) }
     if (state.conflict != null) {
-        item { ConflictCard(actions.onDismissConflict, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+        item(key = HeaderMessage.Conflict) {
+            ConflictCard(actions.onDismissConflict, Modifier.animateItem().padding(horizontal = 16.dp, vertical = 8.dp))
+        }
     }
     state.notice?.let { notice ->
-        item {
+        item(key = HeaderMessage.Notice) {
             NoticeCard(
                 notice,
                 actions.onDismissNotice,
-                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                Modifier.animateItem().fadeOnChange(notice).padding(horizontal = 16.dp, vertical = 8.dp),
                 noticeRetry(state, actions),
             )
         }
@@ -856,14 +864,14 @@ internal fun LazyListScope.taskTab(
         item { TaskColumnLabels(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
         val board = ui.board
         val ordered = board.visibleTasks(summaries)
-        item { Column { board.Filters(summaries) } }
+        item { Column(Modifier.animateResize()) { board.Filters(summaries) } }
         items(ordered, key = { it.task.id }) { summary ->
             TaskSummaryRow(
                 summary,
                 mutationsEnabled,
                 taskRowActions(actions, summary.task.id, ui, state),
                 with(board) { Modifier.dragTask(summary.task.id, ordered) }
-                    .padding(horizontal = 16.dp, vertical = 5.dp),
+                    .animateItem().padding(horizontal = 16.dp, vertical = 5.dp),
                 isFocusTask = state.displayedTaskId() == summary.task.id,
                 editing = editing.editingTaskId == summary.task.id,
             )
@@ -981,13 +989,15 @@ internal fun LazyListScope.arrivalsRunLog(
         }
     } else {
         items(history, key = { it.id }) { historyItem ->
-            HistoryRow(
-                historyItem,
-                historyItem.taskId?.let { knownTaskTitles[it] },
-                state.authStatus == AuthStatus.SignedIn,
-                Modifier.padding(horizontal = 16.dp, vertical = rowVerticalPadding),
-            )
-            RepeatFocusAction(state, historyItem)
+            Column(Modifier.animateItem().animateResize().fadeOnChange(historyItem)) {
+                HistoryRow(
+                    historyItem,
+                    historyItem.taskId?.let { knownTaskTitles[it] },
+                    state.authStatus == AuthStatus.SignedIn,
+                    Modifier.padding(horizontal = 16.dp, vertical = rowVerticalPadding),
+                )
+                RepeatFocusAction(state, historyItem)
+            }
         }
     }
 }

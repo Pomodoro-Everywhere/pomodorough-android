@@ -180,7 +180,7 @@ internal fun PortraitTimerScreen(
 // outer screen is the only portrait scroll container (R43-A01).
 @Composable
 private fun PortraitMessages(state: AppState, actions: TimerContentActions, onMessagesHeight: (Int) -> Unit) {
-    Column(Modifier.onSizeChanged { onMessagesHeight(it.height) }) {
+    Column(Modifier.onSizeChanged { onMessagesHeight(it.height) }.animateResize()) {
         TimerScreenMessages(state, actions, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
     }
 }
@@ -265,7 +265,7 @@ internal fun LandscapeTimerScreen(
 @Composable
 private fun LandscapeSidePanel(state: AppState, actions: TimerContentActions, modifier: Modifier) {
     Column(
-        modifier = modifier.verticalScroll(rememberScrollState()),
+        modifier = modifier.verticalScroll(rememberScrollState()).animateResize(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         AppHeader(state, actions.header)
@@ -411,7 +411,7 @@ internal fun TimerScreenMessages(state: AppState, actions: TimerContentActions, 
             modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         )
     }
-    state.notice?.let { NoticeCard(it, actions.onDismissNotice, modifier, noticeRetry(state, actions)) }
+    state.notice?.let { NoticeCard(it, actions.onDismissNotice, modifier.fadeOnChange(it), noticeRetry(state, actions)) }
 }
 
 // UX round 2, L5: AppState.conflict is a diagnostic (the repository logs it).
@@ -518,8 +518,13 @@ private fun HeaderTextButton(label: String, onClick: () -> Unit, enabled: Boolea
 @Composable
 private fun HeaderSyncRow(state: AppState) {
     val accountLabel = headerAccountLabel(state)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Surface(color = syncColor(state), contentColor = contentColorForContainer(syncColor(state)), shape = CircleShape) {
+    Row(Modifier.fadeOnChange(accountLabel), verticalAlignment = Alignment.CenterVertically) {
+        Surface(
+            modifier = Modifier.animateResize().fadeOnChange(state.syncStatus),
+            color = selectionColor(syncColor(state)),
+            contentColor = selectionColor(contentColorForContainer(syncColor(state))),
+            shape = CircleShape,
+        ) {
             Row(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,

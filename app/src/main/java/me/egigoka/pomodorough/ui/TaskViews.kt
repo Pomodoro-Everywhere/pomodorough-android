@@ -157,7 +157,7 @@ import me.egigoka.pomodorough.data.iroh.ReplicationMode
 internal fun RunningTaskTitle(state: TaskSelectorState, color: androidx.compose.ui.graphics.Color) {
     state.tasks.firstOrNull { it.id == state.selectedTaskId }?.let {
         Text(
-            it.title, Modifier.fillMaxWidth(), color = color, maxLines = 1,
+            it.title, Modifier.fillMaxWidth().fadeOnChange(it.title), color = color, maxLines = 1,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis,
         )
     }
@@ -221,7 +221,7 @@ private fun TaskSelectorButton(state: TaskSelectorPresentation, onClick: () -> U
         Spacer(Modifier.width(10.dp))
         Text(
             state.title,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).fadeOnChange(state.title),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.End,
@@ -454,7 +454,8 @@ internal fun TaskSummaryRow(
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val layout = rememberTaskRowLayout(maxWidth)
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().animateResize()
+                .fadeOnChange(Triple(summary, isFocusTask, editing)),
             color = MaterialTheme.colorScheme.surfaceVariant,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             shape = MaterialTheme.shapes.large,

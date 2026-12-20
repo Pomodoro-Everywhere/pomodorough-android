@@ -169,7 +169,9 @@ internal fun PatternPhaseList(
         PatternHeader()
         Spacer(Modifier.height(16.dp))
         PhaseCards(settings, mutationsEnabled && !active, onSelectPhase, onChangeDuration)
-        DurationPresets(settings.effectiveDurationsMs(), mutationsEnabled && !active)
+        Column(Modifier.animateResize()) {
+            DurationPresets(settings.effectiveDurationsMs(), mutationsEnabled && !active)
+        }
     }
 }
 
@@ -281,8 +283,8 @@ internal fun PhaseCard(
             this.selected = selected
             stateDescription = durationDescription
         },
-        color = if (selected) palette.container else MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = if (selected) selectedTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
+        color = selectionColor(if (selected) palette.container else MaterialTheme.colorScheme.surfaceVariant),
+        contentColor = selectionColor(if (selected) selectedTextColor else MaterialTheme.colorScheme.onSurfaceVariant),
         shape = phaseCardShape(selected),
         border = if (selected) BorderStroke(2.dp, palette.accent) else null,
     ) {
@@ -377,7 +379,7 @@ internal fun PhaseDurationControls(
     }
     Text(
         "$minutes",
-        modifier = Modifier
+        modifier = Modifier.fadeOnChange(minutes)
             .clearAndSetSemantics {
                 contentDescription = durationDescription
             }
