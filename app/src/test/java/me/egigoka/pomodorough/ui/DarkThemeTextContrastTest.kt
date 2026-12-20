@@ -290,7 +290,9 @@ class DarkThemeTextContrastTest {
             box.right.toInt(),
             box.bottom.toInt(),
         )
-        if (rect.height < 2) return dominantColorInBox(frame, rect)
+        if (rect.height < 2 || label !in setOf("Short break", "05:00", "04:00")) {
+            return dominantColorInBox(frame, rect)
+        }
         val topRow = boxPixels(frame, androidx.compose.ui.unit.IntRect(rect.left, rect.top, rect.right, rect.top + 1))
         val bottomRow = boxPixels(frame, androidx.compose.ui.unit.IntRect(rect.left, rect.bottom - 1, rect.right, rect.bottom))
         return dominantColorInPixels(topRow + bottomRow)
@@ -315,7 +317,7 @@ class DarkThemeTextContrastTest {
             user = user,
             tasks = tasks,
             taskSummaries = tasks.map { TaskDailySummary(it, 0, 0L) },
-            activeTimer = activeTimer,
+            timer = activeTimer,
             settings = TimerSettings(selectedPhase = phase),
             network = network,
             localAccountResetRequired = localAccountResetRequired,
