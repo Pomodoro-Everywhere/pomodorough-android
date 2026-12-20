@@ -170,14 +170,14 @@ class R56A09TalkBackHeadingsTest {
                 )
             }
         }
-        compose.onNodeWithText("NETWORK ROUTE").assert(isHeading().not())
+        compose.onNodeWithText("NETWORK ROUTE").assertDoesNotExist()
         compose.onNodeWithText("On device").assert(isHeading().not())
         compose.onNodeWithText("Create room").assert(isHeading().not())
         compose.onNodeWithText("Join room").assert(isHeading().not())
         compose.onNodeWithTag("crash_reporting_card").assert(isHeading().not())
         assertEquals(
             listOf(
-                "Choose where time travels",
+                "Choose how to sync",
                 "Route stopped",
                 "Create a room",
                 "Join a room",
@@ -219,7 +219,7 @@ class R56A09TalkBackHeadingsTest {
         compose.onNodeWithText("Refresh").assert(isHeading().not())
         assertEquals(
             listOf(
-                "Choose where time travels",
+                "Choose how to sync",
                 "Peer route identity needs repair",
                 "Ready for peers",
                 "Room pass",

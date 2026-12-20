@@ -369,7 +369,6 @@ private fun TaskDraftCard(
         onValueChange = onDraftChange,
         modifier = Modifier.fillMaxWidth().focusRequester(requester),
         label = { Text(stringResource(R.string.task)) },
-        placeholder = { Text(stringResource(R.string.write_release_notes)) },
         singleLine = true,
         enabled = enabled,
         isError = error != null,

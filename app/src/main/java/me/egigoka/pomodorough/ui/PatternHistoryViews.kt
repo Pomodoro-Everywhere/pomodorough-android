@@ -215,14 +215,10 @@ private fun PhaseCards(
     onSelect: (String) -> Unit,
     onChangeDuration: (String, Int) -> Unit,
 ) {
-    val phases = listOf(
-        TimerPhase.Focus to stringResource(R.string.deep_work),
-        TimerPhase.ShortBreak to stringResource(R.string.quick_reset),
-        TimerPhase.LongBreak to stringResource(R.string.full_recharge),
-    )
-    phases.forEachIndexed { index, (phase, supportingText) ->
+    val phases = listOf(TimerPhase.Focus, TimerPhase.ShortBreak, TimerPhase.LongBreak)
+    phases.forEachIndexed { index, phase ->
         if (index > 0) Spacer(Modifier.height(10.dp))
-        PhaseCard(phase, supportingText, settings, enabled, onSelect, onChangeDuration)
+        PhaseCard(phase, settings, enabled, onSelect, onChangeDuration)
     }
 }
 
@@ -265,7 +261,6 @@ private fun AutoStartBreaksLabel() {
 @Composable
 internal fun PhaseCard(
     phase: String,
-    supportingText: String,
     settings: TimerSettings,
     enabled: Boolean,
     onSelect: (String) -> Unit,
@@ -289,7 +284,7 @@ internal fun PhaseCard(
         border = if (selected) BorderStroke(2.dp, palette.accent) else null,
     ) {
         PhaseCardContent(
-            phase, supportingText, minutes, enabled, selected, palette,
+            phase, minutes, enabled, selected, palette,
             selectedTextColor, onChangeDuration,
         )
     }
@@ -305,7 +300,6 @@ private fun phaseCardShape(selected: Boolean) = if (selected) {
 @Composable
 private fun PhaseCardContent(
     phase: String,
-    supportingText: String,
     minutes: Int,
     enabled: Boolean,
     selected: Boolean,
@@ -315,7 +309,7 @@ private fun PhaseCardContent(
 ) {
     if (LocalConfiguration.current.fontScale >= 1.3f) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            PhaseCardHeader(phase, supportingText, selected, palette, selectedTextColor)
+            PhaseCardHeader(phase, selected, palette)
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Center,
@@ -327,7 +321,7 @@ private fun PhaseCardContent(
     } else {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             PhaseCardHeader(
-                phase, supportingText, selected, palette, selectedTextColor,
+                phase, selected, palette,
                 modifier = Modifier.weight(1f),
             )
             PhaseDurationControls(phase, minutes, enabled, selected, selectedTextColor, onChangeDuration)
@@ -338,10 +332,8 @@ private fun PhaseCardContent(
 @Composable
 internal fun PhaseCardHeader(
     phase: String,
-    supportingText: String,
     selected: Boolean,
     palette: PhasePalette,
-    selectedTextColor: Color,
     modifier: Modifier = Modifier,
 ) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
@@ -351,15 +343,7 @@ internal fun PhaseCardHeader(
                 .background(if (selected) palette.accent else MaterialTheme.colorScheme.outline, CircleShape),
         )
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(phaseLabel(phase), style = MaterialTheme.typography.titleLarge)
-            Text(
-                supportingText,
-                color = if (selected) selectedTextColor.copy(alpha = SecondaryTextAlpha)
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
+        Text(phaseLabel(phase), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
     }
 }
 

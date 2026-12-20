@@ -856,7 +856,6 @@ internal fun LazyListScope.taskTab(
         item {
             EmptyTabCard(
                 stringResource(R.string.no_tasks_yet),
-                stringResource(R.string.add_a_task_then_assign_it_before_starting),
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
@@ -983,7 +982,6 @@ internal fun LazyListScope.arrivalsRunLog(
         item {
             EmptyTabCard(
                 stringResource(R.string.no_arrivals_yet),
-                stringResource(R.string.your_first_run_appears_here),
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
         }
@@ -1041,7 +1039,7 @@ internal fun networkActions(actions: TimerScreenActions) = NetworkActions(
 )
 
 @Composable
-private fun EmptyTabCard(title: String, description: String, modifier: Modifier) {
+private fun EmptyTabCard(title: String, modifier: Modifier) {
     Surface(
         modifier = modifier,
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -1052,12 +1050,6 @@ private fun EmptyTabCard(title: String, description: String, modifier: Modifier)
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-            Text(
-                description,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyLarge,
-                textAlign = TextAlign.Center,
-            )
         }
     }
 }
@@ -1403,9 +1395,6 @@ private fun HistoryResolutionContent(
         }
         resolution.error?.let {
             Text(it, color = dangerTextColor(), fontWeight = FontWeight.Bold)
-        }
-        if (resolution.pendingStrategy != null) {
-            Text(stringResource(R.string.retry_sends_the_exact_saved_request_id_and))
         }
     }
 }
