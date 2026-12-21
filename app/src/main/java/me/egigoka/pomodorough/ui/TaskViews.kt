@@ -368,7 +368,7 @@ private fun TaskDraftCard(
         value = draft,
         onValueChange = onDraftChange,
         modifier = Modifier.fillMaxWidth().focusRequester(requester),
-        label = { Text(stringResource(R.string.task)) },
+        label = { Text(stringResource(R.string.rename_task_field)) },
         singleLine = true,
         enabled = enabled,
         isError = error != null,

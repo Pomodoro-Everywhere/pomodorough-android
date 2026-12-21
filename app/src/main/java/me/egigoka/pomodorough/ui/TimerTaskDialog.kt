@@ -46,7 +46,7 @@ internal fun TimerTaskDialog(state: TaskSelectorState, add: AddTimerTask, close:
         text = {
             OutlinedTextField(
                 value = draft.draft, onValueChange = draft::onDraftChange,
-                label = { Text(stringResource(R.string.task)) },
+                label = { Text(stringResource(R.string.rename_task_field)) },
                 enabled = state.mutationsEnabled && !saving, singleLine = true,
                 isError = error != null,
                 supportingText = error?.let { { Text(it) } },
