@@ -652,10 +652,10 @@ private fun LandscapeReadoutCard(
             }
             .padding(horizontal = spacing.readoutHorizontalPadding, vertical = spacing.readoutVerticalPadding),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(spacing.unit), verticalAlignment = Alignment.CenterVertically) {
             LandscapeReadoutHeader(readout.phase, textColor, Modifier.weight(1f, fill = false))
             val symbol = timerStatusSymbol(readout.status)
-            if (symbol.isNotEmpty()) Text(" $symbol", color = textColor, style = MaterialTheme.typography.labelMedium)
+            if (symbol.isNotEmpty()) Text(symbol, color = textColor, style = MaterialTheme.typography.labelMedium)
         }
         // Measured after the header and the bar, so it gets the height they leave.
         LandscapeReadoutTime(

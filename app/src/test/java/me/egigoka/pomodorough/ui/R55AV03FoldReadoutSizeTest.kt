@@ -105,7 +105,7 @@ class R55AV03FoldReadoutSizeTest {
     fun wrappedPhaseKeepsRunningSymbolVisible() {
         scene = Scene(TimerCase.Running, 2f, LongPhaseName)
         show(darkTheme = false, Hinge.Book)
-        val symbol = compose.onNodeWithText(" ▶︎", useUnmergedTree = true).fetchSemanticsNode()
+        val symbol = compose.onNodeWithText("▶︎", useUnmergedTree = true).fetchSemanticsNode()
         assertTrue("play symbol clipped: ${symbol.boundsInRoot}", symbol.boundsInRoot.width > 0)
     }
 
