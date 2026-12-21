@@ -88,7 +88,7 @@ class TimerPickerTest {
         compose.onNodeWithText("No task").performClick()
         compose.onNodeWithText("New task").performClick()
         compose.onNodeWithText("Create").assertIsNotEnabled()
-        compose.onNodeWithText("Task").performTextInput("Write notes")
+        compose.onNodeWithText("Task name").performTextInput("Write notes")
         compose.onNodeWithText("Create").performClick()
         compose.onNodeWithText("Write notes").performImeAction()
         compose.onNodeWithText("Create").assertDoesNotExist()

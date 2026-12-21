@@ -137,7 +137,7 @@ class DarkThemeTextContrastTest {
     fun darkButtonsOnInkAndVioletKeepLightLabels() {
         render(darkTheme = true, phase = TimerPhase.Focus)
         openTab("Tasks")
-        typeInto("Task", "Alpha")
+        typeInto("Task name", "Alpha")
         assertReadable("Add task")
         openTab("Sync")
         listOf("Create room", "Join room").forEach(::assertReadable)

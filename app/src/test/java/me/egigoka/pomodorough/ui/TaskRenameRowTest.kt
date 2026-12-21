@@ -137,7 +137,7 @@ class TaskRenameRowTest {
 
         val field = compose.onNode(hasSetTextAction())
         field.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(BulkTitle)))
-        field.assert(hasText("Rename task", substring = false, ignoreCase = false))
+        field.assert(hasText("Task name", substring = false, ignoreCase = false))
         field.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(0, BulkTitle.length)))
     }
 
