@@ -101,6 +101,23 @@ class R55AV03FoldReadoutSizeTest {
         assertTrue(failures.joinToString("\n", "fold actions:\n"), failures.isEmpty())
     }
 
+    @Test
+    fun wrappedPhaseKeepsRunningSymbolVisible() {
+        scene = Scene(TimerCase.Running, 2f, LongPhaseName)
+        show(darkTheme = false, Hinge.Book)
+        val symbol = compose.onNodeWithTag("timer_play", useUnmergedTree = true).fetchSemanticsNode()
+        val frame = renderedFrame()
+        val pane = frameBox(frame, compose.onNodeWithTag("timer_fold_readout").fetchSemanticsNode())
+        val box = frameBox(frame, symbol)
+        assertTrue("play symbol clipped: $box in $pane", box.intersect(pane) == box && box.size == symbol.size)
+        val backdrop = dominantColorInPixels(boxPixels(frame, box))
+        // Sample inside both base corners and near the tip, beyond the antialiased edges.
+        for ((x, y) in listOf(.26f to .22f, .26f to .78f, .78f to .5f)) {
+            val ink = frame.getPixel(box.left + (box.width * x).toInt(), box.top + (box.height * y).toInt())
+            assertTrue("missing play ink at ($x, $y)", contrastRatio(Color(ink), backdrop) >= ReadoutRows.TextContrast)
+        }
+    }
+
     private fun assertReadoutFollowsThePane(darkTheme: Boolean, hinge: Hinge) {
         show(darkTheme, hinge)
         scenes().forEach { next ->
@@ -193,7 +210,8 @@ class R55AV03FoldReadoutSizeTest {
 
     private fun appState(case: TimerCase): AppState {
         val timer = case.status?.let { status ->
-            CanonicalTimer("r55-av03-timer", TimerPhase.Focus, status, 25 * 60_000L, 0L, FutureAnchor, FocusedTask.id)
+            val phase = if (scene.shortBreakName == null) TimerPhase.Focus else TimerPhase.ShortBreak
+            CanonicalTimer("r55-av03-timer", phase, status, 25 * 60_000L, 0L, FutureAnchor, FocusedTask.id)
         }
         return AppState(
             ready = true,

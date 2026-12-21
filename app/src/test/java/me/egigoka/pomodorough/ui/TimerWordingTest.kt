@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import me.egigoka.pomodorough.R
@@ -40,16 +41,19 @@ class TimerWordingTest {
     }
 
     @Test
-    fun completedTimerOmitsIdleChip() = assertChipWord(timer(TimerStatus.Completed), null)
+    fun completedTimerOmitsIdleChip() = assertChipSymbol(timer(TimerStatus.Completed), null)
 
     @Test
-    fun cancelledTimerOmitsIdleChip() = assertChipWord(timer(TimerStatus.Cancelled), null)
+    fun cancelledTimerOmitsIdleChip() = assertChipSymbol(timer(TimerStatus.Cancelled), null)
 
     @Test
-    fun timerThatNeverRanOmitsIdleChip() = assertChipWord(null, null)
+    fun timerThatNeverRanOmitsIdleChip() = assertChipSymbol(null, null)
 
     @Test
-    fun pausedTimerChipSaysPaused() = assertChipWord(timer(TimerStatus.Paused), "Paused")
+    fun pausedTimerShowsPauseSymbol() = assertChipSymbol(timer(TimerStatus.Paused), "timer_pause")
+
+    @Test
+    fun runningTimerShowsPlaySymbol() = assertChipSymbol(timer(TimerStatus.Running), "timer_play")
 
     @Test
     fun networkHeadingsSayRoomLikeTheirButtons() {
@@ -60,17 +64,20 @@ class TimerWordingTest {
         assertEquals("Join room", context.getString(R.string.join_room))
     }
 
-    private fun assertChipWord(timer: CanonicalTimer?, expected: String?) {
+    private fun assertChipSymbol(timer: CanonicalTimer?, expected: String?) {
         compose.setContent { PomodoroughTheme(darkTheme = false) { TimerHero(heroState(timer), noActions) } }
 
         if (expected != null) {
-            compose.onNodeWithText(expected, useUnmergedTree = true).assertExists()
+            compose.onNodeWithTag(expected, useUnmergedTree = true).assertExists()
         } else {
             compose.onNodeWithText("25 min", useUnmergedTree = true).assertDoesNotExist()
             val countdown = if (timer?.status == TimerStatus.Cancelled) "24:00" else "25:00"
             compose.onNodeWithText(countdown, useUnmergedTree = true).assertExists()
         }
-        listOf("Ready", "Paused", "Idle", "Next", "Completed", "Cancelled").filter { it != expected }.forEach { word ->
+        listOf("timer_pause", "timer_play").filter { it != expected }.forEach { tag ->
+            compose.onNodeWithTag(tag, useUnmergedTree = true).assertDoesNotExist()
+        }
+        listOf("Ready", "Running", "Paused", "▶︎", "⏸︎", "Idle", "Next", "Completed", "Cancelled").forEach { word ->
             assertEquals(word, 0, compose.onAllNodes(hasText(word), useUnmergedTree = true).fetchSemanticsNodes().size)
         }
     }

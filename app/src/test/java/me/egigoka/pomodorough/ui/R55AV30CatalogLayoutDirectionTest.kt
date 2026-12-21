@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
@@ -113,7 +114,7 @@ class R55AV30CatalogLayoutDirectionTest {
             }
         }
         assertReadsLeftToRight("25 min")
-        val paused = compose.onNodeWithText("Paused", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val paused = compose.onNodeWithTag("timer_pause", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val minutes = compose.onNodeWithText("25 min", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertTrue("${locale()} Paused=$paused minutes=$minutes", paused.right <= minutes.left)
     }
