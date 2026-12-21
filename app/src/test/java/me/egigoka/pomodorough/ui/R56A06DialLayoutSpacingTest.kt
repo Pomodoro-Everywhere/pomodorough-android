@@ -204,7 +204,21 @@ class R56A06DialLayoutSpacingTest {
 
     @Test
     @Config(qualifiers = "en-w360dp-h740dp-port", fontScale = 1.75f)
-    fun largeFontScaleOn360dpPhoneSwitchesToStackedDialBeforeCrossingTicks() {
+    fun largeFontScaleOn360dpPhoneFitsCompactPauseSymbol() {
+        val pausedTimer = timer(TimerStatus.Paused, phase = TimerPhase.ShortBreak)
+        compose.setContent {
+            PomodoroughTheme(darkTheme = false) {
+                StaticPomodoroughScreen(AppState(ready = true, authStatus = AuthStatus.SignedOut, timer = pausedTimer))
+            }
+        }
+        val dial = bounds(TimerDialTag)
+        assertEquals("Compact pause symbol fits in ring", dial.width, dial.height, 1f)
+        compose.onNode(hasText("⏸︎"), useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "en-w320dp-h740dp-port", fontScale = 1.75f)
+    fun largeFontScaleOn320dpPhoneSwitchesToStackedDialBeforeCrossingTicks() {
         val pausedTimer = timer(TimerStatus.Paused, phase = TimerPhase.ShortBreak)
         compose.setContent {
             PomodoroughTheme(darkTheme = false) {
@@ -213,6 +227,7 @@ class R56A06DialLayoutSpacingTest {
         }
         val dial = bounds(TimerDialTag)
         assertTrue("1.75x font scale switches to stacked dial (w=${dial.width}, h=${dial.height})", dial.height < dial.width)
+        compose.onNode(hasText("⏸︎"), useUnmergedTree = true).assertExists()
     }
 
     private fun renderCustomDial(ringSize: Dp, containerWidth: Dp, chipHeight: Dp) {

@@ -28,8 +28,8 @@ internal class TimerDialContent(
  * UX round 2, B2 (AND-25): the ring holds the countdown, the phase and the
  * status chip only while they fit inside it. At the largest text on a small
  * phone they do not, so the dial stacks the countdown, the phase and a
- * straight progress bar instead. The status chip then shows only while it
- * fits beside the phase; the dial description always carries the status.
+ * straight progress bar instead. The status chip wraps below the phase
+ * when they cannot share a row; the dial description always carries the status.
  */
 @Composable
 internal fun TimerDialLayout(
@@ -174,17 +174,22 @@ private fun MeasureScope.stackedDial(labels: DialLabels, progressBar: Measurable
     val chipGap = DialChipGap.roundToPx()
     val hasChip = labels.statusChip.maxIntrinsicHeight(Constraints.Infinity) > 0
     val chipFits = hasChip && phase.width + chipGap + labels.statusChip.maxIntrinsicWidth(Constraints.Infinity) <= width
-    val chip = if (chipFits) labels.statusChip.measure(inWidth).takeIf { it.height > 0 } else null
+    val chip = if (hasChip) labels.statusChip.measure(inWidth).takeIf { it.height > 0 } else null
     val bar = progressBar.measure(Constraints.fixedWidth(width))
     val rowGap = StackedRowGap.roundToPx()
-    val captionWidth = phase.width + (chip?.let { chipGap + it.width } ?: 0)
-    val captionHeight = max(phase.height, chip?.height ?: 0)
+    val captionWidth = phase.width + if (chipFits && chip != null) chipGap + chip.width else 0
+    val captionHeight = if (chipFits) max(phase.height, chip?.height ?: 0) else phase.height + (chip?.height ?: 0)
     return layout(width, countdown.height + rowGap + captionHeight + rowGap + bar.height) {
         countdown.placeRelative((width - countdown.width) / 2, 0)
         val captionTop = countdown.height + rowGap
         val captionLeft = (width - captionWidth) / 2
-        phase.placeRelative(captionLeft, captionTop + (captionHeight - phase.height) / 2)
-        chip?.placeRelative(captionLeft + phase.width + chipGap, captionTop + (captionHeight - chip.height) / 2)
+        if (chipFits && chip != null) {
+            phase.placeRelative(captionLeft, captionTop + (captionHeight - phase.height) / 2)
+            chip.placeRelative(captionLeft + phase.width + chipGap, captionTop + (captionHeight - chip.height) / 2)
+        } else {
+            phase.placeRelative(captionLeft, captionTop)
+            chip?.placeRelative((width - chip.width) / 2, captionTop + phase.height)
+        }
         bar.placeRelative(0, captionTop + captionHeight + rowGap)
     }
 }

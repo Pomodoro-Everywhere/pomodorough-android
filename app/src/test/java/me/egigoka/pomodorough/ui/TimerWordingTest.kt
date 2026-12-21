@@ -49,7 +49,10 @@ class TimerWordingTest {
     fun timerThatNeverRanOmitsIdleChip() = assertChipWord(null, null)
 
     @Test
-    fun pausedTimerChipSaysPaused() = assertChipWord(timer(TimerStatus.Paused), "Paused")
+    fun pausedTimerShowsPauseSymbol() = assertChipWord(timer(TimerStatus.Paused), "⏸︎")
+
+    @Test
+    fun runningTimerShowsPlaySymbol() = assertChipWord(timer(TimerStatus.Running), "▶︎")
 
     @Test
     fun networkHeadingsSayRoomLikeTheirButtons() {
@@ -70,7 +73,7 @@ class TimerWordingTest {
             val countdown = if (timer?.status == TimerStatus.Cancelled) "24:00" else "25:00"
             compose.onNodeWithText(countdown, useUnmergedTree = true).assertExists()
         }
-        listOf("Ready", "Paused", "Idle", "Next", "Completed", "Cancelled").filter { it != expected }.forEach { word ->
+        listOf("Ready", "Running", "Paused", "▶︎", "⏸︎", "Idle", "Next", "Completed", "Cancelled").filter { it != expected }.forEach { word ->
             assertEquals(word, 0, compose.onAllNodes(hasText(word), useUnmergedTree = true).fetchSemanticsNodes().size)
         }
     }

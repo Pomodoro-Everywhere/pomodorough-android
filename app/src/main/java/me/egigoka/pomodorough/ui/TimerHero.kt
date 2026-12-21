@@ -652,7 +652,11 @@ private fun LandscapeReadoutCard(
             }
             .padding(horizontal = spacing.readoutHorizontalPadding, vertical = spacing.readoutVerticalPadding),
     ) {
-        LandscapeReadoutHeader(readout.phase, textColor)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LandscapeReadoutHeader(readout.phase, textColor)
+            val symbol = timerStatusSymbol(readout.status)
+            if (symbol.isNotEmpty()) Text(" $symbol", color = textColor, style = MaterialTheme.typography.labelMedium)
+        }
         // Measured after the header and the bar, so it gets the height they leave.
         LandscapeReadoutTime(
             readout.minutes,
@@ -1270,16 +1274,20 @@ private fun TimerDialStatusChip(
     }
 }
 
+private fun timerStatusSymbol(status: String): String = when (status) {
+    TimerStatus.Running -> "▶︎"
+    TimerStatus.Paused -> "⏸︎"
+    else -> ""
+}
+
 @Composable
 private fun ServiceStatusChip(status: String, duration: Long) {
     Row(
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (status != TimerStatus.Running) {
-            Text(statusLabel(status), style = MaterialTheme.typography.labelMedium)
-            Text(" · ", style = MaterialTheme.typography.labelMedium)
-        }
+        Text(timerStatusSymbol(status), style = MaterialTheme.typography.labelMedium)
+        Text(" · ", style = MaterialTheme.typography.labelMedium)
         Text(
             catalogPluralStringResource(
                 R.plurals.minutes_short,

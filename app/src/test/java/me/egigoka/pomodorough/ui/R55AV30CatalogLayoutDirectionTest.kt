@@ -113,7 +113,7 @@ class R55AV30CatalogLayoutDirectionTest {
             }
         }
         assertReadsLeftToRight("25 min")
-        val paused = compose.onNodeWithText("Paused", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val paused = compose.onNodeWithText("⏸︎", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val minutes = compose.onNodeWithText("25 min", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertTrue("${locale()} Paused=$paused minutes=$minutes", paused.right <= minutes.left)
     }
