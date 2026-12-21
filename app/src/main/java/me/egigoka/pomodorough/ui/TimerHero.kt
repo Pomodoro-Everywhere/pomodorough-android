@@ -80,12 +80,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -654,8 +656,7 @@ private fun LandscapeReadoutCard(
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(spacing.unit), verticalAlignment = Alignment.CenterVertically) {
             LandscapeReadoutHeader(readout.phase, textColor, Modifier.weight(1f, fill = false))
-            val symbol = timerStatusSymbol(readout.status)
-            if (symbol.isNotEmpty()) Text(symbol, color = textColor, style = MaterialTheme.typography.labelMedium)
+            TimerStatusSymbol(readout.status, textColor)
         }
         // Measured after the header and the bar, so it gets the height they leave.
         LandscapeReadoutTime(
@@ -1274,10 +1275,29 @@ private fun TimerDialStatusChip(
     }
 }
 
-private fun timerStatusSymbol(status: String): String = when (status) {
-    TimerStatus.Running -> "▶︎"
-    TimerStatus.Paused -> "⏸︎"
-    else -> ""
+@Composable
+private fun TimerStatusSymbol(status: String, color: Color = LocalContentColor.current) {
+    val tag = when (status) {
+        TimerStatus.Running -> "timer_play"
+        TimerStatus.Paused -> "timer_pause"
+        else -> return
+    }
+    val side = with(LocalDensity.current) { MaterialTheme.typography.labelMedium.fontSize.toDp() }
+    Canvas(Modifier.size(side).testTag(tag)) {
+        val edge = size.minDimension
+        if (status == TimerStatus.Running) {
+            drawPath(Path().apply {
+                moveTo(edge * .2f, edge * .1f)
+                lineTo(edge * .9f, edge * .5f)
+                lineTo(edge * .2f, edge * .9f)
+                close()
+            }, color)
+        } else {
+            val bar = Size(edge * .22f, edge * .8f)
+            drawRect(color, Offset(edge * .18f, edge * .1f), bar)
+            drawRect(color, Offset(edge * .60f, edge * .1f), bar)
+        }
+    }
 }
 
 @Composable
@@ -1286,7 +1306,7 @@ private fun ServiceStatusChip(status: String, duration: Long) {
         modifier = Modifier.padding(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(timerStatusSymbol(status), style = MaterialTheme.typography.labelMedium)
+        TimerStatusSymbol(status)
         Text(" · ", style = MaterialTheme.typography.labelMedium)
         Text(
             catalogPluralStringResource(

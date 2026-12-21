@@ -213,7 +213,7 @@ class R56A06DialLayoutSpacingTest {
         }
         val dial = bounds(TimerDialTag)
         assertEquals("Compact pause symbol fits in ring", dial.width, dial.height, 1f)
-        compose.onNode(hasText("⏸︎"), useUnmergedTree = true).assertExists()
+        compose.onNode(hasTestTag("timer_pause"), useUnmergedTree = true).assertExists()
     }
 
     @Test
@@ -227,7 +227,7 @@ class R56A06DialLayoutSpacingTest {
         }
         val dial = bounds(TimerDialTag)
         assertTrue("2x font scale switches to stacked dial (w=${dial.width}, h=${dial.height})", dial.height < dial.width)
-        compose.onNode(hasText("⏸︎"), useUnmergedTree = true).assertExists()
+        compose.onNode(hasTestTag("timer_pause"), useUnmergedTree = true).assertExists()
     }
 
     private fun renderCustomDial(ringSize: Dp, containerWidth: Dp, chipHeight: Dp) {
