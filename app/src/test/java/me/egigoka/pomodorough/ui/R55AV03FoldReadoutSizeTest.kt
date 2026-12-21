@@ -101,6 +101,14 @@ class R55AV03FoldReadoutSizeTest {
         assertTrue(failures.joinToString("\n", "fold actions:\n"), failures.isEmpty())
     }
 
+    @Test
+    fun wrappedPhaseKeepsRunningSymbolVisible() {
+        scene = Scene(TimerCase.Running, 2f, LongPhaseName)
+        show(darkTheme = false, Hinge.Book)
+        val symbol = compose.onNodeWithText(" ▶︎", useUnmergedTree = true).fetchSemanticsNode()
+        assertTrue("play symbol clipped: ${symbol.boundsInRoot}", symbol.boundsInRoot.width > 0)
+    }
+
     private fun assertReadoutFollowsThePane(darkTheme: Boolean, hinge: Hinge) {
         show(darkTheme, hinge)
         scenes().forEach { next ->
@@ -193,7 +201,8 @@ class R55AV03FoldReadoutSizeTest {
 
     private fun appState(case: TimerCase): AppState {
         val timer = case.status?.let { status ->
-            CanonicalTimer("r55-av03-timer", TimerPhase.Focus, status, 25 * 60_000L, 0L, FutureAnchor, FocusedTask.id)
+            val phase = if (scene.shortBreakName == null) TimerPhase.Focus else TimerPhase.ShortBreak
+            CanonicalTimer("r55-av03-timer", phase, status, 25 * 60_000L, 0L, FutureAnchor, FocusedTask.id)
         }
         return AppState(
             ready = true,

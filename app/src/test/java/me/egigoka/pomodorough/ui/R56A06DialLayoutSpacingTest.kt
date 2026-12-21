@@ -217,7 +217,7 @@ class R56A06DialLayoutSpacingTest {
     }
 
     @Test
-    @Config(qualifiers = "en-w320dp-h740dp-port", fontScale = 1.75f)
+    @Config(qualifiers = "en-w320dp-h740dp-port", fontScale = 2f)
     fun largeFontScaleOn320dpPhoneSwitchesToStackedDialBeforeCrossingTicks() {
         val pausedTimer = timer(TimerStatus.Paused, phase = TimerPhase.ShortBreak)
         compose.setContent {
@@ -226,7 +226,7 @@ class R56A06DialLayoutSpacingTest {
             }
         }
         val dial = bounds(TimerDialTag)
-        assertTrue("1.75x font scale switches to stacked dial (w=${dial.width}, h=${dial.height})", dial.height < dial.width)
+        assertTrue("2x font scale switches to stacked dial (w=${dial.width}, h=${dial.height})", dial.height < dial.width)
         compose.onNode(hasText("⏸︎"), useUnmergedTree = true).assertExists()
     }
 

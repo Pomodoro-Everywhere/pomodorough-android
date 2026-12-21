@@ -653,7 +653,7 @@ private fun LandscapeReadoutCard(
             .padding(horizontal = spacing.readoutHorizontalPadding, vertical = spacing.readoutVerticalPadding),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            LandscapeReadoutHeader(readout.phase, textColor)
+            LandscapeReadoutHeader(readout.phase, textColor, Modifier.weight(1f, fill = false))
             val symbol = timerStatusSymbol(readout.status)
             if (symbol.isNotEmpty()) Text(" $symbol", color = textColor, style = MaterialTheme.typography.labelMedium)
         }
@@ -811,8 +811,8 @@ private fun timerReadoutDescription(
 // AND-24: the header names the phase only. A route word in front of it
 // ("RESET SHORT BREAK") read as an action.
 @Composable
-internal fun LandscapeReadoutHeader(phase: String, textColor: Color) {
-    Text(phaseLabel(phase).uppercase(), color = textColor, style = MaterialTheme.typography.labelMedium)
+internal fun LandscapeReadoutHeader(phase: String, textColor: Color, modifier: Modifier = Modifier) {
+    Text(phaseLabel(phase).uppercase(), modifier = modifier, color = textColor, style = MaterialTheme.typography.labelMedium)
 }
 
 @Composable
@@ -1283,7 +1283,7 @@ private fun timerStatusSymbol(status: String): String = when (status) {
 @Composable
 private fun ServiceStatusChip(status: String, duration: Long) {
     Row(
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        modifier = Modifier.padding(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(timerStatusSymbol(status), style = MaterialTheme.typography.labelMedium)
