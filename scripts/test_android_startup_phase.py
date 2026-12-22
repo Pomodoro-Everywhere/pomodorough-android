@@ -52,6 +52,20 @@ def immersive_input(result="OK"):
                                    f"displayId=0, name='a1 ImmersiveModeConfirmation' result='{result}'")
 
 
+def immersive_handoff_input(age_ms=1125, wait_ms=1124, channel="a1 ImmersiveModeConfirmation (server)",
+                            monitor="false", has_focus="true"):
+    # API 35 startup captures (runs 51108714968 and 50736627033) observed transient
+    # FocusEvent handoffs on ImmersiveModeConfirmation before launcher regained focus.
+    event = f"        FocusEvent(hasFocus={has_focus}), seq=4, targetFlags=0x0, age={age_ms}ms, wait={wait_ms}ms\n"
+    connection = (
+        f"    2: channelName='{channel}', status=NORMAL, monitor={monitor}, responsive=true\n"
+        "      OutboundQueue: <empty>\n"
+        "      WaitQueue: length=1\n"
+        + event
+    )
+    return immersive_input().replace("  AppSwitch: not pending\n", connection + "  AppSwitch: not pending\n")
+
+
 def unfocused_input(api="35"):
     return fixtures.input_snapshot(api).replace(
         "  FocusedWindows:\n    displayId=0, name='a1 com.example.launcher/.Home'",
@@ -145,6 +159,45 @@ class StartupPhaseTests(StartupTestCase):
         with self.assertRaisesRegex(READINESS.HealthFailure, "absolute deadline"):
             READINESS.wait_for_health(session, "HOME", True)
         self.assertEqual(self.device.clock.now, 15)
+        self.assertEqual([item["healthy"] for item in self.observations(session)], [False] * 5)
+
+    def test_immersive_confirmation_focus_handoff_resets_stability_until_launcher_regains_focus(self):
+        for age_ms, wait_ms in ((1125, 1124), (1611, 1611)):
+            with self.subTest(age_ms=age_ms, wait_ms=wait_ms):
+                self.device.clock.now = 0
+                handoff = immersive_handoff_input(age_ms=age_ms, wait_ms=wait_ms)
+                self.device.responses[WINDOW_COMMAND] = lambda: (
+                    immersive_window() if self.device.clock.now == 6 else fixtures.window_snapshot()
+                )
+                self.device.responses[INPUT_COMMAND] = lambda h=handoff: (
+                    h if self.device.clock.now == 6 else fixtures.INPUT
+                )
+                session = self.device.session()
+                READINESS.wait_for_health(session, "HOME", True)
+                self.assertEqual(
+                    [item["healthy"] for item in self.observations(session)],
+                    [True, True, False] + [True] * 5,
+                )
+                self.assertEqual(self.device.clock.now, 21)
+
+    def test_immersive_confirmation_focus_handoff_rejects_unbounded_or_unbound_variants(self):
+        window = immersive_window()
+        for bad_inputs, reason in (
+            (immersive_handoff_input(age_ms=5001, wait_ms=5001), "Unbounded or mismatched"),
+            (immersive_handoff_input(age_ms=1125, wait_ms=1126), "Unbounded or mismatched"),
+            (immersive_handoff_input(channel="b2 ImmersiveModeConfirmation (server)"), "Unbounded or mismatched"),
+            (immersive_handoff_input(monitor="true"), "Unbounded or mismatched"),
+            (immersive_handoff_input(has_focus="false"), "Unsupported input connection wait event"),
+        ):
+            with self.subTest(inputs=bad_inputs):
+                self.device.responses[WINDOW_COMMAND] = window
+                self.device.responses[INPUT_COMMAND] = bad_inputs
+                self.assert_startup_failure(reason)
+        self.device.responses[WINDOW_COMMAND] = window
+        self.device.responses[INPUT_COMMAND] = immersive_handoff_input()
+        session = self.device.session(15)
+        with self.assertRaisesRegex(READINESS.HealthFailure, "absolute deadline"):
+            READINESS.wait_for_health(session, "HOME", True)
         self.assertEqual([item["healthy"] for item in self.observations(session)], [False] * 5)
 
     def test_immersive_confirmation_requires_system_owner_and_matching_startup_window(self):

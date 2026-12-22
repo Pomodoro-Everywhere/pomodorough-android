@@ -38,6 +38,7 @@ internal class CheckpointWorkspace(
     val dao get() = database.timerDao()
     private val core = SharedCore.fromAssets(context.assets)
     private val coordinator = LocalWorkspaceCoordinator()
+    @Volatile private var activeCoordinator = coordinator
     private val repositories = mutableListOf<TimerRepository>()
 
     /** Timer commands in each `projection.apply.v2` request, in order. */
@@ -74,6 +75,8 @@ internal class CheckpointWorkspace(
     }
 
     suspend fun startProcess(replication: IrohReplicationController? = null): TimerRepository {
+        val workspaceCoordinator = (replication as? IrohReplicationRepository)?.workspaceCoordinator ?: coordinator
+        activeCoordinator = workspaceCoordinator
         val repository = TimerRepository(
             context = context,
             dao = dao,
@@ -83,7 +86,7 @@ internal class CheckpointWorkspace(
             networkAvailable = { false },
             sharedCoreDispatch = ::dispatch,
             replication = replication,
-            workspaceCoordinator = (replication as? IrohReplicationRepository)?.workspaceCoordinator ?: coordinator,
+            workspaceCoordinator = workspaceCoordinator,
         ).also(repositories::add)
         repository.initialize()
         return repository
@@ -116,7 +119,7 @@ internal class CheckpointWorkspace(
      * before a pending checkpoint fold commits.
      */
     fun copyFilesAsCrashed(target: String) = runBlocking {
-        coordinator.withLock {
+        activeCoordinator.withLock {
             val source = context.getDatabasePath(name)
             source.copyTo(context.getDatabasePath(target), overwrite = true)
             val journal = java.io.File(source.path + "-journal")

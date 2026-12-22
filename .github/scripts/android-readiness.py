@@ -448,6 +448,7 @@ def input_queue(header: str, children: list[str], name: str, empty: str = "<empt
 
 
 MAX_FOCUS_HANDOFF_MS = 1000
+MAX_STARTUP_IMMERSIVE_HANDOFF_MS = 5000
 
 
 def input_connection_records(header: str, children: list[str]) -> list[tuple[str, bool, list[str]]]:
@@ -470,7 +471,14 @@ def input_connection_records(header: str, children: list[str]) -> list[tuple[str
     return records
 
 
-def input_focus_handoff(queues: list[str], version: str, *, losing_home: bool = False) -> bool:
+def input_focus_handoff(
+    queues: list[str],
+    version: str,
+    *,
+    losing_home: bool = False,
+    max_age_ms: int = MAX_FOCUS_HANDOFF_MS,
+    allow_wait_skew: bool = False,
+) -> bool:
     # API 36 omits empty queues and indents the event one level deeper.
     if version == "35":
         if queues == ["OutboundQueue: <empty>", "WaitQueue: <empty>"]:
@@ -490,27 +498,42 @@ def input_focus_handoff(queues: list[str], version: str, *, losing_home: bool = 
     if event is None:
         raise HealthFailure("Unsupported input connection wait event")
     sequence, age, wait = map(int, event.groups())
-    invalid_wait = wait != age if version == "35" else wait > age
-    if sequence > 2147483647 or invalid_wait or age > MAX_FOCUS_HANDOFF_MS:
+    invalid_wait = wait != age if (version == "35" and not allow_wait_skew) else wait > age
+    if sequence > 2147483647 or invalid_wait or age > max_age_ms:
         raise HealthFailure("Unbounded or mismatched input focus handoff")
     return True
 
 
 def settled_input_focus(sections: list[tuple[str, list[str]]], version: str,
-                        focus: tuple[str, str] | None, expected_home: str | None) -> tuple[str, str] | None:
+                        focus: tuple[str, str] | None, expected_home: str | None, *,
+                        startup_immersive: tuple[str, str] | None = None) -> tuple[str, str] | None:
     header, children = next(section for section in sections if section[0].startswith("Connections:"))
     records = input_connection_records(header, children)
     # During startup API 36 can dispatch focus loss to HOME before another
     # window exists. This sample can only delay readiness, never grant it.
     losing_home = (version == "36" and sections[5][0] == "FocusedWindows: <none>"
                    and sections[6][1] == ["displayId=0, name='<null>' result='NO_WINDOW'"])
-    handoffs = [(channel, monitor) for channel, monitor, queues in records
-                if input_focus_handoff(queues, version, losing_home=losing_home)]
+    immersive_channel = (
+        f"{startup_immersive[0]} {IMMERSIVE_CONFIRMATION} (server)"
+        if version == "35" and startup_immersive is not None else None
+    )
+    handoffs = []
+    for channel, monitor, queues in records:
+        is_immersive = immersive_channel is not None and not monitor and channel == immersive_channel
+        matched = input_focus_handoff(
+            queues, version, losing_home=losing_home,
+            max_age_ms=MAX_STARTUP_IMMERSIVE_HANDOFF_MS if is_immersive else MAX_FOCUS_HANDOFF_MS,
+            allow_wait_skew=is_immersive,
+        )
+        if matched:
+            handoffs.append((channel, monitor, is_immersive))
     if not handoffs:
         return focus
     if len(handoffs) != 1 or expected_home is None:
         raise HealthFailure("Input focus handoff is not bound to current HOME")
-    channel, monitor = handoffs[0]
+    channel, monitor, is_immersive = handoffs[0]
+    if is_immersive:
+        return None
     suffix = r" \(server\)" if version == "35" else ""
     match = re.fullmatch(r"([0-9a-f]+) ([^']+)" + suffix, channel)
     if monitor or match is None or canonical_component(match[2]) != expected_home:
@@ -720,9 +743,11 @@ def input_focus(snapshot: str, expected_home: str | None = None, *,
         raise HealthFailure(f"Unsupported or obstructing input window: {entries[0]}")
     if match[2] == IMMERSIVE_CONFIRMATION and window == (match[1], IMMERSIVE_CONFIRMATION):
         target = None
+        startup_immersive = window
     else:
         target = (match[1], canonical_component(match[2]))
-    focus = settled_input_focus(sections, version, target, expected_home)
+        startup_immersive = None
+    focus = settled_input_focus(sections, version, target, expected_home, startup_immersive=startup_immersive)
     return focus if focus_request_granted(sections[6][1]) else None
 
 
