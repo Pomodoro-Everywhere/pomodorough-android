@@ -14,7 +14,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import me.egigoka.pomodorough.core.SharedCore
 import me.egigoka.pomodorough.data.iroh.IrohReplicationController
+import me.egigoka.pomodorough.data.iroh.IrohReplicationRepository
 import me.egigoka.pomodorough.data.local.LocalStateEntity
+import me.egigoka.pomodorough.data.local.LocalWorkspaceCoordinator
 import me.egigoka.pomodorough.data.local.PomodoroughDatabase
 
 /**
@@ -35,6 +37,7 @@ internal class CheckpointWorkspace(
     val database: PomodoroughDatabase = open(context, name)
     val dao get() = database.timerDao()
     private val core = SharedCore.fromAssets(context.assets)
+    private val coordinator = LocalWorkspaceCoordinator()
     private val repositories = mutableListOf<TimerRepository>()
 
     /** Timer commands in each `projection.apply.v2` request, in order. */
@@ -80,6 +83,7 @@ internal class CheckpointWorkspace(
             networkAvailable = { false },
             sharedCoreDispatch = ::dispatch,
             replication = replication,
+            workspaceCoordinator = (replication as? IrohReplicationRepository)?.workspaceCoordinator ?: coordinator,
         ).also(repositories::add)
         repository.initialize()
         return repository
@@ -107,15 +111,18 @@ internal class CheckpointWorkspace(
 
     /**
      * Copies the database file and its rollback journal to [target] while this workspace
-     * runs, which is what a process killed at this moment leaves on disk. SQLite rolls an
-     * unfinished transaction back when the copy opens.
+     * runs, which is what a process killed at this moment leaves on disk. Acquiring the
+     * workspace lock avoids copying a torn OS file pair mid-transaction while still running
+     * before a pending checkpoint fold commits.
      */
-    fun copyFilesAsCrashed(target: String) {
-        val source = context.getDatabasePath(name)
-        source.copyTo(context.getDatabasePath(target), overwrite = true)
-        val journal = java.io.File(source.path + "-journal")
-        val targetJournal = java.io.File(context.getDatabasePath(target).path + "-journal")
-        if (journal.exists()) journal.copyTo(targetJournal, overwrite = true) else targetJournal.delete()
+    fun copyFilesAsCrashed(target: String) = runBlocking {
+        coordinator.withLock {
+            val source = context.getDatabasePath(name)
+            source.copyTo(context.getDatabasePath(target), overwrite = true)
+            val journal = java.io.File(source.path + "-journal")
+            val targetJournal = java.io.File(context.getDatabasePath(target).path + "-journal")
+            if (journal.exists()) journal.copyTo(targetJournal, overwrite = true) else targetJournal.delete()
+        }
     }
 
     /** Shuts every process down and closes the database, so its file can be copied. */
