@@ -833,9 +833,22 @@ class EventBriefGrammarTests(unittest.TestCase):
         # Chimera broadcast ANRs while window/process dumps stayed healthy.
         receiver = "com.google.android.gms/.chimera.GmsIntentOperationService$PersistentTrustedReceiver"
         for action in ("android.intent.action.DOMAINS_NEED_VERIFICATION", "android.intent.action.SIM_STATE_CHANGED"):
-            payload = f"[0,1428,com.google.android.gms.persistent,-1597325755,Broadcast of Intent {{ act={action} flg=0x10000010 xflg=0x4 cmp={receiver} (has extras) }}]"
+            line = f"I/am_anr  (  686): [0,1428,com.google.android.gms.persistent,-1597325755,Broadcast of Intent {{ act={action} flg=0x10000010 xflg=0x4 cmp={receiver} (has extras) }}]"
             with self.subTest(action=action):
-                READINESS.require_clean_events(PADDED_EVENTS + f"I/am_anr  (  686): {payload}\n")
+                with self.assertRaises(READINESS.HealthFailure):
+                    READINESS.require_clean_events(PADDED_EVENTS + line + "\n")
+                observed = READINESS.require_clean_events(PADDED_EVENTS + line + "\n", allow_cold_boot_gms=True)
+                self.assertEqual(observed, {line: 1})
+                # A second occurrence of the same action fails closed even during cold boot.
+                with self.assertRaises(READINESS.HealthFailure):
+                    READINESS.require_clean_events(PADDED_EVENTS + line + "\n" + line + "\n", allow_cold_boot_gms=True)
+                # Post-startup tolerates only the exact recorded baseline line, never a new occurrence.
+                READINESS.require_clean_events(PADDED_EVENTS + line + "\n", allowed_gms_anrs=observed)
+                with self.assertRaises(READINESS.HealthFailure):
+                    READINESS.require_clean_events(PADDED_EVENTS + line + "\n" + line + "\n", allowed_gms_anrs=observed)
+                new_pid = line.replace("[0,1428,", "[0,2999,")
+                with self.assertRaises(READINESS.HealthFailure):
+                    READINESS.require_clean_events(PADDED_EVENTS + line + "\n" + new_pid + "\n", allowed_gms_anrs=observed)
         for rejected in (
             f"I/am_crash(  686): [0,1428,com.google.android.gms.persistent,-1597325755,Broadcast of Intent {{ act=android.intent.action.DOMAINS_NEED_VERIFICATION cmp={receiver} }}]\n",
             f"I/am_anr  (  686): [0,1428,me.egigoka.pomodorough,-1597325755,Broadcast of Intent {{ act=android.intent.action.DOMAINS_NEED_VERIFICATION cmp={receiver} }}]\n",
@@ -846,7 +859,7 @@ class EventBriefGrammarTests(unittest.TestCase):
             f"I/am_anr  (  686): [0,1428,com.google.android.gms.persistent,-1597325755,Broadcast of Intent {{ act=android.intent.action.DOMAINS_NEED_VERIFICATION cmp={receiver}Other }}]\n",
         ):
             with self.subTest(rejected=rejected), self.assertRaises(READINESS.HealthFailure):
-                READINESS.require_clean_events(PADDED_EVENTS + rejected)
+                READINESS.require_clean_events(PADDED_EVENTS + rejected, allow_cold_boot_gms=True)
 
     def test_empty_truncated_error_and_malformed_records_reject(self):
         cases = ("", "\n", "--------- beginning of events\n", PADDED_EVENTS[:-1], PADDED_EVENTS + "\n",
@@ -1366,6 +1379,25 @@ class BoundedAdapterTests(unittest.TestCase):
                 self.device.add(["logcat", "-b", "events", "-d", "-v", "brief"], content, **options)
                 with self.assertRaises(READINESS.HealthFailure):
                     READINESS.health_sample(self.session(), HOME)
+
+    def test_cold_boot_gms_anr_baseline_rejects_new_post_startup_anrs(self):
+        command = ["logcat", "-b", "events", "-d", "-v", "brief"]
+        receiver = "com.google.android.gms/.chimera.GmsIntentOperationService$PersistentTrustedReceiver"
+        first = f"I/am_anr  (  686): [0,1428,com.google.android.gms.persistent,-1597325755,Broadcast of Intent {{ act=android.intent.action.DOMAINS_NEED_VERIFICATION flg=0x10000010 xflg=0x4 cmp={receiver} (has extras) }}]\n"
+        second = first.replace("[0,1428,", "[0,2999,")
+        self.device.add(command, PADDED_EVENTS + first)
+        # Without a prior cold-boot baseline, a post-startup health check rejects even one matching ANR.
+        with self.assertRaises(READINESS.HealthFailure):
+            READINESS.health_sample(READINESS.DeviceSession(self.root, "launched", 30), HOME)
+        # During configured (pre-launch), the single cold-boot ANR is accepted and recorded.
+        configured = READINESS.DeviceSession(self.root, "configured", 30)
+        self.assertTrue(READINESS.health_sample(configured, HOME))
+        # Post-startup tolerates the exact recorded historical line still in logcat -b events...
+        self.assertTrue(READINESS.health_sample(READINESS.DeviceSession(self.root, "launched", 30), HOME))
+        # ...but rejects any newly observed matching ANR after startup.
+        self.device.add(command, PADDED_EVENTS + first + second)
+        with self.assertRaises(READINESS.HealthFailure):
+            READINESS.health_sample(READINESS.DeviceSession(self.root, "launched", 30), HOME)
 
     def test_padded_events_preserve_raw_framing_and_nonhealthy_focus(self):
         command = ["logcat", "-b", "events", "-d", "-v", "brief"]

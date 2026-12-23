@@ -54,6 +54,8 @@ def command_timeout(arguments: list[str]) -> int:
 class DeviceSession:
     def __init__(self, output: Path, phase: str, seconds: float):
         output.mkdir(parents=True, exist_ok=True)
+        self.output = output
+        self.phase = phase
         self.directory = Path(tempfile.mkdtemp(prefix=f"{phase}-", dir=output))
         self.deadline = time.monotonic() + seconds
         self.sequence = 0
@@ -792,32 +794,92 @@ def require_process_health(snapshot: str) -> None:
 
 GMS_PERSISTENT_BROADCAST_ANR = re.compile(
     r"\[0,[0-9]+,com\.google\.android\.gms\.persistent,-?[0-9]+,"
-    r"Broadcast of Intent \{ act=android\.intent\.action\.(?:DOMAINS_NEED_VERIFICATION|SIM_STATE_CHANGED) "
+    r"Broadcast of Intent \{ act=android\.intent\.action\.(DOMAINS_NEED_VERIFICATION|SIM_STATE_CHANGED) "
     r"(?:[a-z]+=0x[0-9a-f]+ )*"
     r"cmp=com\.google\.android\.gms/\.chimera\.GmsIntentOperationService\$PersistentTrustedReceiver"
     r"(?: \(has extras\))? \}\]"
 )
+COLD_BOOT_GMS_ANR_FILE = "cold-boot-gms-anrs.json"
 
 
-def require_clean_events(snapshot: str) -> None:
+def cold_boot_gms_action(line: str) -> str | None:
+    match = re.fullmatch(r"[VDIWEF]/am_anr( *)\( *[0-9]+\): (.*)", line)
+    if match is None or match[1] not in ("", "  "):
+        return None
+    payload = GMS_PERSISTENT_BROADCAST_ANR.fullmatch(match[2])
+    return payload[1] if payload is not None else None
+
+
+def load_cold_boot_gms_anrs(output: Path) -> dict[str, int]:
+    path = output / COLD_BOOT_GMS_ANR_FILE
+    if not path.exists():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as failure:
+        raise HealthFailure("Malformed cold-boot GMS ANR baseline") from failure
+    if not isinstance(raw, dict):
+        raise HealthFailure("Malformed cold-boot GMS ANR baseline")
+    seen_actions: set[str] = set()
+    records: dict[str, int] = {}
+    for line, count in raw.items():
+        action = cold_boot_gms_action(line) if isinstance(line, str) else None
+        if action is None or action in seen_actions or count != 1 or type(count) is not int:
+            raise HealthFailure("Malformed cold-boot GMS ANR baseline")
+        seen_actions.add(action)
+        records[line] = 1
+    return records
+
+
+def save_cold_boot_gms_anrs(output: Path, records: dict[str, int]) -> None:
+    path = output / COLD_BOOT_GMS_ANR_FILE
+    pending = path.with_suffix(".pending")
+    pending.write_text(json.dumps(records, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    pending.replace(path)
+
+
+def require_clean_events(
+    snapshot: str,
+    *,
+    allow_cold_boot_gms: bool = False,
+    allowed_gms_anrs: dict[str, int] | None = None,
+) -> dict[str, int]:
     """Recognize complete brief records, including the observed no-argument panel event."""
     if not snapshot.endswith("\n") or re.search(r"[\x00-\x08\x0b-\x1f\x7f]", snapshot):
         raise HealthFailure("Unknown or truncated events log record")
     lines = snapshot[:-1].split("\n")
     if len(lines) < 2 or lines[0] != "--------- beginning of events":
         raise HealthFailure("Unknown or missing events log header")
+    baseline = allowed_gms_anrs or {}
+    baseline_actions = {cold_boot_gms_action(line) for line in baseline}
+    observed_gms: dict[str, int] = {}
+    seen_actions: set[str] = set()
     for line in lines[1:]:
         match = re.fullmatch(r"[VDIWEF]/([\w.]+)( *)\( *[0-9]+\): (.*)", line)
-        if match is None:
+        if match is None or match[2] not in ("", " " * max(0, 8 - len(match[1]))):
             raise HealthFailure("Unknown or truncated events log record")
-        if match[2] not in ("", " " * max(0, 8 - len(match[1]))):
-            raise HealthFailure("Unknown or truncated events log record")
-        if match[1] == "am_anr" and GMS_PERSISTENT_BROADCAST_ANR.fullmatch(match[3]):
-            continue
+        if match[1] == "am_anr":
+            action = cold_boot_gms_action(line)
+            count = observed_gms.get(line, 0) + 1
+            if action is not None and count <= baseline.get(line, 0):
+                observed_gms[line] = count
+                seen_actions.add(action)
+                continue
+            if (
+                action is not None
+                and allow_cold_boot_gms
+                and action not in seen_actions
+                and action not in baseline_actions
+                and count == 1
+            ):
+                observed_gms[line] = 1
+                seen_actions.add(action)
+                continue
         if match[1] in ("am_anr", "am_crash"):
             raise HealthFailure(f"Retained system error event: {match[1]}")
         if not match[3].strip() and (match[1] != "notification_panel_hidden" or match[3] != ""):
             raise HealthFailure("Unknown or truncated events log record")
+    return observed_gms
 
 
 def require_shell_storage(session: DeviceSession) -> None:
@@ -844,11 +906,19 @@ def health_sample(session: DeviceSession, expected: str) -> bool:
     inputs = session.snapshot("shell", "dumpsys", "input")
     processes = session.snapshot("shell", "dumpsys", "activity", "processes")
     events = session.snapshot("logcat", "-b", "events", "-d", "-v", "brief")
-    require_clean_events(events)
+    allow_cold_boot_gms = session.startup_home or session.phase == "configured"
+    baseline_gms = load_cold_boot_gms_anrs(session.output)
+    observed_gms = require_clean_events(
+        events, allow_cold_boot_gms=allow_cold_boot_gms, allowed_gms_anrs=baseline_gms,
+    )
     window = window_focus(windows, startup_home=session.startup_home)
     expected_home = expected if getattr(session, "expected_home", None) == expected else None
     focused_input = input_focus(inputs, expected_home, window=window)
     require_process_health(processes)
+    if allow_cold_boot_gms and observed_gms != baseline_gms:
+        merged = dict(baseline_gms)
+        merged.update(observed_gms)
+        save_cold_boot_gms_anrs(session.output, merged)
     return boot == "1" and window is not None and window == focused_input and window[1] == expected
 
 
