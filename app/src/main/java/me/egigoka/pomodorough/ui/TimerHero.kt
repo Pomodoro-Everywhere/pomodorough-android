@@ -963,68 +963,6 @@ internal fun dialSkyProgress(
     return if (active && animatorsEnabled) progress else 0.5f
 }
 
-@Composable
-private fun TimerDialBackdrop(sky: DialSkyTransition) {
-    Box(
-        Modifier
-            .fillMaxSize()
-            .drawWithCache {
-                val day = sky.day?.let { AlpineDial(size.minDimension, it.phase) }
-                val night = sky.night?.let { AlpineDial(size.minDimension, it.phase) }
-                onDrawBehind {
-                    val darkness = sky.darkness.value
-                    drawCircle(sky.rimGlow(size.minDimension), radius = size.minDimension * 0.61f)
-                    if (darkness < 1f) day?.paint(this)
-                    if (darkness > 0f) night?.paint(this, opacity = darkness)
-                }
-            },
-    )
-}
-
-@Composable
-private fun TimerDialSky(sky: DialSkyTransition, completionAlertTimerId: String?) {
-    val light = completionSunrise(completionAlertTimerId)
-    Box(
-        Modifier
-            .fillMaxSize()
-            .drawWithCache {
-                val day = sky.day?.let { PhaseSky(size.minDimension, it.phase) }
-                val night = sky.night?.let { PhaseSky(size.minDimension, it.phase) }
-                onDrawBehind {
-                    val darkness = sky.darkness.value
-                    if (darkness < 1f && sky.day != null) {
-                        day?.paint(this, sky.day.orbit(), 1f - darkness, setting = sky.settingSun)
-                    }
-                    if (darkness > 0f && sky.night != null) {
-                        night?.paint(this, sky.night.orbit(), darkness, setting = !sky.settingSun)
-                    }
-                    if (light.value > 0f) {
-                        drawRect(
-                            Brush.radialGradient(
-                                listOf(Butter.copy(alpha = light.value), Color.Transparent),
-                                center = Offset(size.width / 2, size.height * 0.74f),
-                                radius = size.height * 0.48f,
-                            ),
-                        )
-                    }
-                }
-            },
-    )
-}
-
-@Composable
-private fun completionSunrise(alert: String?): Animatable<Float, androidx.compose.animation.core.AnimationVector1D> {
-    val light = remember { Animatable(0f) }
-    LaunchedEffect(alert) {
-        light.snapTo(0f)
-        if (alert != null && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-            light.animateTo(0.42f, tween(450))
-            light.animateTo(0f, tween(900))
-        }
-    }
-    return light
-}
-
 internal const val TimerDialTag = "timer_dial"
 
 // The largest dial a phone layout asks for. Phone layouts keep it; it is
@@ -1035,28 +973,9 @@ private const val PhoneOrbitBaseFontSize = 62f
 private const val CompactOrbitMaxFontSize = 48f
 private const val MinOrbitBaseFontSize = 24f
 
-private const val OrbitArcStrokeRatio = 0.023f
-private const val OrbitTickStrokeRatio = 0.004f
-private const val OrbitMajorTickRatio = 0.07f
-private const val OrbitMinorTickRatio = 0.035f
-
 private val StackedProgressHeight = 9.dp
 
 internal val DialLabelShape = RoundedCornerShape(12.dp)
-
-// Radial distance from the dial rim to the inner tips of the major ticks,
-// derived proportionally from the dial diameter so arc and ticks stay clear.
-internal fun orbitRingClearInset(ringDiameter: Float): Float {
-    if (ringDiameter <= 0f) return 0f
-    val arcStroke = ringDiameter * OrbitArcStrokeRatio
-    val arcRadius = (ringDiameter - arcStroke) / 2f
-    val tickOuterInset = arcStroke * 2f
-    val majorTickLength = arcRadius * OrbitMajorTickRatio
-    val tickCapHalf = ringDiameter * OrbitTickStrokeRatio / 2f
-    return tickOuterInset + majorTickLength + tickCapHalf
-}
-
-internal fun orbitRingClearInset(ringDiameter: Dp): Dp = orbitRingClearInset(ringDiameter.value).dp
 
 @Composable
 private fun StackedDialProgress(
@@ -1083,126 +1002,6 @@ private fun StackedDialProgress(
     )
 }
 
-@Composable
-private fun TimerOrbitCanvas(
-    progressState: State<Float>,
-    animationLabel: String,
-    sky: DialSkyTransition,
-) {
-    val animatedProgress = animateFloatAsState(
-        targetValue = progressState.value,
-        animationSpec = tween(durationMillis = 250, easing = LinearEasing),
-        label = animationLabel,
-    )
-    Box(
-        Modifier
-            .fillMaxSize()
-            .drawWithCache {
-                val strokeWidth = size.minDimension * OrbitArcStrokeRatio
-                val inset = strokeWidth / 2
-                val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
-                val arcStroke = Stroke(strokeWidth, cap = StrokeCap.Round)
-                val tickStroke = size.minDimension * OrbitTickStrokeRatio
-                val dotRadius = strokeWidth * 0.45f
-                val center = Offset(size.width / 2, size.height / 2)
-                val radius = (size.minDimension - strokeWidth) / 2
-                fun ticks(count: Int) = buildOrbitTicks(
-                    count, size, strokeWidth * 2, radius * OrbitMajorTickRatio, radius * OrbitMinorTickRatio,
-                )
-                val day = sky.day?.let { ticks(it.tickCount) }.orEmpty()
-                val night = sky.night?.let { ticks(it.tickCount) }.orEmpty()
-                onDrawBehind {
-                    val progress = animatedProgress.value
-                    drawOrbitArc(sky.track(), 360f, inset, arcSize, arcStroke)
-                    drawOrbitArc(sky.accent(), 360f * progress, inset, arcSize, arcStroke)
-                    val time = sky.darkness.value
-                    if (time < 1f) drawOrbitTicks(day, tickStroke, time, 1f - time)
-                    if (time > 0f) drawOrbitTicks(night, tickStroke, time, time)
-                    if (progress > 0f) {
-                        val angle = (360f * progress - 90f) * (PI.toFloat() / 180f)
-                        drawCircle(
-                            color = lerp(Butter, SunIvory, time),
-                            radius = dotRadius,
-                            center = Offset(center.x + cos(angle) * radius, center.y + sin(angle) * radius),
-                        )
-                    }
-                }
-            },
-    )
-}
-
-private class OrbitTickLine(
-    val start: Offset,
-    val end: Offset,
-    val xFraction: Float,
-    val yFraction: Float,
-)
-
-private fun buildOrbitTicks(
-    tickCount: Int,
-    size: Size,
-    strokeWidth: Float,
-    majorLength: Float,
-    minorLength: Float,
-): List<OrbitTickLine> {
-    val total = maxOf(1, tickCount)
-    val diameter = size.minDimension.coerceAtLeast(1f)
-    val outer = size.minDimension / 2 - strokeWidth
-    val center = Offset(size.width / 2, size.height / 2)
-    return List(total) { index ->
-        val angle = index * 2 * PI / total - PI / 2
-        val inner = outer - if (index % 5 == 0) majorLength else minorLength
-        val direction = Offset(cos(angle).toFloat(), sin(angle).toFloat())
-        val start = center + direction * inner
-        val end = center + direction * outer
-        val mid = (start + end) * 0.5f
-        OrbitTickLine(start, end, mid.x / diameter, mid.y / diameter)
-    }
-}
-
-private fun DrawScope.drawOrbitArc(
-    color: Color,
-    sweepAngle: Float,
-    inset: Float,
-    arcSize: Size,
-    stroke: Stroke,
-) {
-    drawArc(
-        color = color,
-        startAngle = -90f,
-        sweepAngle = sweepAngle,
-        useCenter = false,
-        topLeft = Offset(inset, inset),
-        size = arcSize,
-        style = stroke,
-    )
-}
-
-private fun DrawScope.drawOrbitTicks(
-    ticks: List<OrbitTickLine>,
-    strokeWidth: Float,
-    darkness: Float,
-    visibility: Float,
-) {
-    if (visibility == 0f) return
-    val night = Cloud.copy(alpha = 0.90f)
-    val outline = darkness * (1f - darkness) * 3.5f * visibility
-    for (tick in ticks) {
-        val day = dialTickColor(TimerPhase.Focus, tick.xFraction, tick.yFraction)
-        if (outline > 0f) {
-            drawLine(Midnight, tick.start, tick.end, strokeWidth * 2f, StrokeCap.Round, alpha = outline)
-        }
-        drawLine(
-            color = lerp(day, night, darkness),
-            start = tick.start,
-            end = tick.end,
-            strokeWidth = strokeWidth,
-            cap = StrokeCap.Round,
-            alpha = visibility,
-        )
-    }
-}
-
 // Padding follows the dial so the board never pushes the digits past
 // the ring at large font scales.
 @Composable
@@ -1214,12 +1013,12 @@ private fun DepartureBoard(
 ) {
     val phase = readout.phase
     val safeOrbitSize = orbitSize.coerceAtLeast(0.dp)
-    val digits = stackedInk ?: if (phase == TimerPhase.Focus) Midnight else Butter
+    val digits = stackedInk ?: dialTheme(phase).digits
     val fontScale = LocalConfiguration.current.fontScale
     Text(
         text = timerTimeText(readout.minutes, readout.seconds, readout.paused, digits),
         modifier = Modifier
-            .then(if (stackedInk == null) Modifier.dialHalo(phase, sky, safeOrbitSize, Butter) else Modifier)
+            .then(if (stackedInk == null) Modifier.dialHalo(phase, sky, safeOrbitSize, DialSpec.focus.digits, DialSpec.shortBreak.digits) else Modifier)
             .digitTransition(readout.seconds, readout.paused)
             .padding(horizontal = safeOrbitSize * 0.035f, vertical = safeOrbitSize * 0.01f),
         color = digits,

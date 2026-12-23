@@ -1,6 +1,7 @@
 package me.egigoka.pomodorough.ui
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -11,162 +12,150 @@ import me.egigoka.pomodorough.data.TimerPhase
 import kotlin.math.hypot
 import kotlin.math.pow
 
-internal val Midnight = Color(0xFF0C1B39)
+// The dial's own coordinate system from core DIAL.md: a 100-unit square
+// whose disc has its centre at 50, 50 and a radius of 50.
+internal const val DialUnits = 100f
+internal const val DialDiscCenter = 50f
+internal const val DialDiscRadius = 50f
 
-private const val TickAlpha = 0.90f
+internal val Midnight = DialSpec.brandPlatformDeep
+internal val MoonMint = DialSpec.brandMint
+internal val SunIvory = DialSpec.lightSunTop
+
+internal fun dialTheme(phase: String): DialTheme = when (phase) {
+    TimerPhase.ShortBreak -> DialSpec.shortBreak
+    TimerPhase.LongBreak -> DialSpec.longBreak
+    else -> DialSpec.focus
+}
+
+// A tick whose middle lies over the land, in dial units.
+internal fun dialTickOnLand(x: Float, y: Float) =
+    y >= DialSpec.ticksLandFromY || (x > DialDiscCenter && y >= DialSpec.ticksEastLandFromY)
 
 internal fun dialTickColor(phase: String, xFraction: Float, yFraction: Float): Color {
-    val onMountains = yFraction >= 0.65f || (xFraction > 0.5f && yFraction >= 0.62f)
-    val base = if (phase == TimerPhase.Focus && !onMountains) Midnight else Cloud
-    return base.copy(alpha = TickAlpha)
+    val theme = dialTheme(phase)
+    val onLand = dialTickOnLand(xFraction * DialUnits, yFraction * DialUnits)
+    return (if (onLand) theme.tickOnLand else theme.tick).copy(alpha = DialSpec.ticksOpacity)
 }
 
-private fun dialSky(phase: String): Brush = when (phase) {
-    TimerPhase.ShortBreak -> Brush.verticalGradient(
-        listOf(Midnight, Color(0xFF164664), Color(0xFF41867D)),
-    )
-    TimerPhase.LongBreak -> Brush.verticalGradient(
-        listOf(Midnight, Color(0xFF142C5C), Color(0xFF674DA6)),
-    )
-    else -> Brush.verticalGradient(
-        0f to Color(0xFF4DAFF9),
-        0.42f to Color(0xFFA3E2FF),
-        0.77f to Color(0xFFFFF5CD),
-    )
+internal fun DialTheme.skyBrush(diameter: Float): Brush =
+    Brush.verticalGradient(*sky.toTypedArray(), startY = 0f, endY = diameter)
+
+internal fun dialDisc(diameter: Float) = Path().apply { addOval(Rect(0f, 0f, diameter, diameter)) }
+
+private fun dialPolygon(points: List<List<Float>>, unit: Float) = Path().apply {
+    moveTo(points.first()[0] * unit, points.first()[1] * unit)
+    for (point in points) lineTo(point[0] * unit, point[1] * unit)
+    close()
 }
 
-// Cache the landscape with the dial geometry. Only the symbol and arc follow the clock.
-internal class AlpineDial(diameter: Float, phase: String) {
-    private val unit = diameter / 100f
-    private val focus = phase == TimerPhase.Focus
-    private val sky = dialSky(phase)
-    private val rim = Path().apply {
-        addOval(androidx.compose.ui.geometry.Rect(0f, 0f, diameter, diameter))
-    }
-    private val distant = ridge(listOf(
-        Offset(0f, 67f), Offset(10f, 55f), Offset(18f, 64f), Offset(24f, 61f),
-        Offset(37f, 78f), Offset(41f, 77f), Offset(50f, 80f), Offset(61f, 76f),
-        Offset(66f, 77f), Offset(76f, 60f), Offset(80f, 62f), Offset(89f, 53f),
-        Offset(100f, 68f), Offset(100f, 100f), Offset(0f, 100f),
-    ))
-    private val ice = ridge(listOf(
-        Offset(10f, 55f), Offset(18f, 64f), Offset(12f, 60f), Offset(12f, 62f),
-        Offset(9f, 58f), Offset(6f, 60f),
-    ))
-    private val summit = ridge(listOf(
-        Offset(89f, 53f), Offset(94f, 60f), Offset(89f, 56f), Offset(87f, 61f),
-        Offset(86f, 59f), Offset(80f, 62f),
-    ))
-    private val valley = ridge(listOf(
-        Offset(0f, 75f), Offset(17f, 62f), Offset(21f, 67f), Offset(25f, 66f),
-        Offset(40f, 78f), Offset(54f, 80f), Offset(69f, 73f), Offset(80f, 65f),
-        Offset(84f, 67f), Offset(93f, 60f), Offset(100f, 64f), Offset(100f, 100f),
-        Offset(0f, 100f),
-    ))
-    private val foothills = ridge(listOf(
-        Offset(0f, 71f), Offset(9f, 66f), Offset(21f, 73f), Offset(25f, 72f),
-        Offset(37f, 80f), Offset(49f, 83f), Offset(63f, 79f), Offset(68f, 80f),
-        Offset(84f, 70f), Offset(89f, 71f), Offset(100f, 64f), Offset(100f, 100f),
-        Offset(0f, 100f),
-    ))
-    private val snow = if (focus) Color.White.copy(alpha = 0.94f) else phaseLight(phase).copy(alpha = 0.65f)
-
-    private fun ridge(points: List<Offset>) = Path().apply {
-        moveTo(points.first().x * unit, points.first().y * unit)
-        for (point in points) lineTo(point.x * unit, point.y * unit)
-        close()
-    }
-
-    fun paint(scope: DrawScope, opacity: Float = 1f) = with(scope) {
-        clipPath(rim) {
-            drawRect(sky, alpha = opacity)
-            val peaks = if (focus) Color(0xFF6798B7) else Color(0xFF30496A)
-            drawPath(distant, peaks, alpha = opacity)
-            drawPath(ice, snow, alpha = opacity)
-            drawPath(summit, snow, alpha = opacity)
-            drawPath(valley, if (focus) Color(0xFF317786) else Color(0xFF1E3556), alpha = opacity)
-            drawPath(foothills, if (focus) Color(0xFF174562) else Midnight, alpha = opacity)
+internal fun dialPath(segments: List<DialSegment>, unit: Float) = Path().apply {
+    for (segment in segments) {
+        val p = segment.points.map { it * unit }
+        when (segment.verb) {
+            'M' -> moveTo(p[0], p[1])
+            'L' -> lineTo(p[0], p[1])
+            'Q' -> quadraticTo(p[0], p[1], p[2], p[3])
+            'C' -> cubicTo(p[0], p[1], p[2], p[3], p[4], p[5])
+            'Z' -> close()
+            else -> error("Unsupported dial path verb ${segment.verb}")
         }
     }
 }
 
-internal val MoonMint = Color(0xFFA8E7D7)
-internal val SunIvory = Color(0xFFFFFBD2)
+// Cache the landscape with the dial geometry. Only the symbol and arc follow the clock.
+// The sky and the land paint separately so the sun and moon pass behind the peaks.
+internal class AlpineDial(diameter: Float, phase: String) {
+    private val theme = dialTheme(phase)
+    private val unit = diameter / DialUnits
+    private val sky = theme.skyBrush(diameter)
+    private val disc = dialDisc(diameter)
+    private val peaks = dialPolygon(DialSpec.landPeaks, unit)
+    private val iceField = dialPolygon(DialSpec.landIceField, unit)
+    private val summit = dialPolygon(DialSpec.landSummit, unit)
+    private val valley = dialPolygon(DialSpec.landValley, unit)
+    private val foothills = dialPolygon(DialSpec.landFoothills, unit)
 
-private fun phaseLight(phase: String) = when (phase) {
-    TimerPhase.ShortBreak -> MoonMint
-    TimerPhase.LongBreak -> Butter
-    else -> Color(0xFFFFF6B0)
+    fun paint(scope: DrawScope, opacity: Float = 1f) {
+        paintSky(scope, opacity)
+        paintLand(scope, opacity)
+    }
+
+    fun paintSky(scope: DrawScope, opacity: Float = 1f) = with(scope) {
+        clipPath(disc) { drawRect(sky, alpha = opacity) }
+    }
+
+    fun paintLand(scope: DrawScope, opacity: Float = 1f) = with(scope) {
+        clipPath(disc) {
+            drawPath(peaks, theme.peaks, alpha = opacity)
+            drawPath(iceField, theme.snow, alpha = theme.snowOpacity * opacity)
+            drawPath(summit, theme.snow, alpha = theme.snowOpacity * opacity)
+            drawPath(valley, theme.valley, alpha = opacity)
+            drawPath(foothills, theme.foothills, alpha = opacity)
+        }
+    }
 }
 
+// Clouds or stars, then the sun or moon on its orbit.
 internal class PhaseSky(diameter: Float, private val phase: String) {
-    private val unit = diameter / 100f
-    private val light = phaseLight(phase)
-    private val phaseCenter = Offset(50f, 18f) * unit
+    private val unit = diameter / DialUnits
+    private val focus = phase == TimerPhase.Focus
+    private val light = dialTheme(phase).light
     private val halo = Brush.radialGradient(
-        listOf(light.copy(alpha = 0.38f), light.copy(alpha = 0f)), phaseCenter, 13f * unit,
+        listOf(light.copy(alpha = DialSpec.lightHaloOpacity), light.copy(alpha = 0f)),
+        Offset.Zero, DialSpec.lightHaloRadius * unit,
     )
-    private val rim = Path().apply {
-        val stroke = diameter * 0.023f
-        addOval(androidx.compose.ui.geometry.Rect(stroke, stroke, diameter - stroke, diameter - stroke))
+    private val inside = Path().apply {
+        val inset = (DialDiscRadius - DialSpec.ringRadius + DialSpec.ringWidth / 2f) * unit
+        addOval(Rect(inset, inset, diameter - inset, diameter - inset))
     }
-    private val westCloud = Path().apply {
-        moveTo(7f * unit, 29f * unit)
-        quadraticTo(8f * unit, 26f * unit, 13f * unit, 26f * unit)
-        cubicTo(14f * unit, 20f * unit, 22f * unit, 20f * unit, 23f * unit, 26f * unit)
-        quadraticTo(28f * unit, 25f * unit, 30f * unit, 29f * unit)
-        close()
-    }
-    private val eastCloud = Path().apply {
-        moveTo(72f * unit, 33f * unit)
-        quadraticTo(74f * unit, 29f * unit, 78f * unit, 30f * unit)
-        cubicTo(80f * unit, 22f * unit, 89f * unit, 24f * unit, 90f * unit, 30f * unit)
-        quadraticTo(95f * unit, 29f * unit, 97f * unit, 33f * unit)
-        close()
-    }
-    private val radiance = Brush.radialGradient(listOf(light, light.copy(alpha = 0f)), phaseCenter, 30f * unit)
-    private val sun = Brush.verticalGradient(listOf(SunIvory, Color(0xFFFFB121)), 13f * unit, 23f * unit)
-    private val stars = listOf(
-        Triple(26f, 20f, 0.43f), Triple(34f, 15f, 0.32f), Triple(38f, 18f, 0.5f), Triple(47f, 12f, 0.27f),
-        Triple(59f, 16f, 0.26f), Triple(67f, 21f, 0.5f), Triple(74f, 18f, 0.35f), Triple(55f, 22f, 0.25f),
+    private val westCloud = dialPath(DialSpec.cloudsWest, unit)
+    private val eastCloud = dialPath(DialSpec.cloudsEast, unit)
+    private val radiance = Brush.radialGradient(
+        listOf(light, light.copy(alpha = 0f)), Offset.Zero, DialSpec.lightRadianceRadius * unit,
     )
-    private val moon = Path().apply {
-        moveTo(51f * unit, 14f * unit)
-        cubicTo(44f * unit, 13f * unit, 44f * unit, 23f * unit, 51f * unit, 22f * unit)
-        quadraticTo(54f * unit, 21f * unit, 54f * unit, 19f * unit)
-        cubicTo(51f * unit, 21f * unit, 48f * unit, 17f * unit, 51f * unit, 14f * unit)
-    }
+    private val sunRadius = DialSpec.lightSunRadius * unit
+    private val sun = Brush.verticalGradient(
+        listOf(DialSpec.lightSunTop, DialSpec.lightSunBottom), -sunRadius, sunRadius,
+    )
+    private val moon = dialPath(DialSpec.lightMoon, unit)
 
     fun paint(scope: DrawScope, progress: Float, visibility: Float = 1f, setting: Boolean = false) = with(scope) {
         if (visibility <= 0f) return@with
-        val symbol = skyLight(phase, progress, visibility, setting)
-        val shift = symbol.center * unit - phaseCenter
+        val symbol = skyLight(progress, visibility, setting)
         val position = 2f * progress - 1f
-        val focus = phase == TimerPhase.Focus
-        val night = if (focus) 0f else 1f - 0.45f * position * position
-        val glow = if (focus) 0.28f + 0.32f * progress else 0.22f + 0.14f * night
-        clipPath(rim) {
+        val night = if (focus) 0f else 1f - DialSpec.lightNightFade * position * position
+        val glow = if (focus) DialSpec.lightFocusGlowStart + DialSpec.lightFocusGlowGain * progress
+            else DialSpec.lightBreakGlowStart + DialSpec.lightBreakGlowGain * night
+        clipPath(inside) {
             if (focus) {
-                drawPath(westCloud, Color.White, alpha = 0.85f * visibility)
-                drawPath(eastCloud, Color.White, alpha = 0.70f * visibility)
+                drawPath(westCloud, Color.White, alpha = DialSpec.cloudsWestOpacity * visibility)
+                drawPath(eastCloud, Color.White, alpha = DialSpec.cloudsEastOpacity * visibility)
             } else {
                 drawStars(night * visibility, symbol.center)
             }
-            translate(shift.x, shift.y) {
-                drawCircle(radiance, 30f * unit, phaseCenter, alpha = glow * symbol.opacity)
-                drawCircle(halo, 13f * unit, phaseCenter, alpha = symbol.opacity)
-                if (focus) drawCircle(sun, unit * 4.6f, phaseCenter, alpha = symbol.opacity)
+            translate(symbol.center.x * unit, symbol.center.y * unit) {
+                drawCircle(radiance, DialSpec.lightRadianceRadius * unit, Offset.Zero, alpha = glow * symbol.opacity)
+                drawCircle(halo, DialSpec.lightHaloRadius * unit, Offset.Zero, alpha = symbol.opacity)
+                if (focus) drawCircle(sun, sunRadius, Offset.Zero, alpha = symbol.opacity)
                 else drawPath(moon, light, alpha = symbol.opacity)
             }
         }
     }
 
+    // Stars near the moon fade so the crescent keeps a clear patch of sky.
+    // The clearance distances are shape styling, measured in dial units.
     private fun DrawScope.drawStars(night: Float, center: Offset) {
-        for ((x, y, radius) in stars) {
+        for ((x, y, radius) in DialSpec.stars) {
             val distance = hypot(center.x - x, center.y - y)
-            val clearance = ((distance - 7f) / 6f).coerceIn(0f, 1f)
-            val brightness = clearance * night.pow(0.5f / radius) * 0.9f
-            drawCircle(Cloud, unit * radius, Offset(x, y) * unit, alpha = brightness)
+            val clearance = ((distance - StarClearStart) / StarClearRamp).coerceIn(0f, 1f)
+            val brightness = clearance * night.pow(0.5f / radius)
+            drawCircle(DialSpec.brandPorcelain, unit * radius, Offset(x, y) * unit, alpha = brightness)
         }
+    }
+
+    private companion object {
+        const val StarClearStart = 7f
+        const val StarClearRamp = 6f
     }
 }

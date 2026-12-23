@@ -177,11 +177,9 @@ class R56A04DialSkyLayerOrderTest {
 
     @Test
     fun brightFocusSunAndDarkBreakCrescentsPersistAcrossPhases() {
-        val positions = mapOf(
-            TimerPhase.Focus to listOf(22, 16, 14),
-            TimerPhase.ShortBreak to listOf(14, 18, 22),
-            TimerPhase.LongBreak to listOf(20, 16, 20),
-        )
+        // One spec orbit for every phase: y = 16 + 3p² at progress 0, 0.5 and 1.
+        val orbit = listOf(19, 16, 19)
+        val positions = TimerPhase.all.associateWith { orbit }
         val skies = mutableSetOf<Color>()
         for ((phase, heights) in positions) {
             for ((index, y) in heights.withIndex()) {
@@ -191,7 +189,8 @@ class R56A04DialSkyLayerOrderTest {
                 val x = 34 + index * 16
                 val left = dial.atPercent(x - 2, y)
                 val right = dial.atPercent(x + 2, y)
-                val sky = dial.atPercent(50, 7)
+                // Sample open sky on the side away from the light and its radiance.
+                val sky = dial.atPercent(if (index == 0) 90 else 10, 38)
                 if (index == 1) skies.add(sky)
                 assertTrue("Missing illuminated edge $detail $left", relativeLuminance(left) > 0.52)
                 if (phase == TimerPhase.Focus) {
@@ -365,8 +364,10 @@ class R56A04DialSkyLayerOrderTest {
         val frame = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
         val size = Size(frame.width.toFloat(), frame.height.toFloat())
         CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, ComposeCanvas(frame.asImageBitmap()), size) {
-            AlpineDial(size.minDimension, phase).paint(this)
+            val land = AlpineDial(size.minDimension, phase)
+            land.paintSky(this)
             PhaseSky(size.minDimension, phase).paint(this, progress)
+            land.paintLand(this)
         }
         return frame
     }
