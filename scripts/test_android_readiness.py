@@ -1398,6 +1398,12 @@ class BoundedAdapterTests(unittest.TestCase):
         self.device.add(command, PADDED_EVENTS + first + second)
         with self.assertRaises(READINESS.HealthFailure):
             READINESS.health_sample(READINESS.DeviceSession(self.root, "launched", 30), HOME)
+        # Once the historical ANR ages out of logcat, the baseline entry retires and reappearance fails closed.
+        self.device.add(command, PADDED_EVENTS)
+        self.assertTrue(READINESS.health_sample(READINESS.DeviceSession(self.root, "launched", 30), HOME))
+        self.device.add(command, PADDED_EVENTS + first)
+        with self.assertRaises(READINESS.HealthFailure):
+            READINESS.health_sample(READINESS.DeviceSession(self.root, "after-home", 30), HOME)
 
     def test_padded_events_preserve_raw_framing_and_nonhealthy_focus(self):
         command = ["logcat", "-b", "events", "-d", "-v", "brief"]

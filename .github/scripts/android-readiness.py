@@ -915,10 +915,8 @@ def health_sample(session: DeviceSession, expected: str) -> bool:
     expected_home = expected if getattr(session, "expected_home", None) == expected else None
     focused_input = input_focus(inputs, expected_home, window=window)
     require_process_health(processes)
-    if allow_cold_boot_gms and observed_gms != baseline_gms:
-        merged = dict(baseline_gms)
-        merged.update(observed_gms)
-        save_cold_boot_gms_anrs(session.output, merged)
+    if observed_gms != baseline_gms:
+        save_cold_boot_gms_anrs(session.output, observed_gms)
     return boot == "1" and window is not None and window == focused_input and window[1] == expected
 
 
