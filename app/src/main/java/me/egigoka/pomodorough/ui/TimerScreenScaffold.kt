@@ -120,6 +120,7 @@ internal fun TimerScreen(state: AppState, actions: TimerScreenActions) {
             LocalRepeatFocus provides repeatAction(ui, actions, mutationsEnabled),
             LocalTimerPreferences provides preferences,
             LocalApplyPreset provides actions.onApplyPreset,
+            LocalSyncNeedsAttention provides (rememberSyncAttention(state) != null),
         ) {
             TimerScreenLayout(state, choices, ui, mutationsEnabled, recentHistory)
         }
@@ -719,6 +720,7 @@ private fun timerContentActions(actions: TimerScreenActions, dialogs: TimerDialo
     onDismissConflict = actions.onDismissConflict,
     onDismissNotice = actions.onDismissNotice,
     onRetryNotice = { retry -> retryNotice(actions, retry) },
+    onSyncNow = actions.onRefresh,
 )
 
 // UX round 2, L1: the notice stays until the retry has an outcome. A retry
@@ -814,13 +816,13 @@ private fun SecondaryTabList(
 internal fun tabListBottomPadding(ui: TimerScreenUiState): Dp =
     20.dp + with(LocalDensity.current) { ui.snackbarHeightPx.intValue.toDp() }
 
-private enum class HeaderMessage { Conflict, Notice }
+private enum class HeaderMessage { Sync, Notice }
 
 internal fun LazyListScope.secondaryHeader(state: AppState, actions: TimerContentActions) {
     item { AppHeader(state, actions.header) }
-    if (state.conflict != null) {
-        item(key = HeaderMessage.Conflict) {
-            ConflictCard(actions.onDismissConflict, Modifier.animateItem().padding(horizontal = 16.dp, vertical = 8.dp))
+    item(key = HeaderMessage.Sync) {
+        syncMessage(state, rememberSyncAttention(state))?.let {
+            SyncMessageCard(it, actions, Modifier.animateItem().padding(horizontal = 16.dp, vertical = 8.dp))
         }
     }
     state.notice?.let { notice ->

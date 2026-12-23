@@ -451,4 +451,8 @@
     <string name="active_hours">Active hours</string>
     <string name="full_day">Full day</string>
     <string name="daily_trend_description">%1$s · %2$s</string>
+    <string name="last_synced_at">Last synced %1$s</string>
+    <string name="nothing_waiting_to_sync">Nothing waiting to sync</string>
+    <string name="changes_waiting_more_than_a_day">Some changes have waited more than a day to sync.</string>
+    <string name="sync_needs_attention">Sync needs attention</string>
 </resources>

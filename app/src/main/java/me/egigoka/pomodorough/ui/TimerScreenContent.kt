@@ -109,6 +109,9 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -290,6 +293,7 @@ internal data class TimerContentActions(
     val onDismissConflict: () -> Unit,
     val onDismissNotice: () -> Unit,
     val onRetryNotice: (NoticeAction) -> Unit = {},
+    val onSyncNow: () -> Unit = {},
 )
 
 // Null when the notice offers no retry, so the card shows Dismiss only.
@@ -405,12 +409,7 @@ internal fun rememberTimerHeroState(
 
 @Composable
 internal fun TimerScreenMessages(state: AppState, actions: TimerContentActions, modifier: Modifier = Modifier) {
-    if (state.conflict != null) {
-        ConflictCard(
-            actions.onDismissConflict,
-            modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-        )
-    }
+    syncMessage(state, rememberSyncAttention(state))?.let { SyncMessageCard(it, actions, modifier) }
     state.notice?.let { NoticeCard(it, actions.onDismissNotice, modifier.fadeOnChange(it), noticeRetry(state, actions)) }
 }
 
@@ -451,8 +450,7 @@ internal fun AppHeader(
     ) {
         Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 10.dp, bottom = 10.dp)) {
             HeaderTopRow(state, actions)
-            Spacer(Modifier.height(4.dp))
-            HeaderSyncRow(state)
+            HeaderAccountRow(state)
         }
     }
 }
@@ -515,41 +513,20 @@ private fun HeaderTextButton(label: String, onClick: () -> Unit, enabled: Boolea
     }
 }
 
+// DESIGN §4: the header says nothing about sync. The sync status lives in the Sync tab.
 @Composable
-private fun HeaderSyncRow(state: AppState) {
+private fun HeaderAccountRow(state: AppState) {
     val accountLabel = headerAccountLabel(state)
-    Row(Modifier.fadeOnChange(accountLabel), verticalAlignment = Alignment.CenterVertically) {
-        Surface(
-            modifier = Modifier.animateResize().fadeOnChange(state.syncStatus),
-            color = selectionColor(syncColor(state)),
-            contentColor = selectionColor(contentColorForContainer(syncColor(state))),
-            shape = CircleShape,
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // The dot takes the chip's text colour; Ink vanished on the Violet attention chip.
-                Box(Modifier.size(8.dp).background(LocalContentColor.current, CircleShape))
-                Spacer(Modifier.width(7.dp))
-                Text(syncLabel(state), style = MaterialTheme.typography.labelMedium)
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        if (accountLabel.isBlank()) {
-            Spacer(Modifier.weight(1f))
-        } else {
-            Text(
-                text = accountLabel,
-                modifier = Modifier.weight(1f),
-                color = panelInk(),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End,
-            )
-        }
-    }
+    if (accountLabel.isBlank()) return
+    Text(
+        text = accountLabel,
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).fadeOnChange(accountLabel),
+        color = panelInk(),
+        style = MaterialTheme.typography.bodyMedium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.End,
+    )
 }
 
 @Composable
@@ -604,6 +581,22 @@ private fun stationRailItemColors(subdued: Boolean) = NavigationRailItemDefaults
     unselectedTextColor = panelInk(Lavender),
 )
 
+/** True when DESIGN §4 has something for the user to fix; the Sync tab then carries a dot. */
+internal val LocalSyncNeedsAttention = compositionLocalOf { false }
+
+@Composable
+private fun MainTabIcon(tab: MainTab, label: String) {
+    val icon = @Composable { Icon(imageVector = mainTabIcon(tab), contentDescription = label) }
+    if (tab != MainTab.Network || !LocalSyncNeedsAttention.current) return icon()
+    val attention = stringResource(R.string.sync_needs_attention)
+    BadgedBox(
+        badge = { Badge(Modifier.semantics { contentDescription = attention }) },
+        modifier = Modifier.testTag(SyncAttentionBadgeTag),
+    ) { icon() }
+}
+
+internal const val SyncAttentionBadgeTag = "syncAttentionBadge"
+
 @Composable
 internal fun MainNavigationRail(
     active: MainTab,
@@ -623,12 +616,7 @@ internal fun MainNavigationRail(
                     selected = tab == active,
                     onClick = { onSelect(tab) },
                     colors = stationRailItemColors(subdued),
-                    icon = {
-                        Icon(
-                            imageVector = mainTabIcon(tab),
-                            contentDescription = label,
-                        )
-                    },
+                    icon = { MainTabIcon(tab, label) },
                     label = navLabel(label, fontScale),
                 )
             }
@@ -650,12 +638,7 @@ internal fun MainNavigationBar(
                 selected = tab == active,
                 onClick = { onSelect(tab) },
                 colors = stationBarItemColors(subdued),
-                icon = {
-                    Icon(
-                        imageVector = mainTabIcon(tab),
-                        contentDescription = label,
-                    )
-                },
+                icon = { MainTabIcon(tab, label) },
                 label = navLabel(label, fontScale),
             )
         }

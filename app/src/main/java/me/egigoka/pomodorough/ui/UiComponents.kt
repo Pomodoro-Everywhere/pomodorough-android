@@ -438,28 +438,6 @@ internal const val ControlOutlineAlpha = 0.7f
 // and Cloud on Ink 6.18:1.
 internal const val DisabledControlAlpha = 0.6f
 
-// AND-04: the chip colour follows the same route and account branches as syncLabel, so a
-// calm label such as "On device" never sits on the attention colour of a stale sync status.
-@Composable
-internal fun syncColor(state: AppState): Color =
-    if (syncNeedsAttention(state)) MaterialTheme.colorScheme.tertiaryContainer else Lavender
-
-internal fun syncNeedsAttention(state: AppState): Boolean = when (state.network.mode) {
-    ReplicationMode.OFFLINE -> false
-    ReplicationMode.IROH -> roomNeedsAttention(state.network.status)
-    ReplicationMode.CENTRALIZED -> cloudNeedsAttention(state)
-}
-
-private fun roomNeedsAttention(status: IrohConnectionStatus): Boolean =
-    status != IrohConnectionStatus.LISTENING && status != IrohConnectionStatus.WAITING_FOR_PEERS
-
-// Signed out, the Cloud route stays on this device and the chip reads "On device".
-private fun cloudNeedsAttention(state: AppState): Boolean = when {
-    state.historyResolution != null || state.completionSyncError -> true
-    state.authStatus == AuthStatus.SignedIn -> state.syncStatus != SyncStatus.Synced && state.syncStatus != SyncStatus.Offline
-    else -> state.authStatus == AuthStatus.Loading || state.authStatus == AuthStatus.SigningIn
-}
-
 internal fun timerOutcomeMessage(status: String?): Int? = when (status) {
     TimerStatus.Completed -> R.string.session_complete
     TimerStatus.Cancelled -> R.string.start_again_when_ready

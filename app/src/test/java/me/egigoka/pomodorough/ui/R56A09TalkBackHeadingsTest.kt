@@ -54,7 +54,8 @@ class R56A09TalkBackHeadingsTest {
         }
         compose.onNodeWithText("pomodorough").assert(isHeading())
         compose.onNodeWithText("Sign in").assert(isHeading().not())
-        compose.onNodeWithText("Saved on this device").assert(isHeading().not())
+        // DESIGN §4: the header no longer shows the sync status at all.
+        compose.onNodeWithText("Saved on this device").assertDoesNotExist()
         assertEquals(listOf("pomodorough"), headingTexts())
     }
 
