@@ -185,6 +185,9 @@ class StartupPhaseTests(StartupTestCase):
         for bad_inputs, reason in (
             (immersive_handoff_input(age_ms=5001, wait_ms=5001), "Unbounded or mismatched"),
             (immersive_handoff_input(age_ms=1125, wait_ms=1126), "Unbounded or mismatched"),
+            (immersive_handoff_input(age_ms=500, wait_ms=500, channel="b2 ImmersiveModeConfirmation (server)"),
+             "Unknown component grammar"),
+            (immersive_handoff_input(age_ms=500, wait_ms=500, monitor="true"), "does not match current HOME"),
             (immersive_handoff_input(channel="b2 ImmersiveModeConfirmation (server)"), "Unbounded or mismatched"),
             (immersive_handoff_input(monitor="true"), "Unbounded or mismatched"),
             (immersive_handoff_input(has_focus="false"), "Unsupported input connection wait event"),
