@@ -85,7 +85,9 @@ class TaskRowLayoutTest {
 
     @Test
     @Config(qualifiers = "en-w840dp-h1280dp-port")
-    fun tabletShowsTheTableWithWholeHeadings() {
+    fun tabletShowsTheTableWithWholeHeadings() = assertTableWithWholeHeadings()
+
+    private fun assertTableWithWholeHeadings() {
         render()
         val heading = compose.onNodeWithText("Finished", useUnmergedTree = true)
         assertFalse("Finished heading cut", heading.isCut())
@@ -95,10 +97,11 @@ class TaskRowLayoutTest {
     }
 
     // AND-29: the task board beside the timer on a 1280x800 tablet is about
-    // 630 dp wide. The title fits the table there, but "Finished" did not.
+    // 630 dp wide. The title fits the table there, but "Finished" did not in the old
+    // monospaced labels. In the system sans face (DESIGN §3) the whole heading fits.
     @Test
     @Config(qualifiers = "en-w630dp-h900dp-port")
-    fun boardBesideTheTimerShowsNoCutHeading() = assertStackedWithoutHeadings()
+    fun boardBesideTheTimerShowsNoCutHeading() = assertTableWithWholeHeadings()
 
     // The title owns the row's first line; the buttons go below it.
     private fun assertStackedWithoutHeadings() {

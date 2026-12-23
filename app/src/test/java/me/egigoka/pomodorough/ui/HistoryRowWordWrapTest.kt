@@ -92,6 +92,8 @@ class HistoryRowWordWrapTest {
     )
 
     private companion object {
-        const val TaskTitle = "Review containerization"
+        // The system sans face (DESIGN §3) fits "containerization" and "internationalization"
+        // beside the duration at 2x; this word is about 256 px there against 239 px of room.
+        const val TaskTitle = "Review electroencephalographic"
     }
 }
