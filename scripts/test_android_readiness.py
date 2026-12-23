@@ -833,14 +833,17 @@ class EventBriefGrammarTests(unittest.TestCase):
         # Chimera broadcast ANRs while window/process dumps stayed healthy.
         receiver = "com.google.android.gms/.chimera.GmsIntentOperationService$PersistentTrustedReceiver"
         for action in ("android.intent.action.DOMAINS_NEED_VERIFICATION", "android.intent.action.SIM_STATE_CHANGED"):
-            payload = f"[0,1428,com.google.android.gms.persistent,-1597325755,Broadcast of Intent {{ act={action} flg=0x10000010 cmp={receiver} (has extras) }}]"
+            payload = f"[0,1428,com.google.android.gms.persistent,-1597325755,Broadcast of Intent {{ act={action} flg=0x10000010 xflg=0x4 cmp={receiver} (has extras) }}]"
             with self.subTest(action=action):
                 READINESS.require_clean_events(PADDED_EVENTS + f"I/am_anr  (  686): {payload}\n")
         for rejected in (
-            f"I/am_crash(  686): [0,1428,com.google.android.gms.persistent,-1597325755,Broadcast of Intent {{ cmp={receiver} }}]\n",
-            f"I/am_anr  (  686): [0,1428,me.egigoka.pomodorough,-1597325755,Broadcast of Intent {{ cmp={receiver} }}]\n",
+            f"I/am_crash(  686): [0,1428,com.google.android.gms.persistent,-1597325755,Broadcast of Intent {{ act=android.intent.action.DOMAINS_NEED_VERIFICATION cmp={receiver} }}]\n",
+            f"I/am_anr  (  686): [0,1428,me.egigoka.pomodorough,-1597325755,Broadcast of Intent {{ act=android.intent.action.DOMAINS_NEED_VERIFICATION cmp={receiver} }}]\n",
             "I/am_anr  (  686): [0,1428,com.google.android.gms.persistent,-1597325755,Input dispatching timed out]\n",
-            f"I/am_anr  (  686): [0,1428,com.google.android.gms,-1597325755,Broadcast of Intent {{ cmp={receiver} }}]\n",
+            f"I/am_anr  (  686): [0,1428,com.google.android.gms,-1597325755,Broadcast of Intent {{ act=android.intent.action.DOMAINS_NEED_VERIFICATION cmp={receiver} }}]\n",
+            f"I/am_anr  (  686): [0,1428,com.google.android.gms.persistent,-1597325755,Broadcast of Intent {{ act=android.intent.action.BOOT_COMPLETED cmp={receiver} }}]\n",
+            f"I/am_anr  (  686): [0,1428,com.google.android.gms.persistent,-1597325755,Broadcast of Intent {{ act=android.intent.action.DOMAINS_NEED_VERIFICATION xcmp={receiver} }}]\n",
+            f"I/am_anr  (  686): [0,1428,com.google.android.gms.persistent,-1597325755,Broadcast of Intent {{ act=android.intent.action.DOMAINS_NEED_VERIFICATION cmp={receiver}Other }}]\n",
         ):
             with self.subTest(rejected=rejected), self.assertRaises(READINESS.HealthFailure):
                 READINESS.require_clean_events(PADDED_EVENTS + rejected)

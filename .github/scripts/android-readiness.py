@@ -792,8 +792,10 @@ def require_process_health(snapshot: str) -> None:
 
 GMS_PERSISTENT_BROADCAST_ANR = re.compile(
     r"\[0,[0-9]+,com\.google\.android\.gms\.persistent,-?[0-9]+,"
-    r"Broadcast of Intent \{ [^\n]*cmp=com\.google\.android\.gms/"
-    r"\.chimera\.GmsIntentOperationService\$PersistentTrustedReceiver[^\n]*\}\]"
+    r"Broadcast of Intent \{ act=android\.intent\.action\.(?:DOMAINS_NEED_VERIFICATION|SIM_STATE_CHANGED) "
+    r"(?:[a-z]+=0x[0-9a-f]+ )*"
+    r"cmp=com\.google\.android\.gms/\.chimera\.GmsIntentOperationService\$PersistentTrustedReceiver"
+    r"(?: \(has extras\))? \}\]"
 )
 
 
