@@ -942,7 +942,7 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
             sky = { TimerDialSky(sky, state.activeCompletionAlertTimerId) },
             ring = { TimerOrbitCanvas(readout.progressState, readout.animationLabel, sky) },
             countdown = { DepartureBoard(readout, safeOrbitSize, sky, stackedInk) },
-            phase = { TimerDialPhase(readout.phase, safeOrbitSize, sky, stackedInk) },
+            phase = { TimerDialPhase(readout.phase, safeOrbitSize, sky, stackedInk, readout.status) },
             statusChip = { TimerDialStatusChip(readout.status, readout.duration, readout.phase, safeOrbitSize, sky, stackedInk) },
             progressBar = { StackedDialProgress(readout.progressState, readout.animationLabel, palette) },
         ),
@@ -1240,16 +1240,25 @@ internal fun TimerDialPhase(
     orbitSize: Dp,
     sky: DialSkyTransition? = null,
     stackedInk: Color? = null,
+    status: String = "",
 ) {
     val safeOrbitSize = orbitSize.coerceAtLeast(0.dp)
-    Text(
-        text = phaseLabel(phase),
+    val ink = stackedInk ?: dialLabelColor(phase)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(safeOrbitSize * 0.015f),
         modifier = Modifier
             .then(if (stackedInk == null) Modifier.dialHalo(phase, sky, safeOrbitSize) else Modifier)
             .padding(horizontal = safeOrbitSize * 0.035f, vertical = safeOrbitSize * 0.01f),
-        color = stackedInk ?: dialLabelColor(phase),
-        style = MaterialTheme.typography.titleLarge,
-    )
+    ) {
+        Text(
+            text = phaseLabel(phase),
+            modifier = Modifier.weight(1f, fill = false),
+            color = ink,
+            style = MaterialTheme.typography.titleLarge,
+        )
+        TimerStatusSymbol(status, ink)
+    }
 }
 
 @Composable
@@ -1271,12 +1280,12 @@ private fun TimerDialStatusChip(
         color = Color.Transparent,
         contentColor = stackedInk ?: dialLabelColor(phase),
     ) {
-        ServiceStatusChip(status, duration)
+        ServiceStatusChip(duration)
     }
 }
 
 @Composable
-private fun TimerStatusSymbol(status: String, color: Color = LocalContentColor.current) {
+private fun TimerStatusSymbol(status: String, color: Color) {
     val tag = when (status) {
         TimerStatus.Running -> "timer_play"
         TimerStatus.Paused -> "timer_pause"
@@ -1301,13 +1310,11 @@ private fun TimerStatusSymbol(status: String, color: Color = LocalContentColor.c
 }
 
 @Composable
-private fun ServiceStatusChip(status: String, duration: Long) {
+private fun ServiceStatusChip(duration: Long) {
     Row(
         modifier = Modifier.padding(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TimerStatusSymbol(status)
-        Text(" · ", style = MaterialTheme.typography.labelMedium)
         Text(
             catalogPluralStringResource(
                 R.plurals.minutes_short,

@@ -71,11 +71,11 @@ class R55AV30CatalogLayoutDirectionTest {
     fun persianIranHistoryDurationReadsDigitsFirst() = assertHistoryDurationReadsLeftToRight()
 
     @Test
-    fun arabicEgyptTimerChipReadsStatusThenMinutes() = assertTimerChipReadsLeftToRight()
+    fun arabicEgyptTimerShowsSymbolAfterPhase() = assertTimerChipReadsLeftToRight()
 
     @Test
     @Config(qualifiers = "fa-rIR-w411dp-h891dp")
-    fun persianIranTimerChipReadsStatusThenMinutes() = assertTimerChipReadsLeftToRight()
+    fun persianIranTimerShowsSymbolAfterPhase() = assertTimerChipReadsLeftToRight()
 
     private fun assertThemeDirection(expected: LayoutDirection) {
         var direction: LayoutDirection? = null
@@ -115,8 +115,8 @@ class R55AV30CatalogLayoutDirectionTest {
         }
         assertReadsLeftToRight("25 min")
         val paused = compose.onNodeWithTag("timer_pause", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        val minutes = compose.onNodeWithText("25 min", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        assertTrue("${locale()} Paused=$paused minutes=$minutes", paused.right <= minutes.left)
+        val phase = compose.onNodeWithText("Focus", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("${locale()} phase=$phase Paused=$paused", phase.right <= paused.left && paused.center.y in phase.top..phase.bottom)
     }
 
     // A Text with no explicit text direction takes the layout direction as its paragraph direction;
