@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.Dispatchers
 import me.egigoka.pomodorough.R
 import me.egigoka.pomodorough.data.AppState
 import me.egigoka.pomodorough.data.CoreThreadWorkspace
@@ -47,7 +48,9 @@ class R55AV16StartupLoadingScreenTest {
         workspace.blockNext("projection.apply.v2")
         PomodoroughViewModel(repository)
         compose.setContent {
-            val state by repository.state.collectAsState()
+            // createComposeRule() defaults to UnconfinedTestDispatcher; collect on Dispatchers.Main
+            // so StateFlow emissions from Dispatchers.IO never drive ViewRootImpl off the main thread.
+            val state by repository.state.collectAsState(context = Dispatchers.Main)
             Screen(state)
         }
 

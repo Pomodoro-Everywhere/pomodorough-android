@@ -35,6 +35,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.tryPerformAccessibilityChecks
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.test.espresso.Espresso
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.apps.common.testing.accessibility.framework.AccessibilityCheckResultUtils
 import com.google.android.apps.common.testing.accessibility.framework.checks.TouchTargetSizeCheck
@@ -378,6 +379,9 @@ class PomodoroughRtlAccessibilityTest {
             val semantics = field.fetchSemanticsNode().config
             assertEquals(value, semantics[SemanticsProperties.EditableText].text)
             assertTrue(semantics.contains(SemanticsActions.SetText))
+            // Dismiss the IME before inspecting the platform tree so adjustPan does not clip lower cards.
+            Espresso.closeSoftKeyboard()
+            field.performScrollTo().assertIsDisplayed()
             assertPlatformAccessibility()
             assertAccessibleEditableValue(composeRule, context.getString(label), value)
         }
