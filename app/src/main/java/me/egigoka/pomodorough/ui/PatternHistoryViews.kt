@@ -94,7 +94,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -370,7 +369,7 @@ internal fun PhaseDurationControls(
             .widthIn(min = 48.dp)
             .padding(horizontal = 8.dp),
         color = if (selected) selectedTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = Signage,
         fontWeight = FontWeight.Black,
         fontSize = 22.sp,
         textAlign = TextAlign.Center,
@@ -524,7 +523,7 @@ internal fun HistoryTitle(count: Int, @StringRes runLogLabel: Int, modifier: Mod
                 count.toString().padStart(2, '0'),
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
                     .clearAndSetSemantics { contentDescription = countDescription },
-                fontFamily = FontFamily.Monospace,
+                fontFamily = Signage,
                 fontWeight = FontWeight.Black,
             )
         }

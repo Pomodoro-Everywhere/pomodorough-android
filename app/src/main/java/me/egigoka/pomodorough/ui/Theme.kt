@@ -16,31 +16,29 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.DeviceFontFamilyName
-import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-internal val PaleSky = Color(0xFFD7EFFF)
-val Ink = Color(0xFF111923)
-val Violet = Color(0xFF142C5C)
-val Butter = Color(0xFFF5D05B)
-val Lavender = Color(0xFF8FA8B8)
-val Cloud = Color(0xFFE8F0F1)
-val Danger = Color(0xFFFF604F)
+// DESIGN §3: the app colours are the brand section of the shared dial spec.
+internal val PaleSky = DialSpec.brandSky
+val Ink = DialSpec.brandTrack
+val Violet = DialSpec.brandPlatform
+val Butter = DialSpec.brandTicket
+val Lavender = DialSpec.brandSteel
+val Cloud = DialSpec.brandPorcelain
+val Danger = DialSpec.brandSignal
+// Not brand colours. The dark red lamp and break accent need 3:1 on Lavender, which
+// brandSignalDeep (2.2:1) does not reach. Destructive labels need 4.5:1 on Lavender,
+// PaleSky and surfaceContainerHigh; brandDanger gives 2.09:1, 4.37:1 and 4.12:1.
 val DangerAccent = Color(0xFF8F2424)
 val DangerText = Color(0xFF681515)
 
-// Railway signage face. Android ships Roboto Condensed as the
-// "sans-serif-condensed" system family, so headings get the narrow
-// station-board look without bundled font assets. A device without
-// the family falls through to the default sans face.
-internal val Signage = FontFamily(
-    Font(DeviceFontFamilyName("sans-serif-condensed"), weight = FontWeight.Normal),
-    Font(DeviceFontFamilyName("sans-serif-condensed"), weight = FontWeight.Bold),
-)
+// DESIGN §3 asks for the web app's rounded system face. Android ships no rounded
+// system family, so headings and readouts use the system sans (Roboto), whose
+// figures are tabular by default.
+internal val Signage = FontFamily.SansSerif
 
 internal val LocalPomodoroughDarkTheme = staticCompositionLocalOf { false }
 
@@ -73,8 +71,8 @@ private val lightColors = lightColorScheme(
     onSurfaceVariant = Ink,
     // AND-12: dialogs, menus and switch tracks paint the surface container roles. Left unset
     // they fall back to the Material baseline purple-greys, so they step from Cloud instead.
-    surfaceContainerLowest = Color(0xFFF6FAFA),
-    surfaceContainerLow = Color(0xFFEFF5F6),
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFFBFCF8),
     surfaceContainer = Cloud,
     surfaceContainerHigh = Color(0xFFDCE7E9),
     surfaceContainerHighest = Color(0xFFD0DEE1),
@@ -135,28 +133,28 @@ private val darkColors = darkColorScheme(
 private val typography = Typography(
     displayLarge = TextStyle(
         fontFamily = Signage,
-        fontWeight = FontWeight.Black,
+        fontWeight = FontWeight.Bold,
         fontSize = 58.sp,
         lineHeight = 56.sp,
-        letterSpacing = (-2.2).sp,
+        letterSpacing = (-1.2).sp,
     ),
     headlineLarge = TextStyle(
         fontFamily = Signage,
-        fontWeight = FontWeight.Black,
+        fontWeight = FontWeight.Bold,
         fontSize = 40.sp,
         lineHeight = 40.sp,
-        letterSpacing = (-1.2).sp,
+        letterSpacing = (-0.4).sp,
     ),
     headlineMedium = TextStyle(
         fontFamily = Signage,
-        fontWeight = FontWeight.ExtraBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 28.sp,
         lineHeight = 30.sp,
-        letterSpacing = (-0.5).sp,
+        letterSpacing = (-0.3).sp,
     ),
     titleLarge = TextStyle(
         fontFamily = Signage,
-        fontWeight = FontWeight.ExtraBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 22.sp,
         lineHeight = 26.sp,
     ),
@@ -177,10 +175,10 @@ private val typography = Typography(
         letterSpacing = 0.2.sp,
     ),
     labelMedium = TextStyle(
-        fontFamily = FontFamily.Monospace,
+        fontFamily = Signage,
         fontWeight = FontWeight.Bold,
         fontSize = 12.sp,
-        letterSpacing = 0.8.sp,
+        letterSpacing = 0.4.sp,
     ),
 )
 

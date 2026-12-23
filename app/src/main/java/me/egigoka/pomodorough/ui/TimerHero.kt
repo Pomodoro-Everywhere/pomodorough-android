@@ -101,7 +101,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -689,7 +688,7 @@ private fun LandscapeReadoutTime(
         modifier = modifier.fillMaxWidth().digitTransition(seconds, paused)
             .shrinkIntoHeight(minScale = captionSize.value / fontSize.value),
         color = textColor,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = Signage,
         fontWeight = FontWeight.Black,
         fontSize = fontSize,
         letterSpacing = landscapeReadoutLetterSpacing(LocalConfiguration.current.fontScale),
@@ -1022,7 +1021,7 @@ private fun DepartureBoard(
             .digitTransition(readout.seconds, readout.paused)
             .padding(horizontal = safeOrbitSize * 0.035f, vertical = safeOrbitSize * 0.01f),
         color = digits,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = Signage,
         fontWeight = FontWeight.Black,
         fontSize = orbitTimeFontSize(safeOrbitSize, fontScale) *
             if (LocalTimerImmersive.current && fontScale <= 1f) 1.08f else 1f,
