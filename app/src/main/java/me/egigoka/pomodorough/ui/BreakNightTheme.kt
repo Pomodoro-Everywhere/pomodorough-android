@@ -15,6 +15,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
@@ -120,7 +121,7 @@ private fun rememberHighContrast(): Boolean {
     val context = LocalContext.current
     val manager = remember(context) { context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager }
         ?: return false
-    val level = remember(manager) { mutableStateOf(manager.contrast) }
+    val level = remember(manager) { mutableFloatStateOf(manager.contrast) }
     DisposableEffect(manager) {
         val listener = UiModeManager.ContrastChangeListener { level.value = it }
         manager.addContrastChangeListener(context.mainExecutor, listener)

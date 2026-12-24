@@ -12,7 +12,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -66,7 +66,7 @@ internal fun changesWaiting(oldestPendingAtMs: Long?, nowMs: Long): Boolean =
 @Composable
 internal fun rememberSyncAttention(state: AppState): SyncAttention? {
     val oldest = state.oldestPendingAtMs
-    var now by remember(oldest) { mutableStateOf(System.currentTimeMillis()) }
+    var now by remember(oldest) { mutableLongStateOf(System.currentTimeMillis()) }
     if (oldest != null && !changesWaiting(oldest, now)) {
         LaunchedEffect(oldest) {
             delay(oldest + ChangesWaitingLimitMs - now + 1)
