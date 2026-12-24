@@ -321,7 +321,7 @@ internal fun primaryTimerButtonColors(): ButtonColors = ButtonDefaults.buttonCol
 )
 
 @Composable
-private fun timerToggleLabel(status: String, selectedPhase: String): String = when (status) {
+internal fun timerToggleLabel(status: String, selectedPhase: String): String = when (status) {
     TimerStatus.Running -> stringResource(R.string.pause)
     TimerStatus.Paused -> stringResource(R.string.resume)
     else -> stringResource(R.string.start_phase, phaseLabel(selectedPhase).lowercase())

@@ -462,4 +462,13 @@
     <string name="break_idea_stand">Stand up. Stretch.</string>
     <string name="break_idea_drink">Drink some water.</string>
     <string name="break_idea_look_far">Look at something far away.</string>
+    <string name="device_role_title">This device is</string>
+    <string name="device_role_full">Everything</string>
+    <string name="device_role_dial">A clock</string>
+    <string name="device_role_remote">A remote</string>
+    <string name="device_role_hint">Only this device changes. Alarms stay the same.</string>
+    <string name="show_as_clock">Show as clock</string>
+    <string name="remote_next">Next</string>
+    <string name="remote_stop">Stop</string>
+    <string name="clock_controls_hint">Tap to show controls</string>
 </resources>

@@ -123,7 +123,9 @@ internal fun TimerScreen(state: AppState, actions: TimerScreenActions) {
             LocalApplyPreset provides actions.onApplyPreset,
             LocalSyncNeedsAttention provides (rememberSyncAttention(state) != null),
         ) {
-            TimerScreenLayout(state, choices, ui, mutationsEnabled, recentHistory)
+            DeviceRoleScreen(state, timerContentActions(actions, ui.dialogs).hero, mutationsEnabled, preferences) {
+                TimerScreenLayout(state, choices, ui, mutationsEnabled, recentHistory)
+            }
         }
         TimerScreenDialogs(state, actions, ui)
     }
@@ -406,7 +408,7 @@ internal data class FoldWindowState(
 )
 
 @Composable
-private fun rememberFoldWindowState(): FoldWindowState {
+internal fun rememberFoldWindowState(): FoldWindowState {
     val context = LocalContext.current
     var foldState by remember { mutableStateOf(FoldWindowState()) }
     LaunchedEffect(context) {

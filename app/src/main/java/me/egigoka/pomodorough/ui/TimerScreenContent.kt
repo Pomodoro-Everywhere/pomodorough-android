@@ -466,7 +466,12 @@ private fun HeaderTopRow(state: AppState, actions: AppHeaderActions) {
     if (LocalConfiguration.current.fontScale >= 1.3f) {
         Column(Modifier.fillMaxWidth()) {
             BrandMark(compact = true, labelMaxLines = 1)
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ShowAsClockButton()
                 HeaderAuthAction(state, actions)
             }
         }
@@ -477,9 +482,17 @@ private fun HeaderTopRow(state: AppState, actions: AppHeaderActions) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BrandMark(compact = true, modifier = Modifier.weight(1f), labelMaxLines = 1)
+            ShowAsClockButton()
             HeaderAuthAction(state, actions)
         }
     }
+}
+
+/** DESIGN §6: the offer is a top-bar button, shown only while another device's timer runs. */
+@Composable
+private fun ShowAsClockButton() {
+    val show = LocalShowAsClock.current ?: return
+    HeaderTextButton(stringResource(R.string.show_as_clock), show, enabled = true)
 }
 
 @Composable
