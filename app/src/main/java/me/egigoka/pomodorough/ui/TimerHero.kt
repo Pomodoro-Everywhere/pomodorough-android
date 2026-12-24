@@ -230,6 +230,8 @@ internal data class TimerHeroActions(
     val onSelectTask: (String?) -> Unit,
     val onSelectPhase: (String) -> Unit = {},
     val onAddTask: AddTimerTask? = null,
+    val onContinueFocus: (String?) -> Unit = {},
+    val onStopForNow: () -> Unit = {},
 )
 
 internal data class TimerControlState(
@@ -261,6 +263,7 @@ private fun PortraitTimerHero(
     Column(Modifier.animateResize().padding(PortraitHeroPadding)) {
         TimerOrbit(state, palette, orbitMaxSize)
         TimerEndHint(state, textColor)
+        BreakSuggestionText(state.timer, textColor, Modifier.padding(vertical = 8.dp))
         if (LocalTimerImmersive.current) {
             RunningTaskTitle(state.taskSelectorState, textColor)
         }
@@ -268,13 +271,20 @@ private fun PortraitTimerHero(
         // The controls come straight after the countdown, so Start, Pause or
         // Resume is on screen together with it before any scrolling. Progress,
         // the task selector and session outcome scroll below them.
-        PrimaryTimerButton(state, actions.onToggleTimer)
+        if (breakJustEnded(state.timer)) {
+            BackToItQuestion(state, actions, palette.onContainer)
+        } else {
+            PrimaryTimerButton(state, actions.onToggleTimer)
+        }
         Spacer(Modifier.height(6.dp))
         PortraitTimerActions(state, actions, palette)
         Spacer(Modifier.height(6.dp))
         LongBreakProgress(state.longBreakProgress, textColor, state.firework)
         Spacer(Modifier.height(6.dp))
-        if (!LocalTimerImmersive.current) TaskSelector(state.taskSelectorState, actions.onSelectTask, actions.onAddTask)
+        // DESIGN §5: a break asks for no work; "Switch task" returns when it ends.
+        if (!LocalTimerImmersive.current && !activeBreak(state.timer)) {
+            TaskSelector(state.taskSelectorState, actions.onSelectTask, actions.onAddTask)
+        }
         if (timerOutcomeMessage(state.timer?.status) != null) {
             Spacer(Modifier.height(8.dp))
             TimerOutcome(state.timer?.status, textColor)
@@ -345,7 +355,7 @@ internal fun PortraitTimerActions(state: TimerHeroState, actions: TimerHeroActio
         }
     } else if (controls.hasActiveCompletionAlert) {
         PortraitStopSoundAction(actions.onStopSound, state.ready, palette)
-    } else {
+    } else if (!breakJustEnded(state.timer)) {
         PortraitSkipAction(state, actions.onSelectPhase, palette)
     }
 }
@@ -444,8 +454,11 @@ internal fun LandscapeTimerHero(
                 controls = { LandscapeTimerActions(state, actions, spacing) },
             )
             TimerEndHint(state, panelInk(Cloud))
+            BreakSuggestionText(state.timer, panelInk(Cloud))
             LandscapeLongBreakProgress(state)
-            LandscapeTaskSelector(state.taskSelectorState, spacing, actions.onSelectTask, actions.onAddTask)
+            if (!activeBreak(state.timer)) {
+                LandscapeTaskSelector(state.taskSelectorState, spacing, actions.onSelectTask, actions.onAddTask)
+            }
         }
     }
 }
@@ -511,7 +524,11 @@ internal fun LandscapeTimerActions(state: TimerHeroState, actions: TimerHeroActi
         horizontalArrangement = Arrangement.spacedBy(spacing.gap),
         verticalArrangement = Arrangement.spacedBy(spacing.gap),
     ) {
-        LandscapePrimaryTimerAction(state, actions.onToggleTimer, controls.status)
+        if (breakJustEnded(state.timer)) {
+            BackToItQuestion(state, actions, panelInk(Cloud), BackToItSurface.InkPanel)
+        } else {
+            LandscapePrimaryTimerAction(state, actions.onToggleTimer, controls.status)
+        }
         if (controls.active && LocalTimerImmersive.current) {
             RevealControls(panelInk(Cloud))
         } else if (controls.active) {
@@ -520,7 +537,7 @@ internal fun LandscapeTimerActions(state: TimerHeroState, actions: TimerHeroActi
             if (state.timer?.phase == TimerPhase.Focus) FinishExplanation(panelInk(Cloud))
         } else if (controls.hasActiveCompletionAlert) {
             LandscapeStopSoundAction(actions.onStopSound, state.ready)
-        } else {
+        } else if (!breakJustEnded(state.timer)) {
             LandscapeSkipAction(state, actions.onSelectPhase)
         }
     }

@@ -55,6 +55,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -716,6 +717,8 @@ private fun timerContentActions(actions: TimerScreenActions, dialogs: TimerDialo
         onSelectTask = actions.onSelectTask,
         onAddTask = actions.onAddTask,
         onSelectPhase = actions.onSelectPhase,
+        onContinueFocus = { taskId -> actions.taskEditing.onRepeatFocus?.invoke(taskId) },
+        onStopForNow = actions.onClearTimer,
     ),
     onDismissConflict = actions.onDismissConflict,
     onDismissNotice = actions.onDismissNotice,
@@ -794,7 +797,8 @@ private fun SecondaryTabList(
             ) {
                 LazyColumn(
                     state = navigation.listState(),
-                    modifier = Modifier.widthIn(max = SecondaryTabMaxWidth).fillMaxSize(),
+                    modifier = Modifier.widthIn(max = SecondaryTabMaxWidth).fillMaxSize()
+                        .alpha(if (hushedDuringBreak(activeTab)) breakHushAlpha() else 1f),
                     contentPadding = PaddingValues(bottom = tabListBottomPadding(ui)),
                 ) {
                     secondaryHeader(state, contentActions)

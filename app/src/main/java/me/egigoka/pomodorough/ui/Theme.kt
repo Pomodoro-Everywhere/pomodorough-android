@@ -15,11 +15,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import me.egigoka.pomodorough.data.CanonicalTimer
 
 // DESIGN §3: the app colours are the brand section of the shared dial spec.
 internal val PaleSky = DialSpec.brandSky
@@ -42,13 +44,18 @@ internal val Signage = FontFamily.SansSerif
 
 internal val LocalPomodoroughDarkTheme = staticCompositionLocalOf { false }
 
+// DESIGN §5: during a break the panels blend toward the break sky with the page.
 @Composable
-internal fun panelSurface(dark: Color = Ink): Color =
-    if (LocalPomodoroughDarkTheme.current) dark else PaleSky
+internal fun panelSurface(dark: Color = Ink): Color {
+    val night = LocalBreakNight.current ?: return if (LocalPomodoroughDarkTheme.current) dark else PaleSky
+    return lerp(if (night.dayDark) dark else PaleSky, night.surface, night.progress)
+}
 
 @Composable
-internal fun panelInk(dark: Color = Color.White): Color =
-    if (LocalPomodoroughDarkTheme.current) dark else Violet
+internal fun panelInk(dark: Color = Color.White): Color {
+    val night = LocalBreakNight.current ?: return if (LocalPomodoroughDarkTheme.current) dark else Violet
+    return if (night.dark) night.text else if (night.dayDark) dark else Violet
+}
 
 private val lightColors = lightColorScheme(
     primary = Violet,
@@ -89,7 +96,7 @@ private val lightColors = lightColorScheme(
     inversePrimary = Butter,
 )
 
-private val darkColors = darkColorScheme(
+internal val DarkColors = darkColorScheme(
     // Dark primary is a light blue, so content on it is Ink (9.0:1).
     // White on it is 2.0:1.
     primary = Color(0xFF9CB8FF),
@@ -196,17 +203,18 @@ private val shapes = Shapes(
 @Composable
 fun PomodoroughTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    breakTimer: CanonicalTimer? = null,
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(LocalPomodoroughDarkTheme provides darkTheme) {
         CatalogLayoutDirection {
             MaterialExpressiveTheme(
-                colorScheme = if (darkTheme) darkColors else lightColors,
+                colorScheme = if (darkTheme) DarkColors else lightColors,
                 // Styles carry no colour: text takes the content colour of the
                 // surface it sits on, so one typography serves both themes.
                 typography = typography,
                 shapes = shapes,
-                content = content,
+                content = { BreakNightTheme(breakTimer, content) },
             )
         }
     }

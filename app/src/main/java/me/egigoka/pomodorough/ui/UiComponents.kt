@@ -317,6 +317,7 @@ internal fun linearChannel(value: Float): Double {
 
 @Composable
 internal fun contentColorForContainer(container: Color): Color = when (container) {
+    LocalBreakNight.current?.surface -> LocalBreakNight.current?.text ?: Cloud
     Lavender -> textColorOnLavender()
     PaleSky -> Violet
     Violet -> darkModeTextColor(Cloud)
@@ -331,8 +332,17 @@ internal data class PhasePalette(
 
 @Composable
 internal fun phasePalette(phase: String): PhasePalette = when (phase) {
-    TimerPhase.ShortBreak, TimerPhase.LongBreak -> PhasePalette(container = Lavender, accent = DangerAccent)
+    TimerPhase.ShortBreak, TimerPhase.LongBreak -> breakPalette()
     else -> focusPalette()
+}
+
+// DESIGN §5: at night the break card takes the break sky's surface; in high
+// contrast, where no night falls, it keeps Lavender.
+@Composable
+private fun breakPalette(): PhasePalette {
+    val night = LocalBreakNight.current?.takeIf { it.dark }
+        ?: return PhasePalette(container = Lavender, accent = DangerAccent)
+    return PhasePalette(container = night.surface, accent = DialSpec.brandSignal, onContainer = night.text)
 }
 
 @Composable

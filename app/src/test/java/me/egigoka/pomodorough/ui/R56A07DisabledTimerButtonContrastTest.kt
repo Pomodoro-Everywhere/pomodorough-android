@@ -302,7 +302,9 @@ class R56A07DisabledTimerButtonContrastTest {
         ;
 
         fun filledLabels(phase: String): List<String> = when (this) {
-            Idle, Finished -> listOf("Start ${phaseLabelText(phase)}")
+            Idle -> listOf("Start ${phaseLabelText(phase)}")
+            // DESIGN §5: an ended break asks "Back to it?" and offers to continue the task.
+            Finished -> listOf(if (phase == TimerPhase.Focus) "Start focus" else "Continue ${FocusedTask.title}")
             Running -> listOf("Pause", "Finish")
             Paused -> listOf("Resume", "Finish")
         }

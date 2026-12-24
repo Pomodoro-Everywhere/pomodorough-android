@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.IntRect
@@ -166,7 +167,7 @@ class R55AV07AV08TimerControlContrastTest {
         compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
 
     private fun renderedFrame(): Bitmap {
-        val view = (button(FocusTaskLabel).root as ViewRootForTest).view
+        val view = (compose.onRoot().fetchSemanticsNode().root as ViewRootForTest).view
         val frame = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         compose.runOnUiThread { view.draw(Canvas(frame)) }
         return frame
@@ -232,16 +233,24 @@ class R55AV07AV08TimerControlContrastTest {
     }
 
     // Each timer state with the outlined controls it shows. The task selector
-    // shows in every state; its title sits in the button next to its label.
+    // shows outside breaks; its title sits in the button next to its label.
+    // DESIGN §5: a running break hides it, and an ended break offers "Switch task".
     private enum class HeroCase(val status: String?) {
         Idle(null),
         Running(TimerStatus.Running),
         Finished(TimerStatus.Completed),
         ;
 
-        fun outlined(phase: String): List<String> = listOf(actionLabel(phase), FocusTaskLabel)
+        fun outlined(phase: String): List<String> = listOf(actionLabel(phase)) + taskControl(phase)
 
-        fun labels(phase: String): List<String> = listOf(actionLabel(phase), FocusTaskLabel, FocusedTask.title)
+        fun labels(phase: String): List<String> =
+            outlined(phase) + listOfNotNull(FocusedTask.title.takeIf { FocusTaskLabel in outlined(phase) })
+
+        private fun taskControl(phase: String): List<String> = when {
+            phase == TimerPhase.Focus || this == Idle -> listOf(FocusTaskLabel)
+            this == Running -> emptyList()
+            else -> listOf(SwitchTaskLabel)
+        }
 
         fun labelsIn(button: String): List<String> =
             if (button == FocusTaskLabel) listOf(FocusTaskLabel, FocusedTask.title) else listOf(button)
@@ -264,6 +273,7 @@ class R55AV07AV08TimerControlContrastTest {
         // A running timer anchored in the future has no elapsed time, so the frame does not depend on the clock.
         const val FutureAnchor = "2999-01-01T00:00:00Z"
         const val FocusTaskLabel = "FOCUS TASK"
+        const val SwitchTaskLabel = "Switch task"
         val FocusedTask = FocusTask("r55-av07-task", "Write report")
         val Phases = listOf(TimerPhase.Focus, TimerPhase.ShortBreak, TimerPhase.LongBreak)
         val PortraitWidth = 400.dp
