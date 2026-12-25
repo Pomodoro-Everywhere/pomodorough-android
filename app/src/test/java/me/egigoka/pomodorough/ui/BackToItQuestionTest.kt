@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import me.egigoka.pomodorough.data.CanonicalTimer
 import me.egigoka.pomodorough.data.FocusTask
 import me.egigoka.pomodorough.data.TimerPhase
@@ -87,8 +88,28 @@ class BackToItQuestionTest {
         assertEquals(emptyList<String>(), calls)
     }
 
-    private fun show(timer: CanonicalTimer, selectedTaskId: String?, next: String = TimerPhase.Focus) {
-        val state = TimerHeroState(
+    @Test
+    fun expandedTimerPaneShowsBreakSuggestionAndBackToItQuestion() {
+        val running = timer(TimerPhase.ShortBreak, TimerStatus.Running, id = "a")
+        val runningState = heroState(running, selectedTaskId = "write")
+        val ended = timer(TimerPhase.ShortBreak, TimerStatus.Completed)
+        val endedState = heroState(ended, selectedTaskId = "write")
+        var current = androidx.compose.runtime.mutableStateOf(runningState)
+        compose.setContent {
+            PomodoroughTheme(darkTheme = false, breakTimer = current.value.timer) {
+                TimerPaneHero(current.value, actions, viewportHeight = 700.dp)
+            }
+        }
+        compose.onNodeWithTag(BreakSuggestionTag).assertExists()
+        compose.onNodeWithText("Drink some water.").assertExists()
+        compose.runOnIdle { current.value = endedState }
+        compose.onNodeWithTag(BackToItTag).assertExists()
+        compose.onNodeWithText("Continue Write report").performClick()
+        assertEquals(listOf("continue:write"), calls)
+    }
+
+    private fun heroState(timer: CanonicalTimer, selectedTaskId: String?, next: String = TimerPhase.Focus) =
+        TimerHeroState(
             timer = timer,
             activeCompletionAlertTimerId = null,
             settings = TimerSettings(selectedPhase = next),
@@ -98,6 +119,9 @@ class BackToItQuestionTest {
             selectedTaskId = selectedTaskId,
             mutationsEnabled = true,
         )
+
+    private fun show(timer: CanonicalTimer, selectedTaskId: String?, next: String = TimerPhase.Focus) {
+        val state = heroState(timer, selectedTaskId, next)
         compose.setContent { PomodoroughTheme(darkTheme = false, breakTimer = timer) { TimerHero(state, actions) } }
     }
 

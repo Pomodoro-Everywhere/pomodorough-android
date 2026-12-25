@@ -86,7 +86,12 @@ private fun TimerPaneControls(state: TimerHeroState, actions: TimerHeroActions, 
     Column {
         Spacer(Modifier.height(6.dp))
         TimerEndHint(state, card.textColor)
-        PrimaryTimerButton(state, actions.onToggleTimer)
+        BreakSuggestionText(state.timer, card.textColor, Modifier.padding(vertical = 8.dp))
+        if (breakJustEnded(state.timer)) {
+            BackToItQuestion(state, actions, card.palette.onContainer)
+        } else {
+            PrimaryTimerButton(state, actions.onToggleTimer)
+        }
         Spacer(Modifier.height(6.dp))
         PortraitTimerActions(state, actions, card.palette)
         Spacer(Modifier.height(6.dp))
