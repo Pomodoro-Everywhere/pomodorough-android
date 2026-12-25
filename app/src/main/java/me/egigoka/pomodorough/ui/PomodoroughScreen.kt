@@ -110,6 +110,8 @@ import me.egigoka.pomodorough.data.BootstrapStrategy
 import me.egigoka.pomodorough.data.CanonicalTimer
 import me.egigoka.pomodorough.data.FocusTask
 import me.egigoka.pomodorough.data.HistoryItem
+import me.egigoka.pomodorough.data.LandscapeResult
+import me.egigoka.pomodorough.data.LandscapeSpan
 import me.egigoka.pomodorough.data.ResolutionRecovery
 import me.egigoka.pomodorough.data.StartParseResult
 import me.egigoka.pomodorough.data.TaskDailySummary
@@ -146,6 +148,7 @@ fun PomodoroughScreen(
     onSubmitStartText: (String) -> Unit = {},
     onPlanTaskForToday: (String, String, String?) -> Unit = { _, _, _ -> },
     onUnplanTask: (String) -> Unit = {}, onSetTaskEstimate: (String, Int?) -> Unit = { _, _ -> },
+    onComputeLandscape: (List<LandscapeSpan>, List<HistoryItem>) -> LandscapeResult? = { _, _ -> null },
     launchDestination: AppDestinationRoute? = null, onConsumeLaunchDestination: () -> Unit = {},
 ) {
     Surface(
@@ -164,7 +167,7 @@ fun PomodoroughScreen(
             onLeaveIrohRoom, onRefreshIrohInvite, onSyncIrohNow, onConfirmIrohIdentityRecovery, onShareIrohInvite,
             onDeleteAccount, onOpenPrivacy, joinInviteDraft, onJoinInviteChange, taskEditing, joinInviteFailed,
             onApplyPreset, onClearTimer, onParseStartText, onSubmitStartText, onPlanTaskForToday, onUnplanTask,
-            onSetTaskEstimate,
+            onSetTaskEstimate, onComputeLandscape,
         )
         TimerScreen(state, actions, launchDestination, onConsumeLaunchDestination)
     }
@@ -224,4 +227,5 @@ internal data class TimerScreenActions(
     val onPlanTaskForToday: (String, String, String?) -> Unit = { _, _, _ -> },
     val onUnplanTask: (String) -> Unit = {},
     val onSetTaskEstimate: (String, Int?) -> Unit = { _, _ -> },
+    val onComputeLandscape: (List<LandscapeSpan>, List<HistoryItem>) -> LandscapeResult? = { _, _ -> null },
 )

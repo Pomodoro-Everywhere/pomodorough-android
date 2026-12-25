@@ -197,13 +197,21 @@ private fun TodayPhoneContent(
     val dialSize = todayPhoneDialDiameter(viewportWidth, viewportHeight)
     val hushAlpha = breakHushAlpha()
     val pad = Modifier.padding(horizontal = 16.dp)
+    val dayLandscape = remember(data.dayKey, state.history) {
+        val spans = me.egigoka.pomodorough.data.buildLandscapeSpans(
+            me.egigoka.pomodorough.data.LandscapeRange.Day, data.dayKey.day, data.dayKey.zone,
+        )
+        actions.onComputeLandscape(spans, state.history)
+    }
     LazyColumn(
         state = ui.todayListState,
         modifier = Modifier.fillMaxSize().testTag(TodayPhoneLayoutTag),
         contentPadding = PaddingValues(bottom = tabListBottomPadding(ui)),
     ) {
         item(key = "top_bar") { TodayTopBar(data.dayKey, onOpenSettings) }
-        item(key = "mountains_strip") { TodayMountainsStrip(onOpenMountains, pad.padding(bottom = 8.dp)) }
+        item(key = "mountains_strip") {
+            TodayMountainsStrip(dayLandscape, onOpenMountains, pad.padding(bottom = 8.dp), showNowMark = true)
+        }
         todayMessages(state, contentActions)
         finishedSessionsSection(
             data.finishedToday, data.knownTaskTitles, data.dayKey.zone,
@@ -228,9 +236,20 @@ private fun TodayWideContent(
 ) {
     val dialSize = todayWideDialDiameter(viewportWidth * 0.45f, viewportHeight)
     val hushAlpha = breakHushAlpha()
+    val dayLandscape = remember(data.dayKey, state.history) {
+        val spans = me.egigoka.pomodorough.data.buildLandscapeSpans(
+            me.egigoka.pomodorough.data.LandscapeRange.Day, data.dayKey.day, data.dayKey.zone,
+        )
+        actions.onComputeLandscape(spans, state.history)
+    }
     Column(Modifier.fillMaxSize().testTag(TodayWideLayoutTag)) {
         TodayTopBar(data.dayKey, onOpenSettings)
-        TodayMountainsStrip(onOpenMountains, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), showNowMark = true)
+        TodayMountainsStrip(
+            dayLandscape,
+            onOpenMountains,
+            Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            showNowMark = true,
+        )
         Row(
             modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(20.dp),

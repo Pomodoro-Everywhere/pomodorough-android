@@ -259,6 +259,7 @@ class TimerRepository(
     private val coreSkipDestination by lazy { CoreSkipDestinationDispatcher(coreDispatch) }
     private val coreBreakLength by lazy { CoreBreakLengthDispatcher(coreDispatch) }
     private val coreStartParse by lazy { CoreStartParseDispatcher(coreDispatch) }
+    private val coreLandscape by lazy { CoreLandscapeDispatcher(coreDispatch) }
     private val coreHlc by lazy { CoreHlcDispatcher(coreDispatch) }
     private val mutationCoordinator by lazy {
         TimerMutationCoordinator(
@@ -1828,6 +1829,14 @@ class TimerRepository(
             }
         }
         if (saved) afterLocalMutation()
+    }
+
+    override fun computeLandscape(
+        spans: List<LandscapeSpan>,
+        history: List<HistoryItem>,
+    ): LandscapeResult? {
+        if (!initialized.isCompleted || !::local.isInitialized || mutationFailure != null) return null
+        return coreLandscape.landscape(spans, history)
     }
 
     override fun parseStartText(text: String): StartParseResult? {

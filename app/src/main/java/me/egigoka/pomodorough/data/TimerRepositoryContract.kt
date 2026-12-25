@@ -27,6 +27,7 @@ interface TimerRepositoryContract {
     ) = toggleTimer(openEnded)
     fun parseStartText(text: String): StartParseResult? = null
     suspend fun submitStartText(text: String, openEndedDefault: Boolean = false): StartParseResult? = null
+    fun computeLandscape(spans: List<LandscapeSpan>, history: List<HistoryItem>): LandscapeResult? = null
     suspend fun finishTimer()
     suspend fun cancelAndClearTimer()
     suspend fun clearTimer()

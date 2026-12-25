@@ -174,19 +174,17 @@ internal fun SubRouteTopBar(
 }
 
 /**
- * DESIGN §10–11: thin clickable mountains strip across the top of Today.
- * Step 6 replaces the ridge points with Core `history.landscape.v1`.
+ * DESIGN §10–11: thin clickable mountains strip across the top of Today,
+ * backed directly by Core `history.landscape.v1` for the current local day.
  */
 @Composable
 internal fun TodayMountainsStrip(
+    landscape: me.egigoka.pomodorough.data.LandscapeResult?,
     onOpenMountains: () -> Unit,
     modifier: Modifier = Modifier,
     showNowMark: Boolean = false,
 ) {
     val label = stringResource(R.string.open_mountains)
-    val farColor = DialSpec.focus.peaks.copy(alpha = 0.35f)
-    val nearColor = DialSpec.focus.valley.copy(alpha = 0.55f)
-    val nowColor = DialSpec.focus.ring
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(14.dp),
@@ -198,24 +196,12 @@ internal fun TodayMountainsStrip(
             .semantics { contentDescription = label },
     ) {
         Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Canvas(Modifier.matchParentSize()) {
-                val h = size.height
-                val w = size.width
-                val horizon = h * 0.86f
-                val path = Path().apply {
-                    moveTo(0f, h)
-                    lineTo(0f, horizon)
-                    lineTo(w, horizon)
-                    lineTo(w, h)
-                    close()
-                }
-                drawPath(path, farColor)
-                drawLine(nearColor, Offset(0f, horizon), Offset(w, horizon), strokeWidth = 2.dp.toPx())
-                if (showNowMark) {
-                    val x = w * 0.5f
-                    drawLine(nowColor, Offset(x, h * 0.25f), Offset(x, h * 0.9f), strokeWidth = 2.dp.toPx())
-                }
-            }
+            LandscapeRidgeCanvas(
+                landscape = landscape,
+                selectedPeakIndex = null,
+                showNowLine = showNowMark,
+                modifier = Modifier.matchParentSize(),
+            )
         }
     }
 }

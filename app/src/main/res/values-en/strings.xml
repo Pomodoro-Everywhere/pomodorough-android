@@ -524,4 +524,16 @@
     <string name="today_finished_heading">Finished</string>
     <string name="today_minutes_short">%1$d min</string>
     <string name="mountains_empty_hint">Finished focus sessions rise here as ridges.</string>
+    <string name="mountains_range_day">Day</string>
+    <string name="mountains_range_week">Week</string>
+    <string name="mountains_range_month">Month</string>
+    <string name="mountains_range_quarter">Quarter</string>
+    <string name="mountains_range_year">Year</string>
+    <string name="mountains_previous_period">Previous period</string>
+    <string name="mountains_next_period">Next period</string>
+    <string name="mountains_flat_land">Flat land. No finished focus sessions here.</string>
+    <string name="mountains_ridge_description">Mountains ridge for %1$s</string>
+    <string name="mountains_open_span">Open %1$s</string>
+    <string name="mountains_span_summary">%1$d sessions · %2$s</string>
+    <string name="mountains_sessions_heading">In this view</string>
 </resources>

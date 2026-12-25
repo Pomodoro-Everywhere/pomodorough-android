@@ -235,7 +235,7 @@ private fun TimerScreenLayout(
                         onOpenSettings = { ui.activeRoute = AppRoute.Settings },
                     )
                     AppRoute.Mountains -> MountainsScreen(
-                        state, padding,
+                        state, actions.onComputeLandscape, padding,
                         onBack = { ui.activeRoute = AppRoute.Today },
                         onOpenSettings = { ui.activeRoute = AppRoute.Settings },
                     )

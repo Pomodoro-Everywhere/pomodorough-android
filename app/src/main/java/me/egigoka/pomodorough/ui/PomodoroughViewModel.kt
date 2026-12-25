@@ -88,6 +88,10 @@ class PomodoroughViewModel(
     fun submitStartText(text: String) = launch {
         repository.submitStartText(text, openEndedDefault = flowHooks.openEndedFocusEnabled())
     }
+    fun computeLandscape(
+        spans: List<me.egigoka.pomodorough.data.LandscapeSpan>,
+        history: List<me.egigoka.pomodorough.data.HistoryItem>,
+    ) = repository.computeLandscape(spans, history)
     fun finishTimer() = launch { repository.finishTimer() }
     fun cancelTimer() = launch { repository.cancelAndClearTimer() }
     fun clearTimer() = launch { repository.clearTimer() }
