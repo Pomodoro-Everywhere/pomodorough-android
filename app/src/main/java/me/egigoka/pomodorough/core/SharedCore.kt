@@ -7,6 +7,7 @@ import com.dylibso.chicory.runtime.Machine
 import com.dylibso.chicory.runtime.Memory
 import com.dylibso.chicory.wasm.Parser
 import com.dylibso.chicory.wasm.WasmModule
+import me.egigoka.pomodorough.core.aot.PomodoroughCoreMachine
 import com.dylibso.chicory.wasm.types.FunctionType
 import com.dylibso.chicory.wasm.types.ValType
 import java.io.InputStream
@@ -348,7 +349,7 @@ class SharedCore internal constructor(
                         ServiceLoader.load(SharedCoreMachineFactoryProvider::class.java, loader)
                             .firstOrNull()
                     }
-                    machineFactory = provider?.create(module)
+                    machineFactory = provider?.create(module) ?: Function(::PomodoroughCoreMachine)
                     machineFactoryResolved = true
                 }
                 machineFactory
