@@ -280,25 +280,15 @@ if (isReleaseSmokeTestBuild) {
     }
 }
 
+val sharedCoreAotCompiler = configurations.create("sharedCoreAotCompiler") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
 val compileSharedCoreAot = tasks.register<CompileSharedCoreAotTask>("compileSharedCoreAot") {
     wasmFile.set(layout.projectDirectory.file("src/main/assets/pomodorough_core.wasm"))
     compilerScript.set(rootProject.layout.projectDirectory.file("scripts/CompileSharedCoreAot.java"))
-    compilerClasspath.from(
-        configurations.named("debugUnitTestRuntimeClasspath").map { cfg ->
-            cfg.incoming.artifactView {
-                componentFilter { id ->
-                    id is org.gradle.api.artifacts.component.ModuleComponentIdentifier &&
-                        (id.group == "com.dylibso.chicory" || id.group == "org.ow2.asm")
-                }
-                attributes {
-                    attribute(
-                        org.gradle.api.artifacts.type.ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE,
-                        "jar",
-                    )
-                }
-            }.files
-        },
-    )
+    compilerClasspath.from(sharedCoreAotCompiler)
     machineClassName.set("me.egigoka.pomodorough.core.aot.PomodoroughCoreMachine")
     outputJar.set(layout.buildDirectory.file("generated/chicory-aot/pomodorough-core-aot.jar"))
 }
@@ -336,6 +326,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.0")
     implementation("com.dylibso.chicory:runtime:1.7.5")
+    implementation(files(compileSharedCoreAot.flatMap { it.outputJar }))
     implementation("computer.iroh:iroh-android:1.1.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.okhttp3:okhttp-sse:4.12.0")
@@ -345,6 +336,7 @@ dependencies {
     implementation("io.sentry:sentry-android:8.55.0")
     implementation("io.sentry:sentry-compose-android:8.55.0")
 
+    sharedCoreAotCompiler("com.dylibso.chicory:compiler:1.7.5")
     testImplementation("com.dylibso.chicory:compiler:1.7.5")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
@@ -355,7 +347,6 @@ dependencies {
     testImplementation("androidx.test:core:1.6.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     if (!isReleaseSmokeTestBuild) {
-        androidTestImplementation(files(compileSharedCoreAot.flatMap { it.outputJar }))
         androidTestImplementation("androidx.test.ext:junit:1.2.1")
         androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
         androidTestImplementation("androidx.room:room-testing:2.7.2")

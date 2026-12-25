@@ -12,6 +12,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import me.egigoka.pomodorough.data.auth.AuthenticationRequired
+import okhttp3.Request
+import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -179,6 +181,85 @@ class CentralizedSyncRuntimeTest {
         assertEquals(true, cleanupFinished.isCompleted)
     }
 
+    @Test
+    fun inFlightRevisionEchoDoesNotTriggerRedundantFollowUpSync() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val firstResponse = CompletableDeferred<SyncResponse>()
+        var syncCalls = 0
+        lateinit var listener: EventSourceListener
+        lateinit var stream: FakeEventSourceForRuntime
+        val host = FakeCentralizedSyncRuntimeHost(
+            prepare = { syncAttempt(accountGeneration = 1) },
+            accept = { event ->
+                if (event is CentralizedSyncRuntimeEvent.SyncResponseReady) {
+                    // Simulate localRevision advancing to the server response revision.
+                    (event.attempt)
+                }
+            },
+        )
+        val trackingHost = object : CentralizedSyncRuntimeHost by host {
+            override suspend fun accept(event: CentralizedSyncRuntimeEvent) {
+                if (event is CentralizedSyncRuntimeEvent.SyncResponseReady) {
+                    host.snapshot = host.snapshot.copy(
+                        pendingQueuesEmpty = true,
+                        localRevision = event.response.revision,
+                    )
+                }
+            }
+        }
+        val secondResponse = CompletableDeferred<SyncResponse>()
+        val runtime = CentralizedSyncRuntime(
+            initialized = CompletableDeferred(Unit),
+            initialRetryDelayMs = 1_000,
+            remoteSyncIntervalMs = 60_000,
+            currentTimeMillis = { 300 },
+            elapsedRealtimeMillis = { 400 },
+            initialOnline = true,
+            dispatcher = dispatcher,
+            json = Json,
+            host = trackingHost,
+            executeSync = {
+                syncCalls += 1
+                when (syncCalls) {
+                    1 -> firstResponse.await()
+                    2 -> secondResponse.await()
+                    else -> syncResponse(revision = 21)
+                }
+            },
+            openRevisionStream = { eventListener ->
+                listener = eventListener
+                FakeEventSourceForRuntime().also { stream = it }
+            },
+            newAttemptId = { "attempt-id" },
+        )
+
+        runtime.markForeground(true)
+        runtime.requestRevisionOpen()
+        runtime.requestSync(force = true)
+        runCurrent()
+        assertEquals(1, syncCalls)
+
+        // Echo of revision 17 arrives while our own sync is still in flight.
+        listener.onEvent(stream, null, "revision", "{\"revision\":17}")
+        runCurrent()
+        firstResponse.complete(syncResponse(revision = 17))
+        runCurrent()
+        assertEquals(1, syncCalls)
+
+        // A genuinely newer revision arriving while in flight triggers one follow-up sync.
+        host.snapshot = host.snapshot.copy(pendingQueuesEmpty = false)
+        runtime.requestSync(force = false)
+        runCurrent()
+        assertEquals(2, syncCalls)
+        listener.onEvent(stream, null, "revision", "{\"revision\":21}")
+        runCurrent()
+        assertEquals(2, syncCalls)
+        secondResponse.complete(syncResponse(revision = 20))
+        runCurrent()
+        assertEquals(3, syncCalls)
+        runtime.shutdown()
+    }
+
     // A held legacy queue prepares no attempt but keeps its rows, so the loop must stop after
     // one empty preparation instead of spinning until something outside clears the queue.
     @Test
@@ -294,3 +375,8 @@ internal fun syncResponse(revision: Long) = SyncResponse(
     taskAcknowledgements = emptyList(),
     tasks = emptyList(),
 )
+
+private class FakeEventSourceForRuntime : EventSource {
+    override fun request(): Request = Request.Builder().url("https://example.test/stream").build()
+    override fun cancel() = Unit
+}

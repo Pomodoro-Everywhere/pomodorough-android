@@ -194,6 +194,8 @@ class TimerRepository(
     private var lastSyncAtMs: Long? = null
     private var completionSyncError = false
     private var completionSupported = false
+    private var lastSyncedCompletionIncarnation: String? = null
+    private var lastSyncedCompletionRevision: Long? = null
     private val centralizedAccountSync = CentralizedAccountSyncAggregate(
         eventSink = AccountWorkspaceEventSink {},
     )
@@ -2029,6 +2031,8 @@ class TimerRepository(
             lastSyncAtMs = null
             completionSyncError = false
             completionSupported = false
+            lastSyncedCompletionIncarnation = null
+            lastSyncedCompletionRevision = null
         }
         taskScope = ""
         try {
@@ -4115,12 +4119,21 @@ class TimerRepository(
             applySyncResponse(event.attempt, event.response, event.receivedPhysicalMs, event.receivedElapsedRealtimeMs)
             lastSyncAtMs = currentTimeMillis()
             completionSupported = incarnation != null
-            if (!completionSupported) completionSyncError = false
+            if (!completionSupported) {
+                completionSyncError = false
+                lastSyncedCompletionIncarnation = null
+                lastSyncedCompletionRevision = null
+            }
             publish()
             true
         }
         if (accepted && incarnation != null) {
-            syncTaskCompletions(event.attempt.accountGeneration, incarnation, event.response.tasks.map { it.id }.toSet())
+            syncTaskCompletions(
+                event.attempt.accountGeneration,
+                incarnation,
+                event.response.revision,
+                event.response.tasks.map { it.id }.toSet(),
+            )
         }
     }
 
@@ -4130,12 +4143,15 @@ class TimerRepository(
             !accountNetworkBlocked() && user?.id != null && user?.id == local.ownerUserId &&
             taskScope == "account:${local.ownerUserId}"
 
-    private suspend fun syncTaskCompletions(generation: Long, incarnation: String, ids: Set<String>) {
+    private suspend fun syncTaskCompletions(generation: Long, incarnation: String, revision: Long, ids: Set<String>) {
         try {
             val sent = actionMutex.withLock {
                 if (!acceptsCompletions(generation)) return@withLock null
                 taskCompletions.save(taskCompletions.journal.bind(incarnation))
-                taskCompletions.journal.request(ids)
+                val request = taskCompletions.journal.request(ids)
+                val upToDate = request.changes.isEmpty() && !completionSyncError &&
+                    lastSyncedCompletionIncarnation == incarnation && lastSyncedCompletionRevision == revision
+                if (upToDate) null else request
             } ?: return
             val response = auth.authorized { token ->
                 if (!actionMutex.withLock { acceptsCompletions(generation) }) return@authorized null
@@ -4146,6 +4162,8 @@ class TimerRepository(
                 val journal = taskCompletions.journal.receive(sent, response)
                 taskCompletions.save(journal)
                 completionSyncError = false
+                lastSyncedCompletionIncarnation = incarnation
+                lastSyncedCompletionRevision = revision
                 publish()
                 if (sent.changes.size == 256 && sent.changes.none { it.taskId in journal.waiting } &&
                     journal.waiting.any { it in ids }
@@ -4159,6 +4177,7 @@ class TimerRepository(
                 if (!acceptsCompletions(generation)) return@withLock
                 completionSupported = error !is ApiException || error.statusCode != 404
                 completionSyncError = completionSupported
+                lastSyncedCompletionRevision = null
                 publish()
             }
         }

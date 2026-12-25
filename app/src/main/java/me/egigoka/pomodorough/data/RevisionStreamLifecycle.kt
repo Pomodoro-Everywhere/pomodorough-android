@@ -58,6 +58,7 @@ internal class RevisionStreamLifecycle(
     private val streamMutex = Mutex()
     private val signals = Channel<RevisionStreamSignal>(Channel.UNLIMITED)
     private var eventSource: EventSource? = null
+    private var reconnectAttempt: Int = 0
 
     @Volatile
     var foreground: Boolean = false
@@ -87,6 +88,7 @@ internal class RevisionStreamLifecycle(
     fun markForeground(value: Boolean) {
         foreground = value
         generation += 1
+        if (value) reconnectAttempt = 0
     }
 
     fun setOnline(value: Boolean) {
@@ -156,7 +158,12 @@ internal class RevisionStreamLifecycle(
     }
 
     private fun listener() = object : EventSourceListener() {
+        override fun onOpen(source: EventSource, response: Response) {
+            reconnectAttempt = 0
+        }
+
         override fun onEvent(source: EventSource, id: String?, type: String?, data: String) {
+            reconnectAttempt = 0
             emit(RevisionStreamEvent.RevisionObserved(parseRevision(data)))
         }
 
@@ -165,7 +172,7 @@ internal class RevisionStreamLifecycle(
         }
 
         override fun onFailure(source: EventSource, t: Throwable?, response: Response?) {
-            handleEnd(source, response?.code)
+            handleEnd(source, response?.code, parseRetryAfterMs(response))
         }
     }
 
@@ -173,7 +180,13 @@ internal class RevisionStreamLifecycle(
         json.parseToJsonElement(data).jsonObject["revision"]?.jsonPrimitive?.content?.toLong()
     }.getOrNull()
 
-    private fun handleEnd(source: EventSource, responseCode: Int? = null) {
+    private fun parseRetryAfterMs(response: Response?): Long? {
+        val header = response?.header("Retry-After")?.trim() ?: return null
+        val seconds = header.toLongOrNull() ?: return null
+        return seconds.coerceIn(1L, 300L) * 1_000L
+    }
+
+    private fun handleEnd(source: EventSource, responseCode: Int? = null, retryAfterMs: Long? = null) {
         lifecycleScope.launch {
             val reconnectGeneration = streamMutex.withLock {
                 if (eventSource !== source) return@withLock null
@@ -181,14 +194,26 @@ internal class RevisionStreamLifecycle(
                 generation.takeIf { foreground && online && admission().eligible }
             }
             if (responseCode == 401) emit(RevisionStreamEvent.Unauthorized)
-            reconnectGeneration?.let { scheduleOpenRetry(it) }
+            reconnectGeneration?.let { scheduleOpenRetry(it, retryAfterMs) }
         }
     }
 
-    private fun scheduleOpenRetry(expectedGeneration: Long) {
+    private fun scheduleOpenRetry(expectedGeneration: Long, retryAfterMs: Long? = null) {
+        val delayMs = nextReconnectDelayMs(retryAfterMs)
         lifecycleScope.launch {
-            delay(reconnectDelayMs)
+            delay(delayMs)
             if (foreground && generation == expectedGeneration) requestOpen()
         }
+    }
+
+    private fun nextReconnectDelayMs(retryAfterMs: Long?): Long {
+        val shift = reconnectAttempt.coerceAtMost(4)
+        reconnectAttempt += 1
+        val backedOff = (reconnectDelayMs * (1L shl shift)).coerceAtMost(MAX_RECONNECT_DELAY_MS)
+        return maxOf(backedOff, retryAfterMs ?: 0L)
+    }
+
+    private companion object {
+        const val MAX_RECONNECT_DELAY_MS = 30_000L
     }
 }

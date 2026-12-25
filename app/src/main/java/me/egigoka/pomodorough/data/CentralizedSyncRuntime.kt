@@ -109,6 +109,10 @@ internal class CentralizedSyncRuntime(
     private val scope = CoroutineScope(runtimeJob + dispatcher)
     private val syncSignals = Channel<Unit>(Channel.CONFLATED)
     private val forceSync = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val hintLock = Any()
+    private var syncInFlight = false
+    private var pendingHintedRevision: Long? = null
+    private var pendingUnboundedHint = false
     private val revisionLifecycle = RevisionStreamLifecycle(
         scope = scope,
         initialized = initialized,
@@ -198,13 +202,14 @@ internal class CentralizedSyncRuntime(
         while (syncContextActive()) {
             if (!syncMayRun(forced)) break
             val identity = SyncAttemptIdentity(host.accountGeneration(), newAttemptId())
-            when (val result = runSyncIteration(identity, retryDelay)) {
+            val result = runAttemptWithInFlightTracking(identity, retryDelay)
+            when (result) {
                 SyncIterationResult.Success -> {
                     retryDelay = initialRetryDelayMs
-                    forced = false
-                    // A held legacy queue prepares no attempt, so only an outside trigger retries it.
                     val state = host.snapshot()
-                    if (state.pendingQueuesEmpty || state.legacyAdoptionPending) break
+                    forced = consumePendingHint(state.localRevision)
+                    // A held legacy queue prepares no attempt, so only an outside trigger retries it.
+                    if (!forced && (state.pendingQueuesEmpty || state.legacyAdoptionPending)) break
                 }
                 SyncIterationResult.Stop -> break
                 is SyncIterationResult.Retry -> {
@@ -213,6 +218,26 @@ internal class CentralizedSyncRuntime(
                 }
             }
         }
+    }
+
+    private suspend fun runAttemptWithInFlightTracking(
+        identity: SyncAttemptIdentity,
+        retryDelay: Long,
+    ): SyncIterationResult {
+        synchronized(hintLock) { syncInFlight = true }
+        return try {
+            runSyncIteration(identity, retryDelay)
+        } finally {
+            synchronized(hintLock) { syncInFlight = false }
+        }
+    }
+
+    private fun consumePendingHint(localRevision: Long): Boolean = synchronized(hintLock) {
+        val unbounded = pendingUnboundedHint
+        val hinted = pendingHintedRevision
+        pendingUnboundedHint = false
+        pendingHintedRevision = null
+        unbounded || (hinted != null && hinted > localRevision)
     }
 
     private fun syncContextActive(): Boolean {
@@ -295,11 +320,7 @@ internal class CentralizedSyncRuntime(
 
     private fun acceptRevisionEvent(event: RevisionStreamEvent) {
         when (event) {
-            is RevisionStreamEvent.RevisionObserved -> {
-                if (event.revision == null || event.revision > host.snapshot().localRevision) {
-                    requestSync(force = true)
-                }
-            }
+            is RevisionStreamEvent.RevisionObserved -> handleRevisionObserved(event.revision)
             RevisionStreamEvent.Unauthorized -> requestSync(force = true)
             is RevisionStreamEvent.AuthenticationExpired -> scope.launch {
                 host.accept(
@@ -307,6 +328,23 @@ internal class CentralizedSyncRuntime(
                 )
             }
         }
+    }
+
+    private fun handleRevisionObserved(revision: Long?) {
+        if (revision != null && revision <= host.snapshot().localRevision) return
+        val shouldRequestNow = synchronized(hintLock) {
+            if (!syncInFlight) {
+                true
+            } else {
+                if (revision == null) {
+                    pendingUnboundedHint = true
+                } else {
+                    pendingHintedRevision = maxOf(pendingHintedRevision ?: revision, revision)
+                }
+                false
+            }
+        }
+        if (shouldRequestNow) requestSync(force = true)
     }
 }
 
