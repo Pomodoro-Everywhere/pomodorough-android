@@ -110,7 +110,10 @@ internal fun UndoSnackbarHost(host: SnackbarHostState, modifier: Modifier = Modi
             return@SnackbarHost
         }
         val focus = remember { FocusRequester() }
-        LaunchedEffect(snackbar) { focus.requestFocus() }
+        LaunchedEffect(snackbar) {
+            kotlinx.coroutines.yield()
+            focus.requestFocus()
+        }
         TaskDeletionSnackbar(snackbar, Modifier.focusRequester(focus))
     }
 }

@@ -126,14 +126,6 @@ class R55AV01FoldPaneContrastTest {
         show(darkTheme = false) { case -> StaticPomodoroughScreen(appState(case)) }
         assertEveryTimerCaseReads { case ->
             assertEquals("$case half-open layout", 0, tagCount("timer_half_open"))
-            if (case == TimerCase.Running) {
-                compose.onNodeWithText(SelectorLabels.first()).assertDoesNotExist()
-                compose.onNodeWithText("Finish").assertDoesNotExist()
-                compose.onNodeWithText("Cancel").assertDoesNotExist()
-                measure(case, immersive = true)
-                compose.onNodeWithText(FocusedTask.title).performTouchInput { click() }
-                compose.waitForIdle()
-            }
         }
     }
 

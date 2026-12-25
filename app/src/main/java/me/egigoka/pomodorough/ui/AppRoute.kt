@@ -74,28 +74,39 @@ internal fun TodayTopBar(
     modifier: Modifier = Modifier,
 ) {
     val dateLabel = formatTodayDate(dayKey)
+    val largeText = androidx.compose.ui.platform.LocalConfiguration.current.fontScale >= 1.3f
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = if (largeText) 0.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(Modifier.weight(1f)) {
+        if (largeText) {
             Text(
                 stringResource(R.string.today),
                 style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.semantics { heading() },
+                modifier = Modifier.weight(1f).semantics { heading() },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                dateLabel,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        } else {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.today),
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.semantics { heading() },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    dateLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         ShowAsClockAction()
         SettingsIconButton(onOpenSettings)

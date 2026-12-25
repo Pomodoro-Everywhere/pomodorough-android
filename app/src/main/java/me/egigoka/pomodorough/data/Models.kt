@@ -1,5 +1,7 @@
 package me.egigoka.pomodorough.data
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Required
@@ -97,6 +99,7 @@ data class TimerIntent(
     val deviceId: String? = null,
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class CanonicalTimer(
     val id: String,
@@ -108,8 +111,8 @@ data class CanonicalTimer(
     val taskId: String? = null,
     val startedByDeviceId: String? = null,
     val lastIntent: TimerIntent? = null,
-    val startedAt: String? = null,
-    val openEnded: Boolean? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val startedAt: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val openEnded: Boolean? = null,
 ) {
     val isOpenEndedFocus: Boolean
         get() = openEnded == true && phase == TimerPhase.Focus
@@ -210,6 +213,7 @@ object TimerCommandSerializer : KSerializer<TimerCommand> {
     }
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class HistoryItem(
     val id: String,
@@ -226,9 +230,9 @@ data class HistoryItem(
     // Core 0.55.0 records it on every row it writes. A row stored before then
     // has no value; it stays null and is never written back with a default.
     val elapsedMs: Long? = null,
-    val startedAt: String? = null,
-    val openEnded: Boolean? = null,
-    val startEstimated: Boolean? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val startedAt: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val openEnded: Boolean? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val startEstimated: Boolean? = null,
 ) {
     val elapsedLimitMs: Long
         get() = if (openEnded == true && phase == TimerPhase.Focus) {

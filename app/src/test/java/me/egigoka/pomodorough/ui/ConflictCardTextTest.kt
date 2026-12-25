@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import me.egigoka.pomodorough.data.AppState
@@ -35,10 +36,9 @@ class ConflictCardTextTest {
     }
 
     @Test
-    fun tasksTabHeaderShowsTheAuthoredSentenceInsteadOfTheRawReason() {
+    fun settingsScreenShowsTheAuthoredSentenceInsteadOfTheRawReason() {
         render(RawReason)
-        val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
-        compose.onNode(hasText("Tasks") and tab).performClick()
+        compose.onNodeWithTag(SettingsButtonTag).performClick()
         assertAuthoredSentenceOnly(RawReason)
     }
 

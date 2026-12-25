@@ -116,9 +116,11 @@ class R56A06DialLayoutSpacingTest {
     @Test
     fun portraitTimerHeroAddsSpacingBeforeOutcomeOnlyWhenShown() {
         val completedTimer = timer(TimerStatus.Completed)
+        val heroState = idleHeroState().copy(timer = completedTimer)
+        val noOp = TimerHeroActions({}, {}, {}, {}, {})
         compose.setContent {
             PomodoroughTheme(darkTheme = false) {
-                StaticPomodoroughScreen(AppState(ready = true, authStatus = AuthStatus.SignedOut, timer = completedTimer))
+                TimerHero(heroState, noOp, modifier = Modifier.testTag("hero"))
             }
         }
         val selector = compose.onNode(hasText(string(R.string.focus_task))).fetchSemanticsNode().boundsInRoot

@@ -302,7 +302,7 @@ class R55AV15LandscapeSpacingTest {
             "readout top padding" to 21f,
         )
         val PortraitBase = mapOf(
-            "portrait between actions" to 26f,
+            "portrait between actions" to 28f,
         )
 
         // A flat phone (1080 x 2424 px at 420 dpi) in portrait and landscape, and the

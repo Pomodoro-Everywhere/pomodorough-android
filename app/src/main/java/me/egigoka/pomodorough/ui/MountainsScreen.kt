@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -159,6 +160,7 @@ internal fun nearestPeakIndex(peaks: List<LandscapePeak>, tapX: Float, width: Fl
 }
 
 internal fun nowLineFraction(windowStart: String, windowEnd: String, now: Instant): Float? {
+    // expected-silent: omit now line if window bounds cannot be parsed.
     val startMs = runCatching { Instant.parse(windowStart).toEpochMilli() }.getOrNull() ?: return null
     val endMs = runCatching { Instant.parse(windowEnd).toEpochMilli() }.getOrNull() ?: return null
     val nowMs = now.toEpochMilli()
@@ -191,6 +193,7 @@ internal fun MountainsScreen(
     var range by rememberSaveable { mutableStateOf(initialRange) }
     var anchorIso by rememberSaveable { mutableStateOf((initialDate ?: dayKey.day).toString()) }
     var selectedPeak by remember(range, anchorIso) { mutableStateOf<Int?>(null) }
+    // expected-silent: fall back to current local day if saved anchor date is malformed.
     val anchorDate = remember(anchorIso) { runCatching { LocalDate.parse(anchorIso) }.getOrDefault(dayKey.day) }
     val spans = remember(range, anchorDate, dayKey.zone) { buildLandscapeSpans(range, anchorDate, dayKey.zone) }
     val landscape = remember(spans, state.history) { computeLandscape(spans, state.history) }
@@ -301,6 +304,10 @@ private fun LazyListScope.mountainsDetailAndList(
 
 @Composable
 private fun MountainsRangePicker(selected: LandscapeRange, onSelect: (LandscapeRange) -> Unit) {
+    val chipColors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    )
     FlowRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -311,6 +318,7 @@ private fun MountainsRangePicker(selected: LandscapeRange, onSelect: (LandscapeR
                 selected = entry == selected,
                 onClick = { onSelect(entry) },
                 label = { Text(stringResource(rangeLabelRes(entry))) },
+                colors = chipColors,
                 modifier = Modifier.heightIn(min = 48.dp),
             )
         }
@@ -559,8 +567,10 @@ private fun formatSpanLabel(range: LandscapeRange, span: LandscapeSpan): String 
     }
 }
 
-private fun formatShortClock(iso: String, zone: ZoneId): String = runCatching {
-    DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
-        .withLocale(Locale.getDefault())
-        .format(Instant.parse(iso).atZone(zone))
-}.getOrDefault("")
+private fun formatShortClock(iso: String, zone: ZoneId): String =
+    // expected-silent: fallback to blank time if ISO timestamp is malformed.
+    runCatching {
+        DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
+            .withLocale(Locale.getDefault())
+            .format(Instant.parse(iso).atZone(zone))
+    }.getOrDefault("")

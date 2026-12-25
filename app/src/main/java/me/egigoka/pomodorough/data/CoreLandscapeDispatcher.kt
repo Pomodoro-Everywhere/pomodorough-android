@@ -129,6 +129,7 @@ internal class CoreLandscapeDispatcher(
             })
             put("history", json.encodeToJsonElement(history.map { it.forCoreHistory() }))
         }
+        // expected-silent: Core validation errors return null so the UI renders calm flat land.
         val response = runCatching { dispatch(Operation, payload.toString()).jsonObject }.getOrNull() ?: return null
         return decodeLandscapeResult(response)
     }

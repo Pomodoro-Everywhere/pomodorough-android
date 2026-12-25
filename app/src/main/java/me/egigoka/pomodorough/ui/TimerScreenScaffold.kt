@@ -280,8 +280,11 @@ internal fun rememberFoldWindowState(): FoldWindowState {
         } catch (error: CancellationException) {
             throw error
         } catch (_: UnsupportedOperationException) {
+            // expected-silent: unsupported window extensions stay flat; no report
             foldState = FoldWindowState()
         } catch (error: Exception) {
+            // Fold-tracker diagnostics: one bounded unexpected report
+            // via CrashReporter (deduplicated, no window payload).
             handleFoldTrackerFailure(error)
             foldState = FoldWindowState()
         }

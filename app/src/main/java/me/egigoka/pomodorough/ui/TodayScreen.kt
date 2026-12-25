@@ -17,12 +17,14 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,6 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -150,13 +155,13 @@ internal fun TodayScreen(
         val wide = maxWidth >= ExpandedWindowWidthBreakpoint && maxHeight >= MediumWindowHeightBreakpoint
         val compactLandscape = maxHeight < MediumWindowHeightBreakpoint && maxWidth > maxHeight
         TimerPullToRefresh(state, actions.onRefresh, Modifier.fillMaxSize()) {
-            if (wide || compactLandscape) {
-                TodayWideContent(
+            when {
+                compactLandscape -> LandscapeTimerScreen(state, mutationsEnabled, contentActions)
+                wide -> TodayWideContent(
                     state, heroState, data, actions, contentActions, listActions, ui,
                     interactive, mutationsEnabled, maxWidth, maxHeight, onOpenMountains, onOpenSettings,
                 )
-            } else {
-                TodayPhoneContent(
+                else -> TodayPhoneContent(
                     state, heroState, data, actions, contentActions, listActions, ui,
                     interactive, mutationsEnabled, maxWidth, maxHeight, onOpenMountains, onOpenSettings,
                 )
@@ -194,15 +199,16 @@ private fun TodayPhoneContent(
     ui: TimerScreenUiState, interactive: TodayInteractiveState, mutationsEnabled: Boolean,
     viewportWidth: Dp, viewportHeight: Dp, onOpenMountains: () -> Unit, onOpenSettings: () -> Unit,
 ) {
-    val dialSize = todayPhoneDialDiameter(viewportWidth, viewportHeight)
+    val fontScale = LocalConfiguration.current.fontScale
+    var messagesHeightPx by remember { mutableIntStateOf(0) }
+    val messagesHeight = with(LocalDensity.current) { messagesHeightPx.toDp() }
+    val messagesBelowDial = messagesHeight > viewportHeight * 0.32f
+    val dialSize = todayPhoneDialDiameter(
+        viewportWidth, viewportHeight, fontScale, if (messagesBelowDial) 0.dp else messagesHeight,
+    )
     val hushAlpha = breakHushAlpha()
     val pad = Modifier.padding(horizontal = 16.dp)
-    val dayLandscape = remember(data.dayKey, state.history) {
-        val spans = me.egigoka.pomodorough.data.buildLandscapeSpans(
-            me.egigoka.pomodorough.data.LandscapeRange.Day, data.dayKey.day, data.dayKey.zone,
-        )
-        actions.onComputeLandscape(spans, state.history)
-    }
+    val dayLandscape = rememberTodayLandscape(data.dayKey, state.history, actions.onComputeLandscape)
     LazyColumn(
         state = ui.todayListState,
         modifier = Modifier.fillMaxSize().testTag(TodayPhoneLayoutTag),
@@ -210,20 +216,52 @@ private fun TodayPhoneContent(
     ) {
         item(key = "top_bar") { TodayTopBar(data.dayKey, onOpenSettings) }
         item(key = "mountains_strip") {
-            TodayMountainsStrip(dayLandscape, onOpenMountains, pad.padding(bottom = 8.dp), showNowMark = true)
+            TodayMountainsStrip(dayLandscape, onOpenMountains, pad.padding(bottom = 2.dp), showNowMark = true)
         }
-        todayMessages(state, contentActions)
+        if (!messagesBelowDial) {
+            item(key = "today_messages_box") {
+                MeasuredTodayMessages(state, contentActions) { messagesHeightPx = it }
+            }
+        }
         finishedSessionsSection(
             data.finishedToday, data.knownTaskTitles, data.dayKey.zone,
             interactive.showEarlier, interactive.onToggleEarlier, pad.alpha(hushAlpha),
         )
         item(key = "dial_section") {
-            TodayDialSection(state, heroState, contentActions.hero, dialSize, pad.padding(vertical = 8.dp))
+            TodayDialSection(state, heroState, contentActions.hero, dialSize, pad.padding(vertical = 2.dp))
+        }
+        if (messagesBelowDial) {
+            item(key = "today_messages_box") {
+                MeasuredTodayMessages(state, contentActions) { messagesHeightPx = it }
+            }
         }
         item(key = "typed_start") {
             TodayTypedStart(state, mutationsEnabled, actions, pad.padding(top = 4.dp, bottom = 8.dp).alpha(hushAlpha))
         }
         todayTaskSections(data, interactive, actions.taskEditing.editingTaskId, mutationsEnabled, listActions, pad.alpha(hushAlpha))
+    }
+}
+
+@Composable
+private fun rememberTodayLandscape(
+    dayKey: LocalDayKey,
+    history: List<HistoryItem>,
+    compute: (List<me.egigoka.pomodorough.data.LandscapeSpan>, List<HistoryItem>) -> me.egigoka.pomodorough.data.LandscapeResult?,
+): me.egigoka.pomodorough.data.LandscapeResult? = remember(dayKey, history) {
+    val spans = me.egigoka.pomodorough.data.buildLandscapeSpans(
+        me.egigoka.pomodorough.data.LandscapeRange.Day, dayKey.day, dayKey.zone,
+    )
+    compute(spans, history)
+}
+
+@Composable
+private fun MeasuredTodayMessages(
+    state: AppState,
+    contentActions: TimerContentActions,
+    onHeight: (Int) -> Unit,
+) {
+    Column(Modifier.onSizeChanged { onHeight(it.height) }) {
+        TimerScreenMessages(state, contentActions, Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
     }
 }
 
@@ -357,8 +395,16 @@ private fun LazyListScope.todayMessages(state: AppState, actions: TimerContentAc
  * Proportional dial sizing derived strictly from measured container bounds (no fixed layout sizes).
  * Keeps BOTH the dial AND the first planned task visible above the fold on 390x844 dp phones.
  */
-internal fun todayPhoneDialDiameter(viewportWidth: Dp, viewportHeight: Dp): Dp =
-    minOf(viewportWidth * 0.54f, viewportHeight * 0.27f)
+internal fun todayPhoneDialDiameter(
+    viewportWidth: Dp,
+    viewportHeight: Dp,
+    fontScale: Float = 1f,
+    messagesHeight: Dp = 0.dp,
+): Dp {
+    val scaleTrim = viewportHeight * ((fontScale - 1f).coerceAtLeast(0f) * 0.08f)
+    val heightBudget = viewportHeight * 0.36f - messagesHeight - scaleTrim
+    return minOf(viewportWidth * 0.66f, heightBudget.coerceAtLeast(viewportWidth * 0.32f))
+}
 
 internal fun todayWideDialDiameter(paneWidth: Dp, viewportHeight: Dp): Dp =
     minOf(paneWidth * 0.68f, viewportHeight * 0.42f)
@@ -412,7 +458,7 @@ private fun TodayDialCaption(
             overflow = TextOverflow.Ellipsis,
         )
     }
-    if (flowing) {
+    if (flowing && heroState.timer?.status != TimerStatus.Running) {
         Text(
             stringResource(R.string.flow_zero_alert),
             style = MaterialTheme.typography.bodySmall,
@@ -429,25 +475,28 @@ private fun TodayControlBar(
     flowing: Boolean,
 ) {
     val controls = timerControlState(state)
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Button(
-            onClick = if (flowing) actions.onFinishTimer else actions.onToggleTimer,
-            enabled = state.ready,
-            modifier = Modifier.heightIn(min = 48.dp),
-            colors = primaryTimerButtonColors(),
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val gap = maxWidth * PortraitActionsGapShare
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(gap),
         ) {
-            val label = if (flowing) {
-                stringResource(R.string.finish)
-            } else {
-                timerToggleLabel(controls.status, state.settings.selectedPhase)
+            Button(
+                onClick = if (flowing) actions.onFinishTimer else actions.onToggleTimer,
+                enabled = state.ready,
+                modifier = Modifier.heightIn(min = 48.dp),
+                colors = primaryTimerButtonColors(),
+            ) {
+                val label = if (flowing) {
+                    stringResource(R.string.finish)
+                } else {
+                    timerToggleLabel(controls.status, state.settings.selectedPhase)
+                }
+                Text(label, Modifier.fadeOnChange(label))
             }
-            Text(label, Modifier.fadeOnChange(label))
+            TodaySecondaryActions(state, controls, flowing, actions)
         }
-        TodaySecondaryActions(state, controls, flowing, actions)
     }
 }
 
@@ -491,7 +540,12 @@ private fun TodayActiveSecondaryActions(
         onClick = if (flowing) actions.onToggleTimer else actions.onFinishTimer,
         enabled = state.ready,
         modifier = Modifier.heightIn(min = 48.dp),
-        colors = finishTimerButtonColors(),
+        colors = ButtonDefaults.filledTonalButtonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            disabledContainerColor = disabledFilledContainerColor(),
+            disabledContentColor = disabledFilledContentColor(),
+        ),
     ) { Text(stringResource(tonalLabel)) }
     OutlinedButton(
         onClick = actions.onCancelTimer,

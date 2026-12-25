@@ -901,7 +901,7 @@ private data class CoreCanonicalResponse(
                 value.selectedTaskAcknowledgements,
                 value.revision,
                 normalizedTimer?.let(CoreWireCanonicalTimer::from),
-                value.history,
+                value.history.map { it.forCoreHistory() },
                 value.tasks,
                 CoreWireDurationsMs.from(value.durationsMs),
                 value.autoStartBreaks,
@@ -916,6 +916,7 @@ private data class CoreCanonicalResponse(
     }
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 private data class CoreWireCanonicalTimer(
     val id: String,
@@ -927,6 +928,8 @@ private data class CoreWireCanonicalTimer(
     val anchorAt: String,
     val startedByDeviceId: String = "",
     val lastIntent: CoreWireTimerIntent? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val startedAt: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val openEnded: Boolean? = null,
 ) {
     fun toModel() = CanonicalTimer(
         id = id,
@@ -938,6 +941,8 @@ private data class CoreWireCanonicalTimer(
         taskId = taskId,
         startedByDeviceId = startedByDeviceId.ifEmpty { null },
         lastIntent = lastIntent?.toModel(),
+        startedAt = startedAt,
+        openEnded = openEnded,
     )
 
     companion object {
@@ -951,6 +956,8 @@ private data class CoreWireCanonicalTimer(
             anchorAt = value.anchorAt,
             startedByDeviceId = value.startedByDeviceId.orEmpty(),
             lastIntent = value.lastIntent?.let(CoreWireTimerIntent::from),
+            startedAt = value.startedAt,
+            openEnded = value.openEnded,
         )
     }
 }

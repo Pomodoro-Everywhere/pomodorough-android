@@ -90,6 +90,7 @@ internal class TimerAlarmDeliveryPolicy(
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
+        // CrashReporter via CompletionAlertReporter (bounded, no payload).
         handleEndAnnouncementFailure(error)
         false
     }

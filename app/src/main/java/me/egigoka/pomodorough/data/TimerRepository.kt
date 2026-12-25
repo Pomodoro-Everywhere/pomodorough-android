@@ -2830,7 +2830,7 @@ class TimerRepository(
             expirableTimer()?.takeIf { expectedTimerId == null || it.id == expectedTimerId }
         } ?: return false
         if (timer.status != TimerStatus.Running ||
-            TimerPresentation.elapsedAt(timer, currentTimeMillis()) < timer.elapsedLimitMs
+            TimerPresentation.elapsedAt(timer) < timer.elapsedLimitMs
         ) return false
         if (!initializeReplication()) return false
         if (replicationMode() != ReplicationMode.CENTRALIZED) reloadWorkspace(replicationMode())
@@ -3889,7 +3889,7 @@ class TimerRepository(
         if (!onlyIfExpired) return true
         return current.id == local.ownedTimerId &&
             current.status == TimerStatus.Running &&
-            TimerPresentation.elapsedAt(current, currentTimeMillis()) >= current.elapsedLimitMs
+            TimerPresentation.elapsedAt(current) >= current.elapsedLimitMs
     }
 
     // R54-A17: rebuilds project at the deterministic horizon, the newest
@@ -4449,6 +4449,7 @@ class TimerRepository(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            // expected-silent: network or server rejection surfaces in Settings and Today via planSyncError.
             actionMutex.withLock {
                 if (!acceptsCompletions(generation)) return@withLock
                 planSupported = error !is ApiException || error.statusCode != 404

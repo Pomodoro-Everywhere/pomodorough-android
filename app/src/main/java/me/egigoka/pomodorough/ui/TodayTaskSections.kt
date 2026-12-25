@@ -110,6 +110,7 @@ internal fun todayFinishedSessions(history: List<HistoryItem>, dayKey: LocalDayK
 
 private fun historyLocalDate(item: HistoryItem, zone: ZoneId): LocalDate? {
     val iso = item.endedAt ?: item.completedAt ?: item.startedAt ?: return null
+    // expected-silent: ignore malformed ISO timestamp when filtering today's rows.
     return runCatching { Instant.parse(iso).atZone(zone).toLocalDate() }.getOrNull()
 }
 
@@ -120,6 +121,7 @@ internal fun finishedSessionClockText(item: HistoryItem, zone: ZoneId): String {
     } else {
         item.endedAt ?: item.completedAt
     } ?: return ""
+    // expected-silent: fallback to blank clock text if timestamp is malformed.
     return runCatching {
         DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
             .withLocale(Locale.getDefault())
@@ -676,6 +678,7 @@ private fun handleRowReorderKey(
 }
 
 private fun formatFutureDay(isoDay: String): String =
+    // expected-silent: fallback to raw day string if ISO date is malformed.
     runCatching {
         DateTimeFormatter.ofPattern("MMM d", Locale.getDefault()).format(LocalDate.parse(isoDay))
     }.getOrDefault(isoDay)

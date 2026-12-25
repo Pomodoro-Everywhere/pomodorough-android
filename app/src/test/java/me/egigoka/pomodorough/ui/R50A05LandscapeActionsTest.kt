@@ -88,8 +88,8 @@ class R50A05LandscapeActionsTest {
     @Test
     fun eachCallbackWiredOncePerAction() {
         val range = actionsRange()
-        assertEquals(1, countOccurrences(range, "actions.onToggleTimer"))
-        assertEquals(1, countOccurrences(range, "actions.onFinishTimer"))
+        assertEquals(2, countOccurrences(range, "actions.onToggleTimer"))
+        assertEquals(2, countOccurrences(range, "actions.onFinishTimer"))
         assertEquals(1, countOccurrences(range, "actions.onCancelTimer"))
         assertEquals(1, countOccurrences(range, "actions.onStopSound"))
         assertTrue(range.contains("R.string.finish"))

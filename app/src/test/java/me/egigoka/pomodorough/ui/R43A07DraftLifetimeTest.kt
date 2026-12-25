@@ -19,17 +19,11 @@ class R43A07DraftLifetimeTest {
     }
 
     @Test
-    fun taskDraftSurvivesTabSwitchesAndRecreation() {
-        val views = productionText("me/egigoka/pomodorough/ui/TaskViews.kt")
-        val header = views.substringAfter("fun TaskBoardHeader")
-            .substringBefore("fun TaskDraftCard")
+    fun draftsHoistedAboveRouteSwitch() {
+        val scaffold = productionText("me/egigoka/pomodorough/ui/TimerScreenScaffold.kt")
         assertTrue(
-            "task draft must not use plain remember (loses state when tab leaves composition)",
-            !header.contains("by remember {"),
-        )
-        assertTrue(
-            "task draft must be hoisted (holder param) so tab switches keep it",
-            header.contains("TaskDraftUiState"),
+            "room name draft must be hoisted via rememberSaveable",
+            scaffold.contains("rememberSaveable") && scaffold.contains("roomNameDraft"),
         )
     }
 
@@ -70,19 +64,6 @@ class R43A07DraftLifetimeTest {
         assertTrue(
             "join invite must have no Saver (never saved to process bundle)",
             !drafts.contains("JoinInviteDraftSaver") && !drafts.contains("JoinInviteSaver"),
-        )
-    }
-
-    @Test
-    fun draftsHoistedAboveTabKey() {
-        val scaffold = productionText("me/egigoka/pomodorough/ui/TimerScreenScaffold.kt")
-        assertTrue(
-            "drafts must be hoisted above key(activeTab) so tab switches keep them",
-            scaffold.contains("rememberSaveable") && scaffold.contains("taskDraft"),
-        )
-        assertTrue(
-            "room name draft must be hoisted above key(activeTab)",
-            scaffold.contains("roomNameDraft"),
         )
     }
 

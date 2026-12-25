@@ -183,6 +183,7 @@ class TodayScreenTest {
 
         compose.onNodeWithTag(TodayPhoneLayoutTag).performScrollToNode(hasTestTag(TodayDoneToggleTag))
         compose.onNodeWithTag(TodayDoneToggleTag).performClick()
+        compose.onNodeWithTag(TodayPhoneLayoutTag).performScrollToNode(hasText("Done task"))
         compose.onNodeWithText("Done task").assertExists()
         compose.onNodeWithText("Reopen").performClick()
         assertEquals(listOf("t4" to false), doneCalls)
