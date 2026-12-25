@@ -51,6 +51,19 @@ class V2CommandParityTest {
         assertFalse(v2NeverSentCommandNormalized(drifted, start()))
     }
 
+    @Test
+    fun forgedOpenEndedDriftIsRejected() {
+        assertFalse(v2TimerCommandUnchanged(start().copy(openEnded = true), start()))
+        assertFalse(v2TimerCommandUnchanged(start().copy(openEnded = null), start().copy(openEnded = true)))
+        assertFalse(v2TimerCommandUnchanged(start().copy(openEnded = false), start()))
+    }
+
+    @Test
+    fun neverSentOpenEndedDriftIsRejected() {
+        assertFalse(v2NeverSentCommandNormalized(start().copy(openEnded = true), start()))
+        assertFalse(v2NeverSentCommandNormalized(start().copy(openEnded = null), start().copy(openEnded = true)))
+    }
+
     private fun start() = TimerCommand(
         id = "start-1",
         deviceSequence = 1,

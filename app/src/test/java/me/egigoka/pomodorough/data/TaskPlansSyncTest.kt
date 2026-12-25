@@ -134,4 +134,55 @@ class TaskPlansSyncTest {
         assertTrue(store.pending.isEmpty())
         assertEquals(listOf(taskA.id), store.todayList.map { it.taskId })
     }
+
+    @Test
+    fun slowClockClientMergeSucceedsWhenPendingEditIsFarAheadOfLocalClock() = runTest {
+        val prefs = context.getSharedPreferences("test-board-5", Context.MODE_PRIVATE).also { it.edit().clear().commit() }
+        val store = TaskPlanStore(db.timerDao(), prefs, dispatcher)
+        val futureEditMs = 1_800_000_600_000L
+        val slowClockNowMs = 1_800_000_000_000L // 10 min behind pending edit (> 5 min Core skew window)
+        store.open("account:u1", "2026-12-23", listOf(taskA, taskB), emptySet(), slowClockNowMs)
+        store.applyAction("2026-12-23", listOf(taskA, taskB), emptySet(), DayPlanAction.Plan(taskA.id, "first"), futureEditMs)
+
+        store.receiveSync(
+            sent = TaskPlanRequest(emptyList()),
+            response = TaskPlanResponse(plans = emptyList()),
+            activeTaskIds = setOf(taskA.id, taskB.id),
+            serverTaskIds = setOf(taskB.id),
+            today = "2026-12-23",
+            tasks = listOf(taskA, taskB),
+            completedTaskIds = emptySet(),
+            nowMs = slowClockNowMs,
+        )
+        assertEquals(listOf(taskA.id), store.todayList.map { it.taskId })
+        assertTrue(taskA.id in store.pending)
+    }
+
+    @Test
+    fun openWithResetClearsPreviousScopeAndNeverReAdoptsLegacyPreferences() = runTest {
+        val prefs = context.getSharedPreferences("test-board-6", Context.MODE_PRIVATE)
+        prefs.edit().clear()
+            .putString("day:account:u2", "2026-12-23")
+            .putStringSet("today:account:u2", setOf(taskA.id))
+            .putInt("estimate:account:u2:${taskA.id}", 4)
+            .commit()
+
+        val store = TaskPlanStore(db.timerDao(), prefs, dispatcher)
+        store.open("device:d1", "2026-12-23", listOf(taskA, taskB), emptySet(), 1_800_000_000_000L)
+        store.applyAction("2026-12-23", listOf(taskA, taskB), emptySet(), DayPlanAction.Plan(taskB.id, "first"), 1_800_000_000_100L)
+
+        store.open("account:u2", "2026-12-23", listOf(taskA, taskB), emptySet(), 1_800_000_000_500L, reset = true)
+
+        assertTrue(db.timerDao().taskPlans("device:d1").isEmpty())
+        assertTrue(db.timerDao().pendingTaskPlans("device:d1").isEmpty())
+        assertNull(db.timerDao().taskPlanMeta("device:d1"))
+        assertEquals(true, db.timerDao().taskPlanMeta("account:u2")?.adopted)
+        assertTrue(store.todayList.isEmpty())
+        assertTrue(store.plans.isEmpty())
+        assertTrue(store.pending.isEmpty())
+
+        val reopened = TaskPlanStore(db.timerDao(), prefs, dispatcher)
+        reopened.open("account:u2", "2026-12-23", listOf(taskA, taskB), emptySet(), 1_800_000_000_600L)
+        assertTrue(reopened.todayList.isEmpty())
+    }
 }

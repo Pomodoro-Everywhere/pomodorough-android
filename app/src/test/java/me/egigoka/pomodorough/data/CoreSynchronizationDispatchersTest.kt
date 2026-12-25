@@ -160,6 +160,55 @@ class CoreSynchronizationDispatchersTest {
     }
 
     @Test
+    fun reconciliationV2PreservesOpenEndedOnStartCommand() {
+        val sentInputs = mutableListOf<String>()
+        val recordingDispatch = { operation: String, input: String ->
+            if (operation == "reconcile.rebase.v2") sentInputs += input
+            dispatch(operation, input)
+        }
+        val openStart = TimerCommand(
+            id = "open-start-1",
+            deviceSequence = 1,
+            timerId = "timer-open-1",
+            type = CommandType.Start,
+            phase = TimerPhase.Focus,
+            plannedDurationMs = 1_500_000,
+            occurredAt = "2026-01-01T00:00:00Z",
+            hlcWallMs = ServerWallMs + 1_000L,
+            hlcCounter = 0,
+            observedElapsedMs = 0,
+            openEnded = true,
+        )
+        val result = CoreReconciliationDispatcher(recordingDispatch).rebaseV2(
+            local = CoreProjectionPending(
+                commands = listOf(DeviceOperation("device-1", openStart)),
+            ),
+            sent = CoreReconciliationSent(),
+            neverSent = CoreNeverSentProof(commands = listOf(openStart.id)),
+            response = emptyResponse(),
+            dependencies = emptyList(),
+        )
+
+        assertTrue(sentInputs.single().contains("\"openEnded\":true"))
+        assertEquals(true, result.pending.commands.single().value.openEnded)
+        assertEquals(true, result.projection.canonicalTimer?.openEnded)
+
+        sentInputs.clear()
+        val normalStart = openStart.copy(id = "normal-start-1", timerId = "timer-normal-1", openEnded = null)
+        val normalResult = CoreReconciliationDispatcher(recordingDispatch).rebaseV2(
+            local = CoreProjectionPending(
+                commands = listOf(DeviceOperation("device-1", normalStart)),
+            ),
+            sent = CoreReconciliationSent(),
+            neverSent = CoreNeverSentProof(commands = listOf(normalStart.id)),
+            response = emptyResponse(),
+            dependencies = emptyList(),
+        )
+        assertTrue(!sentInputs.single().contains("openEnded"))
+        assertEquals(null, normalResult.pending.commands.single().value.openEnded)
+    }
+
+    @Test
     fun reconciliationResolvesGeneratedBreakThroughRealWasm() {
         val finish = TimerCommand(
             id = "finish-1",

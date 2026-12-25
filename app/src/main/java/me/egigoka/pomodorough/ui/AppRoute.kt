@@ -72,13 +72,14 @@ internal fun TodayTopBar(
     dayKey: LocalDayKey,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val dateLabel = formatTodayDate(dayKey)
     val largeText = androidx.compose.ui.platform.LocalConfiguration.current.fontScale >= 1.3f
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = if (largeText) 0.dp else 4.dp),
+            .padding(horizontal = if (compact) 0.dp else 16.dp, vertical = if (largeText) 0.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {

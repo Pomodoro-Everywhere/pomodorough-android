@@ -1912,11 +1912,35 @@ class TimerRepository(
     private suspend fun ensureTaskForStart(task: StartParseTask?): String? {
         if (task == null) return null
         if (task.isNew) {
-            if (!addTask(task.title)) return null
+            if (!ensureTaskCreated(task.title)) return null
         } else if (task.taskId in state.value.completedTaskIds) {
             setTaskDone(task.taskId, done = false)
         }
         return task.taskId
+    }
+
+    private suspend fun ensureTaskCreated(title: String): Boolean {
+        if (!::local.isInitialized) return false
+        var accepted = false
+        val saved = mutationLock.withLock {
+            finishPendingTaskDeletionThen {
+                val task = taskFromSharedCore(title) ?: return@finishPendingTaskDeletionThen false
+                if (tasks.any { it.id == task.id }) {
+                    accepted = true
+                    return@finishPendingTaskDeletionThen false
+                }
+                val committed = !mutationsBlocked() && commitTaskOperationLocked(
+                    TaskOperationType.Upsert,
+                    task,
+                    select = false,
+                    identityValidated = true,
+                )
+                accepted = committed
+                committed
+            }
+        }
+        if (saved) afterLocalMutation()
+        return accepted
     }
 
     private suspend fun executeStartSkip() {
@@ -5654,6 +5678,16 @@ class TimerRepository(
         accountPublication.publish(::publishSnapshot)
     }
 
+    private fun uploadablePendingTaskPlans(): List<TaskPlanRecord> {
+        if ((!planSupported && taskPlans.incarnation == null) || taskScope.isEmpty()) return emptyList()
+        if (taskPlans.pending.isEmpty()) return emptyList()
+        val liveIds = buildSet(tasks.size + canonicalTasks.size) {
+            tasks.forEach { add(it.id) }
+            canonicalTasks.forEach { add(it.id) }
+        }
+        return taskPlans.pending.values.filter { it.taskId in liveIds }
+    }
+
     private fun publishedPendingCounts(accountQuarantined: Boolean): List<Int> {
         if (accountQuarantined) return List(7) { 0 }
         return listOf(
@@ -5663,7 +5697,7 @@ class TimerRepository(
             pendingAutoStartOperations.size,
             pendingSelectedTaskOperations.size,
             if (completionSupported && taskScope.isNotEmpty()) tasks.count { it.id in taskCompletions.journal.waiting } else 0,
-            if (planSupported && taskScope.isNotEmpty()) taskPlans.pending.size else 0,
+            uploadablePendingTaskPlans().size,
         )
     }
 
@@ -5673,7 +5707,7 @@ class TimerRepository(
         pendingDurationOperations.minOfOrNull { it.hlcWallMs },
         pendingAutoStartOperations.minOfOrNull { it.hlcWallMs },
         pendingSelectedTaskOperations.minOfOrNull { it.hlcWallMs },
-        if (planSupported && taskScope.isNotEmpty()) taskPlans.pending.values.minOfOrNull { it.updatedAtMs } else null,
+        uploadablePendingTaskPlans().minOfOrNull { it.updatedAtMs },
     ).minOrNull()
 
     private fun publishSnapshot(accountQuarantined: Boolean) {

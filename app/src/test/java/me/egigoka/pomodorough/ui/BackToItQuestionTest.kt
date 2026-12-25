@@ -114,6 +114,32 @@ class BackToItQuestionTest {
         assertEquals(listOf("continue:write"), calls)
     }
 
+    @Test
+    fun todayDialSectionShowsStopSoundAlongsideBackToItWhenBreakAlertIsActive() {
+        val ended = timer(TimerPhase.ShortBreak, TimerStatus.Completed)
+        val withAlert = heroState(ended, selectedTaskId = "write").copy(activeCompletionAlertTimerId = ended.id)
+        val current = androidx.compose.runtime.mutableStateOf(withAlert)
+        compose.setContent {
+            val appState = me.egigoka.pomodorough.data.AppState(
+                ready = true,
+                timer = ended,
+                completionAlertTimerId = current.value.activeCompletionAlertTimerId,
+                tasks = tasks,
+                selectedTaskId = "write",
+            )
+            PomodoroughTheme(darkTheme = false, breakTimer = ended) {
+                TodayDialSection(appState, current.value, actions, dialSize = 220.dp)
+            }
+        }
+        compose.onNodeWithTag(BackToItTag).assertExists()
+        compose.onNodeWithText("Stop sound").assertExists().performClick()
+        assertEquals(listOf("stopSound"), calls)
+
+        compose.runOnIdle { current.value = withAlert.copy(activeCompletionAlertTimerId = null) }
+        compose.onNodeWithTag(BackToItTag).assertExists()
+        compose.onNodeWithText("Stop sound").assertDoesNotExist()
+    }
+
     private fun heroState(timer: CanonicalTimer, selectedTaskId: String?, next: String = TimerPhase.Focus) =
         TimerHeroState(
             timer = timer,

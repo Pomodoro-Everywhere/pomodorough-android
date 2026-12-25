@@ -234,7 +234,7 @@ internal fun ConflictCard(onDismiss: () -> Unit, modifier: Modifier = Modifier) 
 }
 
 @Composable
-private fun ResetLocalAccountButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun ResetLocalAccountButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     TextButton(onClick = onClick, modifier = modifier.heightIn(min = 48.dp)) {
         Text(
             stringResource(R.string.reset_local_account),

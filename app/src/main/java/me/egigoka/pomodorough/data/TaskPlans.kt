@@ -228,8 +228,18 @@ internal class TaskPlanStore(
         reset: Boolean = false,
     ) {
         if (reset) {
+            if (scope.isNotEmpty() && scope != nextScope) dao.clearTaskPlanScope(scope)
             dao.clearTaskPlanScope(nextScope)
-        } else if (adoptLocal && scope.startsWith("device:") && scope != nextScope) {
+            val resetMeta = TaskPlanMetaEntity(scope = nextScope, adopted = true)
+            dao.upsertTaskPlanMeta(resetMeta)
+            scope = nextScope
+            meta = resetMeta
+            plans = emptyList()
+            pending = emptyMap()
+            refreshLists(today, tasks, completedTaskIds)
+            return
+        }
+        if (adoptLocal && scope.startsWith("device:") && scope != nextScope) {
             dao.adoptDevicePlanScope(scope, nextScope)
         }
         scope = nextScope
@@ -379,9 +389,11 @@ internal class TaskPlanStore(
         nowMs: Long,
     ): List<TaskPlanRecord> {
         if (localEdits.isEmpty()) return serverPlans
+        val mergeNowMs = maxOf(nowMs, localEdits.maxOf { it.updatedAtMs })
+            .coerceIn(1L, SyncWireBounds.MaxSafeInteger)
         var current = serverPlans
         localEdits.chunked(MaxBatchSize).forEach { chunk ->
-            current = core.mergePlans(taskIds, current, chunk, nowMs)
+            current = core.mergePlans(taskIds, current, chunk, mergeNowMs)
         }
         return current
     }

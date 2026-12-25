@@ -270,3 +270,42 @@ class TodayWideScreenTest {
         compose.onNodeWithTag(LaterRowTagPrefix + "t2").assertIsDisplayed()
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class, qualifiers = "en-w923dp-h411dp-land-420dpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class TodayCompactLandscapeScreenTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun compactLandscapeExposesSettingsMountainsTypedStartAndTodayLaterTasks() {
+        val tasks = listOf(FocusTask("t1", "Draft summary"), FocusTask("t2", "Someday backlog"))
+        val state = AppState(
+            ready = true,
+            tasks = tasks,
+            todayPlan = listOf(TodayPlannedTask("t1", estimate = 2)),
+            laterPlan = listOf(LaterPlannedTask("t2")),
+        )
+        compose.setContent {
+            PomodoroughTheme(darkTheme = false) { StaticPomodoroughScreen(state) }
+        }
+        compose.onNodeWithTag(TodayCompactLandscapeLayoutTag).assertExists()
+        compose.onNodeWithTag(SettingsButtonTag).assertIsDisplayed()
+        compose.onNodeWithTag(TodayMountainsStripTag).assertIsDisplayed()
+        compose.onNodeWithTag(TypedStartFieldTag).assertIsDisplayed()
+        compose.onNodeWithTag(TodayPlannedRowTagPrefix + "t1").assertExists()
+
+        compose.onNodeWithTag(TodayLaterToggleTag).performClick()
+        compose.onNodeWithTag(LaterRowTagPrefix + "t2").assertExists()
+
+        compose.onNodeWithTag(TodayMountainsStripTag).performClick()
+        compose.onNodeWithTag(MountainsScreenTag).assertExists()
+        compose.onNodeWithTag(RouteBackButtonTag).performClick()
+        compose.onNodeWithTag(TodayCompactLandscapeLayoutTag).assertExists()
+
+        compose.onNodeWithTag(SettingsButtonTag).performClick()
+        compose.onNodeWithTag(SettingsScreenTag).assertExists()
+        compose.onNodeWithTag(RouteBackButtonTag).performClick()
+        compose.onNodeWithTag(TodayCompactLandscapeLayoutTag).assertExists()
+    }
+}

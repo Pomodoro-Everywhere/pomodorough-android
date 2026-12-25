@@ -46,7 +46,8 @@ import me.egigoka.pomodorough.ui.TimerPreferences
 class MainActivity : ComponentActivity() {
     private lateinit var pendingTimerAction: PendingTimerActionCoordinator
     private val pendingLaunchers = mutableMapOf<String, ActivityResultLauncher<*>>()
-    private var pendingLaunchDestination by mutableStateOf<AppDestinationRoute?>(null)
+    internal var pendingLaunchDestination by mutableStateOf<AppDestinationRoute?>(null)
+        private set
     private val viewModel by viewModels<PomodoroughViewModel> {
         PomodoroughViewModel.Factory(
             (application as PomodoroughApplication).timerRepository,
@@ -74,8 +75,12 @@ class MainActivity : ComponentActivity() {
         rebindPendingTimerAction()
         enableEdgeToEdge()
         observeAppLifecycle()
-        handleLaunchIntent(intent)
+        onCreateLaunchIntent(savedInstanceState, intent)
         setContent { PomodoroughContent() }
+    }
+
+    internal fun onCreateLaunchIntent(savedInstanceState: Bundle?, intent: Intent?) {
+        if (savedInstanceState == null) handleLaunchIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {

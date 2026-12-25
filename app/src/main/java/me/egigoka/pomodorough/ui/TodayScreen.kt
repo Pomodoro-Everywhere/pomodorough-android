@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
@@ -44,6 +45,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import me.egigoka.pomodorough.R
 import me.egigoka.pomodorough.data.AppState
+import me.egigoka.pomodorough.data.AuthStatus
 import me.egigoka.pomodorough.data.FocusTask
 import me.egigoka.pomodorough.data.HistoryItem
 import me.egigoka.pomodorough.data.LaterPlannedTask
@@ -53,6 +55,8 @@ import me.egigoka.pomodorough.data.TodayPlannedTask
 
 internal const val TodayWideLayoutTag = "todayWideLayout"
 internal const val TodayPhoneLayoutTag = "todayPhoneLayout"
+internal const val TodayCompactLandscapeLayoutTag = "todayCompactLandscapeLayout"
+private const val CompactLandscapePanelShare = 0.4f
 
 internal data class TodayScreenData(
     val dayKey: LocalDayKey,
@@ -156,7 +160,10 @@ internal fun TodayScreen(
         val compactLandscape = maxHeight < MediumWindowHeightBreakpoint && maxWidth > maxHeight
         TimerPullToRefresh(state, actions.onRefresh, Modifier.fillMaxSize()) {
             when {
-                compactLandscape -> LandscapeTimerScreen(state, mutationsEnabled, contentActions)
+                compactLandscape -> TodayCompactLandscapeContent(
+                    state, heroState, data, actions, contentActions, listActions, ui,
+                    interactive, mutationsEnabled, onOpenMountains, onOpenSettings,
+                )
                 wide -> TodayWideContent(
                     state, heroState, data, actions, contentActions, listActions, ui,
                     interactive, mutationsEnabled, maxWidth, maxHeight, onOpenMountains, onOpenSettings,
@@ -167,6 +174,74 @@ internal fun TodayScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun TodayCompactLandscapeContent(
+    state: AppState, heroState: TimerHeroState, data: TodayScreenData,
+    actions: TimerScreenActions, contentActions: TimerContentActions, listActions: TodayListActions,
+    ui: TimerScreenUiState, interactive: TodayInteractiveState, mutationsEnabled: Boolean,
+    onOpenMountains: () -> Unit, onOpenSettings: () -> Unit,
+) {
+    val hushAlpha = breakHushAlpha()
+    val dayLandscape = rememberTodayLandscape(data.dayKey, state.history, actions.onComputeLandscape)
+    var showLater by rememberSaveable { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .systemBarsPadding()
+            .padding(horizontal = 16.dp)
+            .testTag(TodayCompactLandscapeLayoutTag),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TodayCompactLandscapePanel(
+            state, data, dayLandscape, actions, contentActions, listActions, ui, interactive,
+            showLater, { showLater = !showLater }, mutationsEnabled, hushAlpha,
+            onOpenMountains, onOpenSettings,
+            Modifier.weight(CompactLandscapePanelShare).fillMaxHeight(),
+        )
+        TimerHero(
+            state = heroState,
+            actions = contentActions.hero,
+            landscape = true,
+            modifier = Modifier
+                .weight(1f - CompactLandscapePanelShare)
+                .fillMaxHeight()
+                .padding(vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun TodayCompactLandscapePanel(
+    state: AppState, data: TodayScreenData, dayLandscape: me.egigoka.pomodorough.data.LandscapeResult?,
+    actions: TimerScreenActions, contentActions: TimerContentActions, listActions: TodayListActions,
+    ui: TimerScreenUiState, interactive: TodayInteractiveState, showLater: Boolean, onToggleLater: () -> Unit,
+    mutationsEnabled: Boolean, hushAlpha: Float, onOpenMountains: () -> Unit, onOpenSettings: () -> Unit,
+    modifier: Modifier,
+) {
+    LazyColumn(
+        state = ui.todayListState,
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        contentPadding = PaddingValues(top = 4.dp, bottom = tabListBottomPadding(ui)),
+    ) {
+        item(key = "top_bar") { TodayTopBar(data.dayKey, onOpenSettings, compact = true) }
+        item(key = "mountains_strip") { TodayMountainsStrip(dayLandscape, onOpenMountains, showNowMark = true) }
+        if (state.localAccountResetRequired && state.authStatus != AuthStatus.SignedOut) {
+            item(key = "reset_local") { ResetLocalAccountButton(contentActions.header.onResetLocalAccount) }
+        }
+        item(key = "compact_messages") { TimerScreenMessages(state, contentActions) }
+        item(key = "typed_start") { TodayTypedStart(state, mutationsEnabled, actions, Modifier.alpha(hushAlpha)) }
+        finishedSessionsSection(
+            data.finishedToday, data.knownTaskTitles, data.dayKey.zone,
+            interactive.showEarlier, interactive.onToggleEarlier, Modifier.alpha(hushAlpha),
+        )
+        todayTaskSections(
+            data, interactive, actions.taskEditing.editingTaskId, mutationsEnabled, listActions,
+            Modifier.alpha(hushAlpha), laterExpanded = showLater, onToggleLater = onToggleLater,
+        )
     }
 }
 
@@ -358,6 +433,8 @@ private fun LazyListScope.todayTaskSections(
     mutationsEnabled: Boolean,
     listActions: TodayListActions,
     rowModifier: Modifier,
+    laterExpanded: Boolean = true,
+    onToggleLater: (() -> Unit)? = null,
 ) {
     todayPlanSection(
         data.todayRows, data.tasksById, data.finishedCounts, interactive.selectedRowId,
@@ -366,6 +443,7 @@ private fun LazyListScope.todayTaskSections(
     laterPlanSection(
         data.laterRows, data.tasksById, data.finishedCounts, interactive.selectedRowId,
         editingTaskId, mutationsEnabled, interactive.onSelectRow, listActions, rowModifier,
+        expanded = laterExpanded, onToggleExpanded = onToggleLater,
     )
     doneTasksSection(
         data.doneTasks, data.finishedCounts, interactive.showDone,
@@ -428,6 +506,9 @@ internal fun TodayDialSection(
         TimerOrbit(heroState, palette, dialSize)
         TodayDialCaption(state, heroState, flowing, ink)
         if (breakJustEnded(state.timer)) {
+            if (timerControlState(heroState).hasActiveCompletionAlert) {
+                TodayStopSoundButton(heroState.ready, actions.onStopSound)
+            }
             BackToItQuestion(heroState, actions, ink)
         } else {
             TodayControlBar(heroState, actions, flowing)
@@ -501,6 +582,17 @@ private fun TodayControlBar(
 }
 
 @Composable
+private fun TodayStopSoundButton(enabled: Boolean, onStopSound: () -> Unit) {
+    val border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = ControlOutlineAlpha))
+    OutlinedButton(
+        onClick = onStopSound,
+        enabled = enabled,
+        modifier = Modifier.heightIn(min = 48.dp),
+        border = border,
+    ) { Text(stringResource(R.string.stop_sound)) }
+}
+
+@Composable
 private fun TodaySecondaryActions(
     state: TimerHeroState,
     controls: TimerControlState,
@@ -510,10 +602,7 @@ private fun TodaySecondaryActions(
     val border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = ControlOutlineAlpha))
     when {
         controls.active -> TodayActiveSecondaryActions(state, controls, flowing, border, actions)
-        controls.hasActiveCompletionAlert -> OutlinedButton(
-            onClick = actions.onStopSound, enabled = state.ready,
-            modifier = Modifier.heightIn(min = 48.dp), border = border,
-        ) { Text(stringResource(R.string.stop_sound)) }
+        controls.hasActiveCompletionAlert -> TodayStopSoundButton(state.ready, actions.onStopSound)
         else -> skipDestinationPhase(state)?.let { destination ->
             OutlinedButton(
                 onClick = { actions.onSelectPhase(destination) }, enabled = state.ready,

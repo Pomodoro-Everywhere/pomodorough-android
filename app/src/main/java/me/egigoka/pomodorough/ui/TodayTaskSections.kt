@@ -74,6 +74,7 @@ import me.egigoka.pomodorough.domain.elapsedMinutes
 
 internal const val TodayShowEarlierTag = "todayShowEarlier"
 internal const val TodayDoneToggleTag = "todayDoneToggle"
+internal const val TodayLaterToggleTag = "todayLaterToggle"
 internal const val TodayNowLineTag = "todayNowLine"
 internal const val TodayPlannedRowTagPrefix = "todayPlannedRow_"
 internal const val LaterRowTagPrefix = "laterRow_"
@@ -274,9 +275,21 @@ internal fun LazyListScope.laterPlanSection(
     onSelectRow: (String?) -> Unit,
     actions: TodayListActions,
     rowModifier: Modifier,
+    expanded: Boolean = true,
+    onToggleExpanded: (() -> Unit)? = null,
 ) {
     if (laterRows.isEmpty()) return
-    item(key = "later_heading") { SectionHeading(stringResource(R.string.later), rowModifier.padding(top = 8.dp)) }
+    if (onToggleExpanded != null) {
+        item(key = "later_toggle") {
+            TextButton(
+                onClick = onToggleExpanded,
+                modifier = rowModifier.padding(top = 4.dp).heightIn(min = 48.dp).testTag(TodayLaterToggleTag),
+            ) { Text(stringResource(R.string.later)) }
+        }
+        if (!expanded) return
+    } else {
+        item(key = "later_heading") { SectionHeading(stringResource(R.string.later), rowModifier.padding(top = 8.dp)) }
+    }
     items(laterRows, key = { "later_${it.taskId}" }) { row ->
         val task = tasksById[row.taskId] ?: return@items
         val meta = PlannedRowMeta(
