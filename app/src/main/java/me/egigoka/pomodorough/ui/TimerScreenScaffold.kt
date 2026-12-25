@@ -123,7 +123,7 @@ internal fun TimerScreen(state: AppState, actions: TimerScreenActions) {
             LocalApplyPreset provides actions.onApplyPreset,
             LocalSyncNeedsAttention provides (rememberSyncAttention(state) != null),
         ) {
-            DeviceRoleScreen(state, timerContentActions(actions, ui.dialogs).hero, mutationsEnabled, preferences) {
+            DeviceRoleScreen(state, timerContentActions(choices, ui.dialogs).hero, mutationsEnabled, preferences) {
                 TimerScreenLayout(state, choices, ui, mutationsEnabled, recentHistory)
             }
         }

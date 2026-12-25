@@ -141,6 +141,11 @@ private fun ClockPanes(dial: @Composable (Dp) -> Unit, caption: @Composable () -
         ClockFoldPanes(fold, dial, caption)
         return
     }
+    StandardClockPanes(dial, caption)
+}
+
+@Composable
+private fun StandardClockPanes(dial: @Composable (Dp) -> Unit, caption: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val width = maxWidth
         val height = maxHeight
@@ -166,24 +171,30 @@ private fun ClockFoldPanes(fold: FoldWindowState, dial: @Composable (Dp) -> Unit
     }
     val split = panes?.let(::foldContentLayout) as? FoldContentLayout.Split
     val density = androidx.compose.ui.platform.LocalDensity.current
-    Layout(
+    Box(
         modifier = Modifier.fillMaxSize().testTag("clock_fold").onGloballyPositioned { coordinates ->
             val origin = coordinates.positionInWindow()
             bounds = ContentBoundsInWindow(origin.x, origin.y, coordinates.size.width, coordinates.size.height)
         },
-        content = {
-            val first = split?.panes?.first
-            val side = first?.let { with(density) { kotlin.math.min(it.width, it.height).toDp() } } ?: 0.dp
-            Box { dial(side * ClockDialShare) }
-            Box(Modifier.wrapContentSize()) { caption() }
-        },
-    ) { measurables, constraints ->
-        val regions = split?.panes?.let { listOf(it.first, it.second) }
-        layout(constraints.maxWidth, constraints.maxHeight) {
-            if (regions == null) return@layout
-            measurables.zip(regions).forEach { (measurable, region) ->
-                // Absolute placement keeps physical panes in place under RTL.
-                measurable.measure(Constraints.fixed(region.width, region.height)).place(region.left, region.top)
+    ) {
+        if (split == null) {
+            StandardClockPanes(dial, caption)
+        } else {
+            val regions = listOf(split.panes.first, split.panes.second)
+            val side = with(density) { kotlin.math.min(split.panes.first.width, split.panes.first.height).toDp() }
+            Layout(
+                modifier = Modifier.fillMaxSize(),
+                content = {
+                    Box { dial(side * ClockDialShare) }
+                    Box(Modifier.wrapContentSize()) { caption() }
+                },
+            ) { measurables, constraints ->
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    measurables.zip(regions).forEach { (measurable, region) ->
+                        // Absolute placement keeps physical panes in place under RTL.
+                        measurable.measure(Constraints.fixed(region.width, region.height)).place(region.left, region.top)
+                    }
+                }
             }
         }
     }

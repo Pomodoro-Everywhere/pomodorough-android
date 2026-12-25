@@ -71,7 +71,29 @@ class SyncAttentionTest {
         assertEquals(SyncAttention.ChangeRefused, syncAttention(all.copy(noticeAction = null, historyResolution = null), now))
         val storage = all.copy(noticeAction = null, historyResolution = null, conflict = null)
         assertEquals(SyncAttention.StorageFailed, syncAttention(storage, now))
-        assertEquals(SyncAttention.ChangesWaiting, syncAttention(storage.copy(localStorageReadFailed = false), now))
+        assertEquals(
+            SyncAttention.ChangesWaiting,
+            syncAttention(storage.copy(authStatus = AuthStatus.SignedIn, localStorageReadFailed = false), now),
+        )
+    }
+
+    @Test
+    fun localOnlyUsersNeverSeeWaitingOrExpiredBanners() {
+        val signedOutOld = AppState(authStatus = AuthStatus.SignedOut, oldestPendingAtMs = 0)
+        assertNull(syncAttention(signedOutOld, now))
+        val offlineOld = AppState(
+            authStatus = AuthStatus.SignedOut,
+            network = IrohNetworkState(mode = ReplicationMode.OFFLINE),
+            notice = "x",
+            noticeAction = NoticeAction.RetrySignIn,
+            oldestPendingAtMs = 0,
+        )
+        assertNull(syncAttention(offlineOld, now))
+        val irohOld = AppState(
+            network = IrohNetworkState(mode = ReplicationMode.IROH),
+            oldestPendingAtMs = 0,
+        )
+        assertEquals(SyncAttention.ChangesWaiting, syncAttention(irohOld, now))
     }
 
     @Test

@@ -46,13 +46,18 @@ internal fun syncAttention(state: AppState, nowMs: Long): SyncAttention? = when 
     state.historyResolution != null || state.accountSwitch != null -> SyncAttention.ChoiceNeeded
     changeRefused(state) -> SyncAttention.ChangeRefused
     state.localStorageReadFailed || state.localAccountResetRequired -> SyncAttention.StorageFailed
-    changesWaiting(state.oldestPendingAtMs, nowMs) -> SyncAttention.ChangesWaiting
+    syncRouteActive(state) && changesWaiting(state.oldestPendingAtMs, nowMs) -> SyncAttention.ChangesWaiting
     else -> null
 }
 
+private fun syncRouteActive(state: AppState): Boolean =
+    state.network.mode == ReplicationMode.IROH ||
+        (state.network.mode == ReplicationMode.CENTRALIZED && state.authStatus == AuthStatus.SignedIn)
+
 // An expired or failed sign-in leaves the account signed out with a sign-in retry notice.
 internal fun signInExpired(state: AppState): Boolean =
-    state.authStatus == AuthStatus.SignedOut && state.notice != null &&
+    state.network.mode == ReplicationMode.CENTRALIZED &&
+        state.authStatus == AuthStatus.SignedOut && state.notice != null &&
         state.noticeAction == NoticeAction.RetrySignIn
 
 private fun changeRefused(state: AppState): Boolean =
@@ -65,7 +70,7 @@ internal fun changesWaiting(oldestPendingAtMs: Long?, nowMs: Long): Boolean =
 /** Re-reads the clock once when the oldest queued change crosses the 24-hour limit. */
 @Composable
 internal fun rememberSyncAttention(state: AppState): SyncAttention? {
-    val oldest = state.oldestPendingAtMs
+    val oldest = if (syncRouteActive(state)) state.oldestPendingAtMs else null
     var now by remember(oldest) { mutableLongStateOf(System.currentTimeMillis()) }
     if (oldest != null && !changesWaiting(oldest, now)) {
         LaunchedEffect(oldest) {
