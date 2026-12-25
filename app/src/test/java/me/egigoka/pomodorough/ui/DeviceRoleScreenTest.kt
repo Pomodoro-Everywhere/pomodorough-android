@@ -200,7 +200,7 @@ class DeviceRoleScreenTest {
     @androidx.compose.runtime.Composable
     private fun FullApp(state: AppState) {
         androidx.compose.foundation.layout.Column {
-            AppHeader(state, AppHeaderActions({}, {}, {}))
+            TodayTopBar(LocalDayKey.current(), onOpenSettings = {})
             androidx.compose.material3.Text("Full app")
         }
     }

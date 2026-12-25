@@ -61,7 +61,8 @@ internal fun signInExpired(state: AppState): Boolean =
         state.noticeAction == NoticeAction.RetrySignIn
 
 private fun changeRefused(state: AppState): Boolean =
-    state.conflict != null || state.completionSyncError || state.syncStatus == SyncStatus.Conflict ||
+    state.conflict != null || state.completionSyncError || state.planSyncError ||
+        state.syncStatus == SyncStatus.Conflict ||
         (state.network.mode == ReplicationMode.IROH && state.network.status == IrohConnectionStatus.CONFLICT)
 
 internal fun changesWaiting(oldestPendingAtMs: Long?, nowMs: Long): Boolean =
@@ -125,12 +126,13 @@ private fun queueSizeLabel(count: Int): String =
     }
 
 /** The card a sync attention puts in the page flow. Sign-in uses the notice card it already has. */
-internal enum class SyncMessage { Conflict, CompletionRefused, ChangesWaiting }
+internal enum class SyncMessage { Conflict, CompletionRefused, PlanRefused, ChangesWaiting }
 
 internal fun syncMessage(state: AppState, attention: SyncAttention?): SyncMessage? = when (attention) {
     SyncAttention.ChangeRefused -> when {
         state.conflict != null -> SyncMessage.Conflict
         state.completionSyncError -> SyncMessage.CompletionRefused
+        state.planSyncError -> SyncMessage.PlanRefused
         else -> null
     }
     SyncAttention.ChangesWaiting -> SyncMessage.ChangesWaiting
@@ -146,6 +148,12 @@ internal fun SyncMessageCard(message: SyncMessage, actions: TimerContentActions,
         )
         SyncMessage.CompletionRefused -> SyncAttentionCard(
             stringResource(R.string.completion_sync_error),
+            stringResource(R.string.retry),
+            actions.onSyncNow,
+            modifier,
+        )
+        SyncMessage.PlanRefused -> SyncAttentionCard(
+            stringResource(R.string.plan_sync_error),
             stringResource(R.string.retry),
             actions.onSyncNow,
             modifier,

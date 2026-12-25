@@ -94,7 +94,7 @@ internal class R49A04NoticePaneFixture(
                             .absolutePadding(left = 13.dp, top = 17.dp, right = 29.dp, bottom = 31.dp)) {
                             HalfOpenTimerScreen(
                                 state, true, actions(),
-                                FoldWindowState(FoldPosture.HalfOpen, environment.orientation, hinge), MainTab.Timer, {},
+                                FoldWindowState(FoldPosture.HalfOpen, environment.orientation, hinge),
                             )
                         }
                     }

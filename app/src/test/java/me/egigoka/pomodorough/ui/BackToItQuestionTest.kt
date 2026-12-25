@@ -89,15 +89,21 @@ class BackToItQuestionTest {
     }
 
     @Test
-    fun expandedTimerPaneShowsBreakSuggestionAndBackToItQuestion() {
+    fun todayDialSectionShowsBreakSuggestionAndBackToItQuestion() {
         val running = timer(TimerPhase.ShortBreak, TimerStatus.Running, id = "a")
         val runningState = heroState(running, selectedTaskId = "write")
         val ended = timer(TimerPhase.ShortBreak, TimerStatus.Completed)
         val endedState = heroState(ended, selectedTaskId = "write")
-        var current = androidx.compose.runtime.mutableStateOf(runningState)
+        val current = androidx.compose.runtime.mutableStateOf(runningState)
         compose.setContent {
+            val appState = me.egigoka.pomodorough.data.AppState(
+                ready = true,
+                timer = current.value.timer,
+                tasks = tasks,
+                selectedTaskId = current.value.selectedTaskId,
+            )
             PomodoroughTheme(darkTheme = false, breakTimer = current.value.timer) {
-                TimerPaneHero(current.value, actions, viewportHeight = 700.dp)
+                TodayDialSection(appState, current.value, actions, dialSize = 220.dp)
             }
         }
         compose.onNodeWithTag(BreakSuggestionTag).assertExists()

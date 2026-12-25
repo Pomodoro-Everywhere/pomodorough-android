@@ -43,49 +43,15 @@ class R56A09TalkBackHeadingsTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun appHeaderMarksOnlyBrandMarkAsHeading() {
+    fun todayTopBarMarksOnlyTodayAsHeading() {
         compose.setContent {
             PomodoroughTheme(darkTheme = false) {
-                AppHeader(
-                    state = AppState(ready = true, authStatus = AuthStatus.SignedOut),
-                    actions = AppHeaderActions(onSignIn = {}, onLogout = {}, onResetLocalAccount = {}),
-                )
+                TodayTopBar(LocalDayKey.current(), onOpenSettings = {})
             }
         }
-        compose.onNodeWithText("pomodorough").assert(isHeading())
-        compose.onNodeWithText("Sign in").assert(isHeading().not())
-        // DESIGN §4: the header no longer shows the sync status at all.
-        compose.onNodeWithText("Saved on this device").assertDoesNotExist()
-        assertEquals(listOf("pomodorough"), headingTexts())
-    }
-
-    @Test
-    fun taskViewsMarkOnlyTaskBoardTitleAsHeading() {
-        val summary = TaskDailySummary(FocusTask("task-1", "Write release notes"), 1, 25 * 60_000L)
-        compose.setContent {
-            PomodoroughTheme(darkTheme = false) {
-                Column {
-                    TaskBoardHeader(
-                        summaries = listOf(summary),
-                        mutationsEnabled = true,
-                        onAddTask = { _, done -> done(true) },
-                        draftState = TaskDraftUiState(),
-                    )
-                    TaskSummaryRow(
-                        summary = summary,
-                        mutationsEnabled = true,
-                        actions = TaskRowActions(onDelete = {}),
-                        isFocusTask = true,
-                    )
-                }
-            }
-        }
-        compose.onNodeWithText("Task board").assert(isHeading())
-        compose.onNodeWithText("TASK BOARD").assertDoesNotExist()
-        compose.onNodeWithText("Add task").assert(isHeading().not())
-        compose.onNodeWithContentDescription("Focus task, Write release notes").assert(isHeading().not())
-        compose.onNodeWithContentDescription("More actions for Write release notes").assert(isHeading().not())
-        assertEquals(listOf("Task board"), headingTexts())
+        compose.onNodeWithText("Today").assert(isHeading())
+        compose.onNodeWithContentDescription("Settings").assert(isHeading().not())
+        assertEquals(listOf("Today"), headingTexts())
     }
 
     @Test
@@ -108,48 +74,6 @@ class R56A09TalkBackHeadingsTest {
         compose.onNodeWithText("Focus").assert(isHeading().not())
         compose.onNodeWithContentDescription("Auto-start breaks").assert(isHeading().not())
         assertEquals(listOf("Timer settings"), headingTexts())
-    }
-
-    @Test
-    fun arrivalsViewsMarkTitleAndCompletedFocusAsHeadings() {
-        val task = FocusTask("task-1", "Write release notes")
-        val item = HistoryItem(
-            id = "h-1",
-            timerId = "t-1",
-            phase = TimerPhase.Focus,
-            status = TimerStatus.Completed,
-            plannedDurationMs = 25 * 60_000L,
-            elapsedMs = 25 * 60_000L,
-            taskId = task.id,
-            completedAt = "2026-01-01T12:00:00Z",
-        )
-        compose.setContent {
-            PomodoroughTheme(darkTheme = false) {
-                Column {
-                    HistoryTitle(count = 1, runLogLabel = R.string.run_log_this_device)
-                    CompletedFocusBreakdown(history = listOf(item), tasks = listOf(task))
-                    HistoryRow(item = item, taskTitle = task.title, showPending = false)
-                }
-            }
-        }
-        compose.onNodeWithText("Sessions").assert(isHeading())
-        compose.onNodeWithText("Completed focus").assert(isHeading())
-        compose.onNodeWithContentDescription("Completed focus summary.", substring = true)
-            .assert(isHeading().not())
-        assertEquals(listOf("Sessions", "Completed focus"), headingTexts())
-    }
-
-    @Test
-    fun emptyCompletedFocusKeepsHeadingOutsideSummaryBody() {
-        compose.setContent {
-            PomodoroughTheme(darkTheme = false) {
-                CompletedFocusBreakdown(history = emptyList(), tasks = emptyList())
-            }
-        }
-        compose.onNodeWithText("Completed focus").assert(isHeading())
-        compose.onNodeWithContentDescription("Completed focus summary. No completed focus sessions.")
-            .assert(isHeading().not())
-        assertEquals(listOf("Completed focus"), headingTexts())
     }
 
     @Test

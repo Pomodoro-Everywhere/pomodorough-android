@@ -60,15 +60,6 @@ class BreakSuggestionTest {
         assertFalse(breakOwnsScreen(null))
     }
 
-    @Test
-    fun onlyTheTaskAndHistoryListsAreHushed() {
-        assertTrue(hushedDuringBreak(MainTab.Tasks))
-        assertTrue(hushedDuringBreak(MainTab.Arrivals))
-        assertFalse(hushedDuringBreak(MainTab.Timer))
-        assertFalse(hushedDuringBreak(MainTab.Pattern))
-        assertFalse(hushedDuringBreak(MainTab.Network))
-    }
-
     private fun timer(phase: String, status: String) = CanonicalTimer(
         id = "t",
         phase = phase,

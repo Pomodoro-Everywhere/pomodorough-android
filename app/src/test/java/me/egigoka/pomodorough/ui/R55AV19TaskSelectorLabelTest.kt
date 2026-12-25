@@ -157,7 +157,7 @@ class R55AV19TaskSelectorLabelTest {
             val width = constraints.maxWidth
             val bounds = HingeBoundsPx(width / 2, 0, width / 2, constraints.maxHeight)
             val fold = FoldWindowState(FoldPosture.HalfOpen, FoldHingeOrientation.Vertical, bounds)
-            HalfOpenTimerScreen(state, true, NoActions, fold, MainTab.Timer, {})
+            HalfOpenTimerScreen(state, true, NoActions, fold)
         }
     }
 

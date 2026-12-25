@@ -402,7 +402,7 @@ class R55AV01FoldPaneContrastTest {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val bounds = hinge.bounds(constraints.maxWidth, constraints.maxHeight)
             val fold = FoldWindowState(FoldPosture.HalfOpen, hinge.orientation, bounds)
-            HalfOpenTimerScreen(appState(case, notice), true, NoActions, fold, MainTab.Timer, {})
+            HalfOpenTimerScreen(appState(case, notice), true, NoActions, fold)
         }
     }
 

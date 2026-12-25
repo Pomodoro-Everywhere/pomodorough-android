@@ -125,21 +125,8 @@ class PomodoroughScreenTest {
         // DESIGN §4: a calm local queue says nothing on the main screen.
         composeRule.onNodeWithText("Saved on this device").assertDoesNotExist()
         composeRule.onNodeWithText("Local clock · sign in to sync").assertDoesNotExist()
-        composeRule.onNode(hasText("History") or hasContentDescription("History")).performClick()
-        composeRule.onNodeWithText("Sessions").assertExists()
-        composeRule.onNodeWithText("Focus · queued").assertDoesNotExist()
-        val completedFocusRow = hasContentDescription("Focus, Completed", substring = true)
-        arrivalsRunLogList().performScrollToNode(completedFocusRow)
-        composeRule.onNode(completedFocusRow).assertExists()
-    }
-
-    // R55-AV32: the run log is the only list of a compact Arrivals tab (a
-    // short landscape window adds the rail list) and the trailing pane of an
-    // expanded one (an unfolded Fold or a tablet).
-    private fun arrivalsRunLogList(): SemanticsNodeInteraction {
-        val expanded = composeRule.onAllNodes(hasTestTag(TrailingPaneTag)).fetchSemanticsNodes().isNotEmpty()
-        if (expanded) return composeRule.onNodeWithTag(TrailingPaneTag)
-        return composeRule.onNode(hasScrollToIndexAction() and !hasTestTag(RailListTag))
+        composeRule.onNodeWithTag(TodayMountainsStripTag).performClick()
+        composeRule.onNodeWithTag(MountainsScreenTag).assertExists()
     }
 
     @Test

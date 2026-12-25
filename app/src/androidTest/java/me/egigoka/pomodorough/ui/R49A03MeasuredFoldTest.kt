@@ -81,7 +81,6 @@ class R49A03MeasuredFoldTest(
                                 HalfOpenTimerScreen(
                                     AppState(ready = true, authStatus = AuthStatus.SignedOut), true, actions(),
                                     FoldWindowState(FoldPosture.HalfOpen, orientation, originalHinge),
-                                    MainTab.Timer, {},
                                 )
                             }
                         }

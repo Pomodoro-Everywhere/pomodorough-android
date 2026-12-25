@@ -170,5 +170,3 @@ internal const val BreakHushAlpha = 0.86f
 @Composable
 internal fun breakHushAlpha(): Float =
     LocalBreakNight.current?.let { lerp(1f, BreakHushAlpha, it.progress) } ?: 1f
-
-internal fun hushedDuringBreak(tab: MainTab): Boolean = tab == MainTab.Tasks || tab == MainTab.Arrivals

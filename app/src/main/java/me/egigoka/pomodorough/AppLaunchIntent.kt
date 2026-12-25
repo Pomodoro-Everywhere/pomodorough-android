@@ -7,7 +7,7 @@ internal sealed interface AppLaunchAction {
     data class OpenDestination(val route: AppDestinationRoute) : AppLaunchAction
 }
 
-internal enum class AppDestinationRoute { Today, Mountains, Settings }
+enum class AppDestinationRoute { Today, Mountains, Settings }
 
 /**
  * DESIGN §8 & §10: parses app shortcuts, assistant intents, and deep links.

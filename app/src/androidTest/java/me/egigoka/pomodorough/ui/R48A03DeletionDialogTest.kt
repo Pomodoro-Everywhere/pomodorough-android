@@ -134,10 +134,7 @@ class R48A03DeletionDialogTest {
     }
 
     private fun openDeleteDialog() {
-        scrollRailTo(MainTab.entries.indexOf(MainTab.Tasks))
-        railTab(MainTab.Tasks).performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(label(R.string.account)).performClick()
+        composeRule.onNodeWithTag(SettingsButtonTag).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText(label(R.string.delete_account))
             .performScrollTo().performClick()
@@ -162,25 +159,6 @@ class R48A03DeletionDialogTest {
             .getOrNull(SemanticsProperties.EditableText)?.text.orEmpty()
         assertTrue("Input must preserve $v, actual=$actual", actual == v)
         return n
-    }
-
-    private fun railTab(tab: MainTab): SemanticsNodeInteraction {
-        val name = hasText(label(tab.labelRes)) or
-            hasContentDescription(label(tab.labelRes))
-        val matcher = name and hasClickAction() and
-            SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
-        return composeRule.onNode(matcher)
-    }
-
-    private fun scrollRailTo(index: Int) {
-        // Literal must match RailListTag in TimerScreenContent.kt;
-        // a string keeps this compiling against unfixed code.
-        if (composeRule.onAllNodesWithTag("landscapeRailList")
-                .fetchSemanticsNodes().size != 1
-        ) return
-        composeRule.onNodeWithTag("landscapeRailList")
-            .performScrollToIndex(index)
-        composeRule.waitForIdle()
     }
 
     private fun showFixed(w: Int, h: Int, s: Float, c: MutableList<String>) {
