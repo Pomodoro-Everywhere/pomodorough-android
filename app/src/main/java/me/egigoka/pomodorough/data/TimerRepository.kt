@@ -245,6 +245,7 @@ class TimerRepository(
     }
     private val coreSkipDestination by lazy { CoreSkipDestinationDispatcher(coreDispatch) }
     private val coreBreakLength by lazy { CoreBreakLengthDispatcher(coreDispatch) }
+    private val coreStartParse by lazy { CoreStartParseDispatcher(coreDispatch) }
     private val coreHlc by lazy { CoreHlcDispatcher(coreDispatch) }
     private val mutationCoordinator by lazy {
         TimerMutationCoordinator(
@@ -1805,6 +1806,93 @@ class TimerRepository(
             }
         }
         if (saved) afterLocalMutation()
+    }
+
+    override fun parseStartText(text: String): StartParseResult? {
+        if (!initialized.isCompleted || !::local.isInitialized || mutationFailure != null) return null
+        val snapshot = state.value
+        val nextBreak = when {
+            snapshot.settings.selectedPhase == TimerPhase.LongBreak -> TimerPhase.LongBreak
+            snapshot.skipDestinationPhase == TimerPhase.LongBreak -> TimerPhase.LongBreak
+            else -> TimerPhase.ShortBreak
+        }
+        return try {
+            coreStartParse.parse(
+                CoreStartParseInput(
+                    text = text,
+                    tasks = snapshot.tasks,
+                    completedTaskIds = snapshot.completedTaskIds,
+                    selectedTaskId = snapshot.selectedTaskId,
+                    nextBreakPhase = nextBreak,
+                    timerStatus = snapshot.timer?.status ?: "idle",
+                ),
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            CrashReporter.report(error)
+            null
+        }
+    }
+
+    override suspend fun submitStartText(text: String, openEndedDefault: Boolean): StartParseResult? {
+        initialize()
+        val parsed = parseStartText(text) ?: return null
+        when (parsed.action) {
+            StartParseAction.StartFocus -> executeStartFocus(parsed, openEndedDefault)
+            StartParseAction.StartBreak -> startSession(
+                phase = parsed.phase ?: TimerPhase.ShortBreak,
+                plannedDurationMs = parsed.plannedDurationMs,
+                openEnded = false,
+            )
+            StartParseAction.Plan -> executePlanFromStart(parsed)
+            StartParseAction.Pause -> if (state.value.timer?.status == TimerStatus.Running) toggleTimer()
+            StartParseAction.Resume -> if (state.value.timer?.status == TimerStatus.Paused) toggleTimer()
+            StartParseAction.Finish -> finishTimer()
+            StartParseAction.Cancel -> cancelAndClearTimer()
+            StartParseAction.Skip -> executeStartSkip()
+            StartParseAction.None -> Unit
+        }
+        return parsed
+    }
+
+    private suspend fun executeStartFocus(parsed: StartParseResult, openEndedDefault: Boolean) {
+        val taskId = ensureTaskForStart(parsed.task)
+        if (taskId != null && state.value.selectedTaskId != taskId) selectTask(taskId)
+        startSession(
+            phase = TimerPhase.Focus,
+            plannedDurationMs = parsed.plannedDurationMs,
+            openEnded = parsed.openEnded || openEndedDefault,
+        )
+    }
+
+    private suspend fun executePlanFromStart(parsed: StartParseResult) {
+        val taskId = ensureTaskForStart(parsed.task) ?: return
+        onPlanFromStart(taskId, parsed.position ?: "last")
+    }
+
+    private suspend fun onPlanFromStart(taskId: String, position: String) {
+        if (position == "first" && state.value.timer?.status in activeStatuses) {
+            selectNextTask(taskId)
+        }
+    }
+
+    private suspend fun ensureTaskForStart(task: StartParseTask?): String? {
+        if (task == null) return null
+        if (task.isNew) {
+            if (!addTask(task.title)) return null
+        } else if (task.taskId in state.value.completedTaskIds) {
+            setTaskDone(task.taskId, done = false)
+        }
+        return task.taskId
+    }
+
+    private suspend fun executeStartSkip() {
+        if (state.value.timer?.status in activeStatuses) cancelAndClearTimer()
+        val destination = state.value.skipDestinationPhase ?: skipDestinationPhase()
+        if (destination != null && destination != state.value.settings.selectedPhase) {
+            selectPhase(destination)
+        }
     }
 
     override suspend fun startFocusTask(taskId: String) = repeatFocus(taskId, openEnded = false)

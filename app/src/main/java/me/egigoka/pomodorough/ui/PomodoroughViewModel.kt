@@ -84,6 +84,10 @@ class PomodoroughViewModel(
         }
 
     fun toggleTimer() = launch { repository.toggleTimer(openEndedFocus = flowHooks.openEndedFocusEnabled()) }
+    fun parseStartText(text: String) = repository.parseStartText(text)
+    fun submitStartText(text: String) = launch {
+        repository.submitStartText(text, openEndedDefault = flowHooks.openEndedFocusEnabled())
+    }
     fun finishTimer() = launch { repository.finishTimer() }
     fun cancelTimer() = launch { repository.cancelAndClearTimer() }
     fun clearTimer() = launch { repository.clearTimer() }

@@ -478,4 +478,22 @@
     <string name="timer_flowing_description">%1$s past plan, %2$s, %3$s</string>
     <string name="widget_status_flow">Flow %1$s</string>
     <string name="route_failure_outdated_invite">This invite came from an older version of Pomodorough. Update the other device and create a new invite.</string>
+    <string name="typed_start_placeholder">Type to start, for example 50 taxes</string>
+    <string name="typed_start_label">Type to start</string>
+    <string name="typed_start_focus_duration_task">%1$s %2$s, %3$s</string>
+    <string name="typed_start_focus_duration">%1$s %2$s</string>
+    <string name="typed_start_focus_task">%1$s, %2$s</string>
+    <string name="typed_start_next_task">Next: %1$s</string>
+    <string name="typed_start_add_today">Add to today: %1$s</string>
+    <string name="typed_start_skip">Skip</string>
+    <string name="typed_start_reason_timer_active">A timer is running</string>
+    <string name="typed_start_reason_no_active_timer">No timer running</string>
+    <string name="typed_start_reason_missing_title">Type a task name</string>
+    <string name="typed_start_reason_invalid_title">Task name is too long</string>
+    <string name="shortcut_start_focus">Start focus</string>
+    <string name="shortcut_start_focus_long">Type to start a focus session</string>
+    <string name="shortcut_start_flow">Flow focus</string>
+    <string name="shortcut_start_flow_long">Start an open-ended flow focus</string>
+    <string name="shortcut_start_break">Short break</string>
+    <string name="shortcut_start_break_long">Start a break</string>
 </resources>

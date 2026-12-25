@@ -71,7 +71,21 @@ class MainActivity : ComponentActivity() {
         rebindPendingTimerAction()
         enableEdgeToEdge()
         observeAppLifecycle()
+        handleLaunchIntent(intent)
         setContent { PomodoroughContent() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleLaunchIntent(intent)
+    }
+
+    private fun handleLaunchIntent(intent: Intent?) {
+        when (val action = AppLaunchIntent.parse(intent)) {
+            is AppLaunchAction.TypedStart -> if (action.autoSubmit) viewModel.submitStartText(action.text)
+            is AppLaunchAction.OpenDestination, null -> Unit
+        }
     }
 
     override fun onDestroy() {

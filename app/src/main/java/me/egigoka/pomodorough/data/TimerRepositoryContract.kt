@@ -25,6 +25,8 @@ interface TimerRepositoryContract {
         plannedDurationMs: Long? = null,
         openEnded: Boolean = false,
     ) = toggleTimer(openEnded)
+    fun parseStartText(text: String): StartParseResult? = null
+    suspend fun submitStartText(text: String, openEndedDefault: Boolean = false): StartParseResult? = null
     suspend fun finishTimer()
     suspend fun cancelAndClearTimer()
     suspend fun clearTimer()
