@@ -107,6 +107,7 @@ data class CanonicalTimer(
     val taskId: String? = null,
     val startedByDeviceId: String? = null,
     val lastIntent: TimerIntent? = null,
+    val startedAt: String? = null,
 )
 
 @Serializable(with = TimerCommandSerializer::class)
@@ -208,6 +209,7 @@ data class HistoryItem(
     // Core 0.55.0 records it on every row it writes. A row stored before then
     // has no value; it stays null and is never written back with a default.
     val elapsedMs: Long? = null,
+    val startedAt: String? = null,
 )
 
 @Serializable
