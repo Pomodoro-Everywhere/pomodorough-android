@@ -106,6 +106,7 @@ private data class StoredCommand(
     val generatedByFinishCommandId: String?,
     val physicalOccurredAt: String?,
     val neverSent: Boolean = false,
+    val openEnded: Boolean = false,
 )
 
 @Serializable
@@ -186,7 +187,7 @@ private fun LocalWorkspaceSnapshot.toStored(carrySafeBase: Boolean) = StoredWork
         StoredCommand(
             id, deviceSequence, timerId, type, phase, plannedDurationMs, occurredAt,
             hlcWallMs, hlcCounter, observedElapsedMs, taskId, generatedByFinishCommandId,
-            physicalOccurredAt, neverSent,
+            physicalOccurredAt, neverSent, openEnded,
         )
     } },
     taskOperations = taskOperations.map { value -> value.run {
@@ -231,7 +232,7 @@ private fun StoredWorkspace.toEntity() = LocalWorkspaceSnapshot(
         PendingCommandEntity(
             id, deviceSequence, timerId, type, phase, plannedDurationMs, occurredAt,
             hlcWallMs, hlcCounter, observedElapsedMs, taskId, generatedByFinishCommandId,
-            physicalOccurredAt, neverSent,
+            physicalOccurredAt, neverSent, openEnded,
         )
     } },
     taskOperations = taskOperations.map { value -> value.run {

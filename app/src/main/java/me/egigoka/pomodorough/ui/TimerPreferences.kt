@@ -27,6 +27,16 @@ internal class TimerPreferences(context: Context) {
     var deviceRole by mutableStateOf(DeviceRole.fromWire(file.getString("device_role", null)))
         private set
 
+    /** DESIGN §7: keep counting after zero on focus sessions. Off by default, never synced. */
+    var flowMode by mutableStateOf(file.getBoolean(FlowModeKey, false))
+        private set
+
+    fun chooseFlowMode(enabled: Boolean) {
+        if (enabled == flowMode) return
+        flowMode = enabled
+        file.edit { putBoolean(FlowModeKey, enabled) }
+    }
+
     /** A role change is a local view choice: it never creates a timer command. */
     fun chooseDeviceRole(role: DeviceRole) {
         if (role == deviceRole) return
@@ -51,6 +61,16 @@ internal class TimerPreferences(context: Context) {
         file.edit {
             putStringSet("presets", presets.map { "${it.focus},${it.shortBreak},${it.longBreak}" }.toSet())
         }
+    }
+
+    companion object {
+        private const val PreferencesName = "timer_preferences"
+        private const val FlowModeKey = "flow_mode"
+
+        fun isFlowModeEnabled(context: Context): Boolean =
+            context.applicationContext
+                .getSharedPreferences(PreferencesName, Context.MODE_PRIVATE)
+                .getBoolean(FlowModeKey, false)
     }
 }
 

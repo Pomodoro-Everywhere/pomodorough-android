@@ -26,8 +26,14 @@ import me.egigoka.pomodorough.data.TimerStatus
 import me.egigoka.pomodorough.data.iroh.ReplicationMode
 import me.egigoka.pomodorough.data.auth.GoogleCredentialProvider
 
+data class TimerFlowHooks(
+    val flowZeroAlert: (suspend (timerId: String) -> Boolean)? = null,
+    val openEndedFocusEnabled: () -> Boolean = { false },
+)
+
 class PomodoroughViewModel(
     private val repository: TimerRepositoryContract,
+    private val flowHooks: TimerFlowHooks = TimerFlowHooks(),
     // R48-A01: foreground expiry delivers its alert through the same
     // shared coordinator as the alarm receiver. Null keeps legacy
     // fakes silent; production wires the system completion notifier.
@@ -73,11 +79,11 @@ class PomodoroughViewModel(
     fun deleteAccount(confirmation: String) = launch { repository.deleteAccount(confirmation) }
     fun refresh() = repository.refresh()
     internal val startFocusTask: ((String) -> Unit)? =
-        (repository as? me.egigoka.pomodorough.data.TaskFocusStarter)?.let { starter ->
-            { id -> launch { starter.startFocusTask(id) } }
+        (repository as? me.egigoka.pomodorough.data.TaskFocusStarter)?.let { _ ->
+            { id -> launch { repository.repeatFocus(id, openEnded = flowHooks.openEndedFocusEnabled()) } }
         }
 
-    fun toggleTimer() = launch { repository.toggleTimer() }
+    fun toggleTimer() = launch { repository.toggleTimer(openEndedFocus = flowHooks.openEndedFocusEnabled()) }
     fun finishTimer() = launch { repository.finishTimer() }
     fun cancelTimer() = launch { repository.cancelAndClearTimer() }
     fun clearTimer() = launch { repository.clearTimer() }
@@ -107,7 +113,9 @@ class PomodoroughViewModel(
     fun setAutoStart(enabled: Boolean) = launch { repository.setAutoStart(enabled) }
     fun selectNextTask(taskId: String?) = launch { repository.selectNextTask(taskId) }
     fun setTaskDone(taskId: String, done: Boolean) = launch { repository.setTaskDone(taskId, done) }
-    fun repeatFocus(taskId: String?) = launch { repository.repeatFocus(taskId) }
+    fun repeatFocus(taskId: String?) = launch {
+        repository.repeatFocus(taskId, openEnded = flowHooks.openEndedFocusEnabled())
+    }
     fun addDuringFocus(title: String, useNext: Boolean, result: (Boolean) -> Unit) {
         launch { result(repository.addDuringFocus(title, useNext)) }
     }
@@ -196,6 +204,7 @@ class PomodoroughViewModel(
                 if (timerId == null) return@collectLatest
                 while (isActive) {
                     delay(500)
+                    deliverFlowZeroAlert(timerId)
                     if (finishExpiredTimerAndAlert(timerId)) return@collectLatest
                 }
             }
@@ -236,13 +245,29 @@ class PomodoroughViewModel(
         }
     }
 
+    private suspend fun deliverFlowZeroAlert(timerId: String) {
+        val notify = flowHooks.flowZeroAlert ?: return
+        try {
+            repository.consumeFlowZeroAlert(timerId, notify)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            handleEndAnnouncementFailure(error)
+        }
+    }
+
     class Factory(
         private val repository: TimerRepositoryContract,
+        private val flowHooks: TimerFlowHooks = TimerFlowHooks(),
         private val completionAlert: (suspend (timerId: String) -> Boolean)? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return PomodoroughViewModel(repository, completionAlert) as T
+            return PomodoroughViewModel(
+                repository = repository,
+                flowHooks = flowHooks,
+                completionAlert = completionAlert,
+            ) as T
         }
     }
 }

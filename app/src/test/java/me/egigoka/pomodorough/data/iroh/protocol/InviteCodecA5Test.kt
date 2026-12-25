@@ -54,14 +54,14 @@ class InviteCodecA5Test {
 
     @Test
     fun versionRequiresCanonicalIntegerToken() {
-        val noncanonicalVersions = listOf("1e0", "1E+000", "1.0", "1.00", "01", "+1")
+        val noncanonicalVersions = listOf("2e0", "2E+000", "2.0", "2.00", "02", "+2")
 
         noncanonicalVersions.forEach { version ->
             assertVersionRejected(payloadWithVersion(version))
             assertVersionRejected(payloadWithVersion("\n  $version  \t", escapedKey = true))
         }
 
-        val spacedCanonical = payloadWithVersion("\n  1  \t", escapedKey = true)
+        val spacedCanonical = payloadWithVersion("\n  2  \t", escapedKey = true)
         assertEquals("ticket", IrohRoomInvite.decode(encodePayload(spacedCanonical)).endpointTicket)
     }
 
@@ -95,10 +95,10 @@ class InviteCodecA5Test {
         val malformedPayloads = listOf(
             "{",
             "[]",
-            """{"v":1,"roomId":"$RoomId","roomSecret":"$EncodedRoomSecret"}""",
+            """{"v":2,"roomId":"$RoomId","roomSecret":"$EncodedRoomSecret"}""",
             validPayload("ticket").dropLast(1) + ",\"extra\":true}",
             validPayload("ticket").dropLast(1) + ",\"roomName\":null}",
-            """{"v":1,"roomId":"$RoomId","endpointTicket":1,"roomSecret":"$EncodedRoomSecret"}""",
+            """{"v":2,"roomId":"$RoomId","endpointTicket":1,"roomSecret":"$EncodedRoomSecret"}""",
         )
 
         malformedPayloads.forEach { payload ->
@@ -138,7 +138,7 @@ private fun encodePayload(payload: String): String =
     IrohProtocolV1.InvitePrefix + Base64Url.encode(payload.encodeToByteArray())
 
 private fun validPayload(endpointTicket: String): String =
-    """{"v":1,"roomId":"$RoomId","endpointTicket":"$endpointTicket","roomSecret":"$EncodedRoomSecret"}"""
+    """{"v":2,"roomId":"$RoomId","endpointTicket":"$endpointTicket","roomSecret":"$EncodedRoomSecret"}"""
 
 private fun payloadWithVersion(version: String, escapedKey: Boolean = false): String {
     val versionKey = if (escapedKey) "\\u0076" else "v"
@@ -150,7 +150,7 @@ private fun maximallyEscapedPayload(): String {
     val escapedSecret = escapeAscii(EncodedRoomSecret)
     val escapedTicket = escapeAscii("a".repeat(IrohProtocolV1.MaxEndpointTicketBytes))
     val escapedRoomName = "\\uD83D\\uDE80".repeat(64)
-    return """{"${escapeAscii("v")}":1,"${escapeAscii("roomId")}":"$escapedRoomId","${escapeAscii("roomName")}":"$escapedRoomName","${escapeAscii("endpointTicket")}":"$escapedTicket","${escapeAscii("roomSecret")}":"$escapedSecret"}"""
+    return """{"${escapeAscii("v")}":2,"${escapeAscii("roomId")}":"$escapedRoomId","${escapeAscii("roomName")}":"$escapedRoomName","${escapeAscii("endpointTicket")}":"$escapedTicket","${escapeAscii("roomSecret")}":"$escapedSecret"}"""
 }
 
 private fun escapeAscii(value: String): String = buildString(value.length * 6) {

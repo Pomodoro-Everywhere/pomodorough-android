@@ -162,7 +162,12 @@ internal object TimerSyncValidation {
         require(command.taskId == null || command.taskId.isNotBlank()) {
             "Saved timer command task is invalid"
         }
-        require(command.observedElapsedMs in 0..command.plannedDurationMs) {
+        require(
+            command.openEnded == null ||
+                (command.openEnded == true && command.type == CommandType.Start && command.phase == TimerPhase.Focus),
+        ) { "Saved timer command openEnded flag is invalid" }
+        val maxElapsed = if (command.phase == TimerPhase.Focus) MaxTimerDurationMs else command.plannedDurationMs
+        require(command.observedElapsedMs in 0..maxElapsed) {
             "Saved timer command elapsed time is invalid"
         }
         require(command.type != CommandType.Start || command.observedElapsedMs == 0L) {
@@ -185,7 +190,8 @@ internal object TimerSyncValidation {
         require(command.taskId == null || isUuid(command.taskId)) {
             "Saved retarget task is invalid"
         }
-        require(command.observedElapsedMs in 0..command.plannedDurationMs) {
+        require(command.openEnded == null) { "Saved retarget openEnded flag is invalid" }
+        require(command.observedElapsedMs in 0..MaxTimerDurationMs) {
             "Saved retarget elapsed time is invalid"
         }
     }
@@ -279,9 +285,14 @@ internal object TimerSyncValidation {
         protocolRequire(timer.status in timerStatuses, "$source returned an invalid timer status")
         protocolRequire(timer.plannedDurationMs in DurationLimits.MinMs..MaxTimerDurationMs,
             "$source returned an invalid timer duration")
-        protocolRequire(timer.elapsedAtAnchorMs in 0..timer.plannedDurationMs,
+        protocolRequire(timer.openEnded == null || (timer.openEnded == true && timer.phase == TimerPhase.Focus),
+            "$source returned an invalid timer openEnded flag")
+        protocolRequire(timer.elapsedAtAnchorMs in 0..timer.elapsedLimitMs,
             "$source returned invalid timer elapsed time")
         protocolRequire(parseInstant(timer.anchorAt), "$source returned an invalid timer timestamp")
+        timer.startedAt?.let {
+            protocolRequire(parseInstant(it), "$source returned an invalid timer start timestamp")
+        }
         timer.taskId?.let { validateCanonicalTaskId(it, source) }
         timer.lastIntent?.let { intent ->
             protocolRequire(intent.type in commandTypes && intent.commandId.isNotBlank(),
@@ -311,8 +322,15 @@ internal object TimerSyncValidation {
             "$source returned an invalid history status")
         protocolRequire(item.plannedDurationMs in DurationLimits.MinMs..MaxTimerDurationMs,
             "$source returned an invalid history duration")
-        protocolRequire(item.elapsedMs?.let { it in 0..item.plannedDurationMs } ?: true,
+        protocolRequire(item.openEnded == null || (item.openEnded == true && item.phase == TimerPhase.Focus),
+            "$source returned an invalid history openEnded flag")
+        protocolRequire(item.elapsedMs?.let { it in 0..item.elapsedLimitMs } ?: true,
             "$source returned an invalid history elapsed time")
+        item.startedAt?.let {
+            protocolRequire(parseInstant(it), "$source returned an invalid history start timestamp")
+        }
+        protocolRequire(item.startEstimated == null || item.startEstimated == true,
+            "$source returned an invalid history startEstimated flag")
         protocolRequire(!item.pending, "$source returned pending canonical history")
         if (item.status == TimerStatus.Completed) validateCompletedHistoryTime(item, source)
         else protocolRequire(item.endedAt != null && parseInstant(item.endedAt),

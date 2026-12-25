@@ -121,7 +121,7 @@ class IrohProtocolTest {
             }
         }
 
-        val validPair = "{\"v\":1,\"roomId\":\"$roomId\",\"endpointTicket\":\"endpoint-ticket\",\"roomSecret\":\"${Base64Url.encode(secret)}\",\"roomName\":\"\\uD83C\\uDFA8\"}"
+        val validPair = "{\"v\":2,\"roomId\":\"$roomId\",\"endpointTicket\":\"endpoint-ticket\",\"roomSecret\":\"${Base64Url.encode(secret)}\",\"roomName\":\"\\uD83C\\uDFA8\"}"
         assertEquals(
             "\uD83C\uDFA8",
             IrohRoomInvite.decode(
@@ -134,13 +134,13 @@ class IrohProtocolTest {
     fun operationOptionalsRejectExplicitNullWhileRequiredCursorsAcceptIt() {
         val roomId = IrohProtocolV1.roomId(ByteArray(32) { it.toByte() })
         val requestId = IrohProtocolV1.requestId(1_000_000)
-        val withNullTitle = """{"protocolVersion":1,"roomId":"$roomId","requestId":"$requestId","kind":"operationsResult","records":[{"domain":"task","deviceId":"device-test0001","operation":{"id":"operation-test0001","taskId":"task-test000001","type":"delete","title":null,"occurredAt":"1970-01-01T00:16:40Z","hlcWallMs":1000000,"hlcCounter":0}}]}"""
+        val withNullTitle = """{"protocolVersion":2,"roomId":"$roomId","requestId":"$requestId","kind":"operationsResult","records":[{"domain":"task","deviceId":"device-test0001","operation":{"id":"operation-test0001","taskId":"task-test000001","type":"delete","title":null,"occurredAt":"1970-01-01T00:16:40Z","hlcWallMs":1000000,"hlcCounter":0}}]}"""
 
         assertThrows(IllegalArgumentException::class.java) {
             IrohMessageCodec.decode(withNullTitle.encodeToByteArray())
         }
 
-        val inventory = """{"protocolVersion":1,"roomId":"$roomId","requestId":"$requestId","kind":"inventory","after":null,"limit":1024}"""
+        val inventory = """{"protocolVersion":2,"roomId":"$roomId","requestId":"$requestId","kind":"inventory","after":null,"limit":1024}"""
         assertEquals(null, (IrohMessageCodec.decode(inventory.encodeToByteArray()) as IrohRpcMessage.Inventory).value.after)
     }
 
@@ -148,7 +148,7 @@ class IrohProtocolTest {
     fun helloAcceptsWindowsPeer() {
         val roomId = IrohProtocolV1.roomId(ByteArray(32) { it.toByte() })
         val requestId = IrohProtocolV1.requestId(1_000_000)
-        val hello = """{"protocolVersion":1,"roomId":"$roomId","requestId":"$requestId","kind":"hello","deviceId":"device-windows01","endpointTicket":"endpoint-ticket","platform":"windows"}"""
+        val hello = """{"protocolVersion":2,"roomId":"$roomId","requestId":"$requestId","kind":"hello","deviceId":"device-windows01","endpointTicket":"endpoint-ticket","platform":"windows"}"""
 
         val decoded = IrohMessageCodec.decode(hello.encodeToByteArray()) as IrohRpcMessage.Hello
 

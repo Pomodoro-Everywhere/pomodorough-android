@@ -119,7 +119,7 @@
     <string name="route_unavailable">Route unavailable</string>
     <string name="no_peer_endpoint_is_running">No peer endpoint is running.</string>
     <string name="binding_encrypted_iroh_transport">Starting the encrypted peer route.</string>
-    <string name="foreground_endpoint_is_listening_on_pomodorough_sync_v1">Foreground endpoint is listening on Pomodorough Sync v1.</string>
+    <string name="foreground_endpoint_is_listening_on_pomodorough_sync_v1">Foreground endpoint is listening on Pomodorough Sync v2.</string>
     <string name="pulling_bounded_inventory_and_immutable_operations">Pulling bounded inventory and immutable operations.</string>
     <string name="no_peer_is_online_local_changes_remain_durable">No peer is online. Local changes remain durable.</string>
     <string name="two_payloads_claim_one_immutable_operation_id_replication">Two payloads claim one immutable operation ID. Replication is stopped.</string>
@@ -471,4 +471,11 @@
     <string name="remote_next">Next</string>
     <string name="remote_stop">Stop</string>
     <string name="clock_controls_hint">Tap to show controls</string>
+    <string name="phase_flow">Flow</string>
+    <string name="flow_mode_title">Keep counting after zero</string>
+    <string name="flow_mode_hint">Focus sessions run past their plan until you finish them.</string>
+    <string name="flow_zero_alert">Planned time reached. Still counting.</string>
+    <string name="timer_flowing_description">%1$s past plan, %2$s, %3$s</string>
+    <string name="widget_status_flow">Flow %1$s</string>
+    <string name="route_failure_outdated_invite">This invite came from an older version of Pomodorough. Update the other device and create a new invite.</string>
 </resources>

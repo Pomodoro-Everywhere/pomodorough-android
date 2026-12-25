@@ -25,7 +25,7 @@ import kotlinx.coroutines.BuildersKt;
 
 public final class ReleaseIrohSmokeInstrumentation extends Instrumentation {
     private static final byte[] ALPN =
-            "me.egigoka.pomodorough/sync/1".getBytes(StandardCharsets.UTF_8);
+            "me.egigoka.pomodorough/sync/2".getBytes(StandardCharsets.UTF_8);
     private static final long TIMEOUT_SECONDS = 60L;
     private String expectedAbi;
 

@@ -311,10 +311,11 @@ internal class CoreProjectionDispatcher(
         val coreTimer = base.canonicalTimer?.takeUnless { timer ->
             history.any { it.timerId == timer.id }
         }
+        val coreHistory = history.map(HistoryItem::forCoreHistory)
         return buildJsonObject {
             put("base", buildJsonObject {
                 put("canonicalTimer", coreTimer?.let(wireJson::encodeToJsonElement) ?: JsonNull)
-                put(historyField, wireJson.encodeToJsonElement(history))
+                put(historyField, wireJson.encodeToJsonElement(coreHistory))
                 put("tasks", wireJson.encodeToJsonElement(base.tasks))
                 put("durationsMs", buildJsonObject {
                     put(TimerPhase.Focus, base.durationsMs.focus)
@@ -465,20 +466,25 @@ internal class CoreProjectionDispatcher(
 
     private fun validateTimer(timer: CanonicalTimer?) {
         if (timer == null) return
+        val validOpen = timer.openEnded == null || (timer.openEnded == true && timer.phase == TimerPhase.Focus)
+        val validStartedAt = timer.startedAt == null || runCatching { Instant.parse(timer.startedAt) }.isSuccess
         if (timer.id.isBlank() || timer.phase !in TimerPhase.all || timer.status !in TimerStatuses ||
-            !validDuration(timer.plannedDurationMs) || timer.elapsedAtAnchorMs !in 0..timer.plannedDurationMs ||
+            !validDuration(timer.plannedDurationMs) || !validOpen || !validStartedAt ||
+            timer.elapsedAtAnchorMs !in 0..timer.elapsedLimitMs ||
             runCatching { Instant.parse(timer.anchorAt) }.isFailure
         ) throw CoreProjectionException.InvalidOutput("Shared Core returned invalid timer")
     }
 
     private fun validHistory(item: HistoryItem): Boolean {
+        val validOpen = item.openEnded == null || (item.openEnded == true && item.phase == TimerPhase.Focus)
         if (item.id.isBlank() || item.timerId.isBlank() || item.phase !in TimerPhase.all ||
-            item.status !in TerminalStatuses || !validDuration(item.plannedDurationMs)
+            item.status !in TerminalStatuses || !validDuration(item.plannedDurationMs) || !validOpen
         ) return false
         // Core 0.55.0 fills elapsedMs on every projected row, old rows included; the
         // history views count only this value, so a row without it fails closed.
         val elapsed = item.elapsedMs ?: return false
-        if (elapsed !in 0..item.plannedDurationMs) return false
+        if (elapsed !in 0..item.elapsedLimitMs) return false
+        if (item.startedAt != null && runCatching { Instant.parse(item.startedAt) }.isFailure) return false
         val endedAt = item.endedAt
         if (endedAt != null && runCatching { Instant.parse(endedAt) }.isFailure) return false
         val completedAt = item.completedAt

@@ -681,6 +681,7 @@ internal fun routeFailureDescription(failure: IrohRouteFailure): Int = when (fai
     IrohRouteFailure.ROUTE_CHANGE -> R.string.route_failure_route_change
     IrohRouteFailure.ROOM_CREATE -> R.string.route_failure_room_create
     IrohRouteFailure.ROOM_JOIN -> R.string.route_failure_room_join
+    IrohRouteFailure.OUTDATED_INVITE -> R.string.route_failure_outdated_invite
     IrohRouteFailure.ROOM_LEAVE -> R.string.route_failure_room_leave
     IrohRouteFailure.INVITE_REFRESH -> R.string.route_failure_invite_refresh
     IrohRouteFailure.SAVED_OPERATIONS_RECOVERY -> R.string.route_failure_saved_operations_recovery

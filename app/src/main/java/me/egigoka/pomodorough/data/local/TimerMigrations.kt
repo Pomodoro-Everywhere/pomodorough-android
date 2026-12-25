@@ -331,4 +331,10 @@ internal object TimerMigrations {
             )
         }
     }
+
+    val Migration19To20 = object : Migration(19, 20) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE pending_commands ADD COLUMN openEnded INTEGER NOT NULL DEFAULT 0")
+        }
+    }
 }

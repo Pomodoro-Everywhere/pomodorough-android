@@ -123,14 +123,14 @@ class IrohRetargetTest {
     fun unknownCapabilityIsRejectedFailClosed() {
         val roomId = IrohProtocolV1.roomId(ByteArray(32) { it.toByte() })
         val requestId = IrohProtocolV1.requestId(1_000_000)
-        val envelope = """{"protocolVersion":1,"roomId":"$roomId","requestId":"$requestId","kind":"hello","deviceId":"$DeviceId","endpointTicket":"endpoint-ticket","platform":"android","capabilities":["future-unknown-v9"]}"""
+        val envelope = """{"protocolVersion":2,"roomId":"$roomId","requestId":"$requestId","kind":"hello","deviceId":"$DeviceId","endpointTicket":"endpoint-ticket","platform":"android","capabilities":["future-unknown-v9"]}"""
         assertThrows(IllegalArgumentException::class.java) {
             IrohMessageCodec.decode(envelope.encodeToByteArray())
         }
     }
 
     private fun hello(capabilities: List<String>) = IrohHello(
-        protocolVersion = 1,
+        protocolVersion = 2,
         roomId = "room-test0001",
         requestId = "request-test0001",
         kind = "hello",

@@ -34,7 +34,9 @@ internal fun MiniTimer(state: AppState, mutationsEnabled: Boolean, onToggle: () 
     val title = if (timer.phase == TimerPhase.Focus && timer.taskId != null) {
         state.tasks.find { it.id == timer.taskId }?.title ?: state.knownTasks.find { it.id == timer.taskId }?.title
     } else null
-    val seconds by rememberTimerClock(timer, timer.plannedDurationMs).totalSecondsState
+    val clock = rememberTimerClock(timer, timer.plannedDurationMs)
+    val seconds by clock.totalSecondsState
+    val flowing by clock.flowingState
     val openTimer = stringResource(R.string.timer)
     Surface(
         modifier = Modifier.fadeOnChange(paused to title),
@@ -49,10 +51,20 @@ internal fun MiniTimer(state: AppState, mutationsEnabled: Boolean, onToggle: () 
             ) {
                 Column(Modifier.fillMaxWidth()) {
                     Text(
-                        timerTimeText(seconds / 60, seconds % 60, paused, MaterialTheme.colorScheme.primary),
+                        timerTimeText(
+                            seconds / 60,
+                            seconds % 60,
+                            paused,
+                            MaterialTheme.colorScheme.primary,
+                            prefix = if (flowing) "+" else "",
+                        ),
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    Text(title ?: phaseLabel(timer.phase), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        title ?: phaseLabel(if (flowing) FlowDuskPhase else timer.phase),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
             Button(

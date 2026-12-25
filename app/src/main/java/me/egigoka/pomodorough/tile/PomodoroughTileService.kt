@@ -45,7 +45,10 @@ class PomodoroughTileService : TileService() {
         super.onClick()
         scope.launch {
             val repository = timerRepository()
-            toggleTimerFromTile(repository)
+            toggleTimerFromTile(
+                repository,
+                openEndedFocus = me.egigoka.pomodorough.ui.TimerPreferences.isFlowModeEnabled(this@PomodoroughTileService),
+            )
             render(repository.state.value)
         }
     }
@@ -59,7 +62,7 @@ class PomodoroughTileService : TileService() {
     private suspend fun renderWhileRunning(state: AppState) {
         while (true) {
             val timing = render(state)
-            if (timing !is TimerSurfaceTiming.Running) return
+            if (timing !is TimerSurfaceTiming.Running && timing !is TimerSurfaceTiming.Flowing) return
             delay(TickMs)
         }
     }
@@ -104,9 +107,12 @@ private const val Tag = "PomodoroughTile"
 
 // UX round 2: the tile starts the timer through the repository entry point,
 // which first completes a task delete that still waits for Undo.
-internal suspend fun toggleTimerFromTile(repository: TimerRepositoryContract) {
+internal suspend fun toggleTimerFromTile(
+    repository: TimerRepositoryContract,
+    openEndedFocus: Boolean = false,
+) {
     try {
-        repository.toggleTimer()
+        repository.toggleTimer(openEndedFocus)
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {

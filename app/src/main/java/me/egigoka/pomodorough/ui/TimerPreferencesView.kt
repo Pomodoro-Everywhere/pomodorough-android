@@ -47,7 +47,24 @@ internal fun LocalTimerSettings() {
         )
     }
     if (preferences.playbackFailed) Text(stringResource(R.string.rain_failed), color = MaterialTheme.colorScheme.error)
+    FlowModeToggle(preferences)
     DeviceRoleChoice(preferences)
+}
+
+@Composable
+private fun FlowModeToggle(preferences: TimerPreferences) {
+    val label = stringResource(R.string.flow_mode_title)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.flow_mode_hint), style = MaterialTheme.typography.bodyMedium)
+        }
+        Switch(
+            checked = preferences.flowMode,
+            onCheckedChange = preferences::chooseFlowMode,
+            modifier = Modifier.semantics { contentDescription = label },
+        )
+    }
 }
 
 /** DESIGN §6: "This device is", stored on this device only. */

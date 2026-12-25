@@ -364,6 +364,7 @@ internal fun timerHeroState(
     selectedTaskId = state.displayedTaskId(),
     mutationsEnabled = mutationsEnabled,
     skipDestinationPhase = state.skipDestinationPhase,
+    nextBreakDurationMs = state.nextBreakDurationMs,
 )
 
 @Composable
@@ -391,6 +392,7 @@ internal fun rememberTimerHeroState(
         state.selectedTaskId,
         mutationsEnabled,
         state.skipDestinationPhase,
+        state.nextBreakDurationMs,
     ) {
         TimerHeroState(
             timer = state.timer,
@@ -403,6 +405,7 @@ internal fun rememberTimerHeroState(
             selectedTaskId = state.displayedTaskId(),
             mutationsEnabled = mutationsEnabled,
             skipDestinationPhase = state.skipDestinationPhase,
+            nextBreakDurationMs = state.nextBreakDurationMs,
         )
     }
 }

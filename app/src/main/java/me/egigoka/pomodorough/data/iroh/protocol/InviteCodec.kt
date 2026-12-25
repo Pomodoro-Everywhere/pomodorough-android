@@ -7,6 +7,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
 
+class OutdatedIrohInviteException(message: String) : IllegalArgumentException(message)
+
 @Serializable
 private data class InvitePayload(
     val v: Int,
@@ -85,7 +87,10 @@ data class IrohRoomInvite(
             val payload = runCatching {
                 IrohJson.strict.decodeFromJsonElement<InvitePayload>(objectValue)
             }.getOrElse { throw IllegalArgumentException("Invite payload field types are invalid", it) }
-            require(payload.v == IrohProtocolV1.Version) { "Unsupported invite version" }
+            if (payload.v == 1) {
+                throw OutdatedIrohInviteException("This invite is from an older app version")
+            }
+            require(payload.v == IrohProtocolV2.Version) { "Unsupported invite version" }
             require(IrohProtocolV1.isRoomId(payload.roomId)) { "Room ID is malformed" }
             val secret = Base64Url.decode(payload.roomSecret)
             require(secret.size == 32) { "Room secret must contain 32 bytes" }

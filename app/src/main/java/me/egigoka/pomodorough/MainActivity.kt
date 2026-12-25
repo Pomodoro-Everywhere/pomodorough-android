@@ -38,6 +38,8 @@ import me.egigoka.pomodorough.ui.PomodoroughScreen
 import me.egigoka.pomodorough.ui.PomodoroughTheme
 import me.egigoka.pomodorough.ui.PomodoroughViewModel
 import me.egigoka.pomodorough.ui.TaskEditingActions
+import me.egigoka.pomodorough.ui.TimerFlowHooks
+import me.egigoka.pomodorough.ui.TimerPreferences
 
 class MainActivity : ComponentActivity() {
     private lateinit var pendingTimerAction: PendingTimerActionCoordinator
@@ -45,6 +47,14 @@ class MainActivity : ComponentActivity() {
     private val viewModel by viewModels<PomodoroughViewModel> {
         PomodoroughViewModel.Factory(
             (application as PomodoroughApplication).timerRepository,
+            flowHooks = TimerFlowHooks(
+                flowZeroAlert = { timerId ->
+                    SystemTimerCompletionNotifier(applicationContext, timerId) {
+                        CompletionNextPhases.from((application as PomodoroughApplication).timerRepository.state.value)
+                    }.showFlowPlannedEndReached()
+                },
+                openEndedFocusEnabled = { TimerPreferences.isFlowModeEnabled(applicationContext) },
+            ),
             // R48-A01: the foreground ticker posts its completion alert
             // through the shared coordinator instead of going silent.
             completionAlert = { timerId ->

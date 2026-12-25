@@ -22,8 +22,10 @@ class IrohProtocolCompatibilityTest {
 
         val encoded = invite.encode()
 
+        val expectedJson =
+            """{"v":2,"roomId":"Z_qLtnvZQsi-d2Giw1lvj7yy1x20hyE4jUgODkFsQBs","roomName":"Design desk","endpointTicket":"endpoint-ticket-placeholder","roomSecret":"${Base64Url.encode(secret)}"}"""
         assertEquals(
-            "pomodorough1.eyJ2IjoxLCJyb29tSWQiOiJaX3FMdG52WlFzaS1kMkdpdzFsdmo3eXkxeDIwaHlFNGpVZ09Ea0ZzUUJzIiwicm9vbU5hbWUiOiJEZXNpZ24gZGVzayIsImVuZHBvaW50VGlja2V0IjoiZW5kcG9pbnQtdGlja2V0LXBsYWNlaG9sZGVyIiwicm9vbVNlY3JldCI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgifQ",
+            IrohProtocolV1.InvitePrefix + Base64Url.encode(expectedJson.encodeToByteArray()),
             encoded,
         )
         assertEquals(invite, IrohRoomInvite.decode(encoded))
@@ -34,7 +36,7 @@ class IrohProtocolCompatibilityTest {
     fun rpcEncodingPreservesExactKeysAndRequiredNullPosition() {
         val message = IrohRpcMessage.Inventory(
             IrohInventoryRequest(
-                protocolVersion = 1,
+                protocolVersion = 2,
                 roomId = "Z_qLtnvZQsi-d2Giw1lvj7yy1x20hyE4jUgODkFsQBs",
                 requestId = "0000000f-4240-7000-8000-000000000000",
                 kind = "inventory",
@@ -46,7 +48,7 @@ class IrohProtocolCompatibilityTest {
         val encoded = IrohMessageCodec.encode(message)
 
         assertEquals(
-            """{"protocolVersion":1,"roomId":"Z_qLtnvZQsi-d2Giw1lvj7yy1x20hyE4jUgODkFsQBs","requestId":"0000000f-4240-7000-8000-000000000000","kind":"inventory","limit":1024,"after":null}""",
+            """{"protocolVersion":2,"roomId":"Z_qLtnvZQsi-d2Giw1lvj7yy1x20hyE4jUgODkFsQBs","requestId":"0000000f-4240-7000-8000-000000000000","kind":"inventory","limit":1024,"after":null}""",
             encoded.decodeToString(),
         )
         assertEquals(message, IrohMessageCodec.decode(encoded))
@@ -84,7 +86,7 @@ class IrohProtocolCompatibilityTest {
         assertEquals("Operation exceeds 64 KiB", sizeError.message)
 
         val unsupportedInvite =
-            """{"v":2,"roomId":"bad","endpointTicket":"ticket","roomSecret":"bad"}"""
+            """{"v":3,"roomId":"bad","endpointTicket":"ticket","roomSecret":"bad"}"""
         val inviteError = assertThrows(IllegalArgumentException::class.java) {
             IrohRoomInvite.decode(
                 IrohProtocolV1.InvitePrefix + Base64Url.encode(unsupportedInvite.encodeToByteArray()),
@@ -94,7 +96,7 @@ class IrohProtocolCompatibilityTest {
 
         val envelopeError = assertThrows(IllegalArgumentException::class.java) {
             IrohMessageCodec.decode(
-                """{"protocolVersion":1,"roomId":"bad","requestId":"bad","kind":"unknown"}"""
+                """{"protocolVersion":2,"roomId":"bad","requestId":"bad","kind":"unknown"}"""
                     .encodeToByteArray(),
             )
         }
@@ -102,7 +104,7 @@ class IrohProtocolCompatibilityTest {
 
         val unknownKindError = assertThrows(SerializationException::class.java) {
             IrohMessageCodec.decode(
-                """{"protocolVersion":1,"roomId":"Z_qLtnvZQsi-d2Giw1lvj7yy1x20hyE4jUgODkFsQBs","requestId":"0000000f-4240-7000-8000-000000000000","kind":"unknown"}"""
+                """{"protocolVersion":2,"roomId":"Z_qLtnvZQsi-d2Giw1lvj7yy1x20hyE4jUgODkFsQBs","requestId":"0000000f-4240-7000-8000-000000000000","kind":"unknown"}"""
                     .encodeToByteArray(),
             )
         }

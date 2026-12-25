@@ -39,11 +39,18 @@ object TimerPresentation {
 
     fun elapsedAt(timer: CanonicalTimer?, nowMs: Long = System.currentTimeMillis()): Long {
         if (timer == null) return 0
-        var elapsed = timer.elapsedAtAnchorMs.coerceIn(0, timer.plannedDurationMs)
+        val limit = timer.elapsedLimitMs
+        var elapsed = timer.elapsedAtAnchorMs.coerceIn(0, limit)
         if (timer.status == TimerStatus.Running) {
             val anchorMs = runCatching { Instant.parse(timer.anchorAt).toEpochMilli() }.getOrNull()
             if (anchorMs != null) elapsed += (nowMs - anchorMs).coerceAtLeast(0)
         }
-        return elapsed.coerceIn(0, timer.plannedDurationMs)
+        return elapsed.coerceIn(0, limit)
+    }
+
+    fun isFlowPastPlan(timer: CanonicalTimer?, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (timer == null || !timer.isOpenEndedFocus) return false
+        if (timer.status != TimerStatus.Running && timer.status != TimerStatus.Paused) return false
+        return elapsedAt(timer, nowMs) >= timer.plannedDurationMs
     }
 }

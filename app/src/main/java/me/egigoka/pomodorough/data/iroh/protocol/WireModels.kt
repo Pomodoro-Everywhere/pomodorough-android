@@ -38,8 +38,8 @@ data class IrohNetworkState(
 
 class IrohProtocolException(message: String) : Exception(message)
 
-object IrohProtocolV1 {
-    const val Version = 1
+object IrohProtocolV2 {
+    const val Version = 2
     const val InvitePrefix = "pomodorough1."
     const val MaxFrameBodyBytes = 16 * 1_024 * 1_024
     const val MaxHelloBodyBytes = 32 * 1_024
@@ -48,7 +48,7 @@ object IrohProtocolV1 {
     const val MaxInventoryEntries = 1_024
     const val MaxOperationReferences = 255
     const val MaxPeers = 64
-    val Alpn = "me.egigoka.pomodorough/sync/1".encodeToByteArray()
+    val Alpn = "me.egigoka.pomodorough/sync/2".encodeToByteArray()
 
     fun roomId(roomSecret: ByteArray): String = EndpointIdentity.roomId(roomSecret)
 
@@ -66,6 +66,8 @@ object IrohProtocolV1 {
     fun utf8Compare(left: String, right: String): Int =
         EndpointIdentity.utf8Compare(left, right)
 }
+
+typealias IrohProtocolV1 = IrohProtocolV2
 
 @Serializable
 enum class IrohDomain {

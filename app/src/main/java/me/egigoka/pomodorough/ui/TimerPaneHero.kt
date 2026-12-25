@@ -90,7 +90,12 @@ private fun TimerPaneControls(state: TimerHeroState, actions: TimerHeroActions, 
         if (breakJustEnded(state.timer)) {
             BackToItQuestion(state, actions, card.palette.onContainer)
         } else {
-            PrimaryTimerButton(state, actions.onToggleTimer)
+            val flowing = rememberIsFlowPastPlan(state.timer)
+            PrimaryTimerButton(
+                state = state,
+                onClick = if (flowing) actions.onFinishTimer else actions.onToggleTimer,
+                flowing = flowing,
+            )
         }
         Spacer(Modifier.height(6.dp))
         PortraitTimerActions(state, actions, card.palette)

@@ -42,7 +42,18 @@ internal fun TimerEndHint(state: TimerHeroState, color: Color) {
         value = true
     }
     val now = Instant.now()
-    if (expired || !end.isAfter(now)) return
+    if (expired || !end.isAfter(now)) {
+        if (timer.isOpenEndedFocus) {
+            Text(
+                stringResource(R.string.flow_zero_alert),
+                Modifier.fillMaxWidth(),
+                color,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        return
+    }
     val time = DateFormat.getTimeFormat(LocalContext.current).format(Date.from(end))
     val next = upcomingBreak(state, end, now, ZoneId.systemDefault())
     val hint = if (next == null) stringResource(R.string.timer_ends_at, time)

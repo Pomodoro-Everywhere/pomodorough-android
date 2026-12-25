@@ -82,6 +82,7 @@ data class PendingCommandEntity(
     val generatedByFinishCommandId: String? = null,
     val physicalOccurredAt: String? = null,
     val neverSent: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val openEnded: Boolean = false,
 ) {
     fun toModel() = TimerCommand(
         id = id,
@@ -96,6 +97,7 @@ data class PendingCommandEntity(
         observedElapsedMs = observedElapsedMs,
         taskId = taskId,
         physicalOccurredAt = physicalOccurredAt,
+        openEnded = if (openEnded) true else null,
     )
 
     companion object {
@@ -118,6 +120,7 @@ data class PendingCommandEntity(
             generatedByFinishCommandId = generatedByFinishCommandId,
             physicalOccurredAt = command.physicalOccurredAt,
             neverSent = neverSent,
+            openEnded = command.openEnded == true,
         )
     }
 }

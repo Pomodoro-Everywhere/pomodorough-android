@@ -39,6 +39,7 @@ internal data class RepositoryPublication(
     val lastSyncAtMs: Long? = null,
     val completionSyncError: Boolean = false,
     val oldestPendingAtMs: Long? = null,
+    val nextBreakDurationMs: Long? = null,
 )
 
 internal class AccountPublicationLinearizer {
@@ -110,6 +111,7 @@ internal class RepositoryStatePublisher {
             lastSyncAtMs = value.lastSyncAtMs,
             completionSyncError = value.completionSyncError,
             oldestPendingAtMs = value.oldestPendingAtMs,
+            nextBreakDurationMs = value.nextBreakDurationMs,
         )
     }
 
