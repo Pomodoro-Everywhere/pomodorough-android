@@ -10,6 +10,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import me.egigoka.pomodorough.data.TaskCompletionRequest
 import me.egigoka.pomodorough.data.TaskCompletionResponse
+import me.egigoka.pomodorough.data.TaskPlanRequest
+import me.egigoka.pomodorough.data.TaskPlanResponse
 import me.egigoka.pomodorough.data.ApiError
 import me.egigoka.pomodorough.data.BootstrapResolutionRequest
 import me.egigoka.pomodorough.data.DeleteAccountRequest
@@ -69,6 +71,11 @@ interface PomodoroughService {
         incarnation: String,
         request: TaskCompletionRequest,
     ): TaskCompletionResponse = throw ApiException(404, "Task completion sync is unavailable")
+    suspend fun taskPlans(
+        accessToken: String,
+        incarnation: String,
+        request: TaskPlanRequest,
+    ): TaskPlanResponse = throw ApiException(404, "Task plan sync is unavailable")
     suspend fun logout(accessToken: String)
     suspend fun deleteAccount(accessToken: String, confirmation: String) {
         throw UnsupportedOperationException("Account deletion is not implemented")
@@ -137,11 +144,17 @@ class PomodoroughApi private constructor(
             val body = readBody(response)
             if (body.isBlank()) throw IOException("Server returned an empty response")
             val snapshot = json.decodeServerResponse<SyncResponse>(body)
-            if (response.header("X-Pomodorough-Task-Completions") != "1") return@use snapshot
+            val completions = response.header("X-Pomodorough-Task-Completions") == "1"
+            val plans = response.header("X-Pomodorough-Task-Plans") == "1"
+            if (!completions && !plans) return@use snapshot
             val id = json.parseToJsonElement(body).jsonObject["accountIncarnation"] as? JsonPrimitive
-            snapshot.copy(taskCompletionIncarnation = id?.takeIf {
+            val incarnation = id?.takeIf {
                 it.isString && it.content.matches(Regex("[0-9a-f]{64}"))
-            }?.content)
+            }?.content
+            snapshot.copy(
+                taskCompletionIncarnation = incarnation.takeIf { completions },
+                taskPlanIncarnation = incarnation.takeIf { plans },
+            )
         }
     }
 
@@ -153,6 +166,19 @@ class PomodoroughApi private constructor(
         val call = requestBuilder("task-completions", accessToken)
             .header("X-Pomodorough-Account-Incarnation", incarnation)
             .post(json.encodeToString(request).toRequestBody(jsonMediaType))
+            .build()
+        return executeJson(call)
+    }
+
+    override suspend fun taskPlans(
+        accessToken: String,
+        incarnation: String,
+        request: TaskPlanRequest,
+    ): TaskPlanResponse {
+        val planJson = Json(from = json) { explicitNulls = true }
+        val call = requestBuilder("task-plans", accessToken)
+            .header("X-Pomodorough-Account-Incarnation", incarnation)
+            .post(planJson.encodeToString(request).toRequestBody(jsonMediaType))
             .build()
         return executeJson(call)
     }

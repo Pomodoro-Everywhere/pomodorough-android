@@ -21,8 +21,11 @@ import androidx.room.RoomDatabase
         IrohConflictEntity::class,
         ProjectionCheckpointEntity::class,
         IrohRoomCheckpointEntity::class,
+        TaskPlanEntity::class,
+        PendingTaskPlanEntity::class,
+        TaskPlanMetaEntity::class,
     ],
-    version = 20,
+    version = 21,
     exportSchema = true,
 )
 abstract class PomodoroughDatabase : RoomDatabase() {
@@ -55,6 +58,7 @@ abstract class PomodoroughDatabase : RoomDatabase() {
                 Migration17To18,
                 Migration18To19,
                 Migration19To20,
+                Migration20To21,
             ).build()
 
         val Migration1To2 = TimerMigrations.Migration1To2
@@ -76,5 +80,6 @@ abstract class PomodoroughDatabase : RoomDatabase() {
         val Migration17To18 = TimerMigrations.Migration17To18
         val Migration18To19 = TimerMigrations.Migration18To19
         val Migration19To20 = TimerMigrations.Migration19To20
+        val Migration20To21 = TimerMigrations.Migration20To21
     }
 }

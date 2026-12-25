@@ -115,6 +115,9 @@ data class AppState(
     val oldestPendingAtMs: Long? = null,
     /** Core-computed break length for the selected break phase (may scale after flow focus). */
     val nextBreakDurationMs: Long? = null,
+    val todayPlan: List<TodayPlannedTask> = emptyList(),
+    val laterPlan: List<LaterPlannedTask> = emptyList(),
+    val planSyncError: Boolean = false,
 ) {
     /** Named reset state; Boolean remains a constructor component for source compatibility. */
     val accountStatus: AccountStatus
@@ -194,10 +197,20 @@ class TimerRepository(
     private val taskCompletions by lazy {
         TaskCompletionStore(appContext.getSharedPreferences("task-board", Context.MODE_PRIVATE))
     }
+    private val coreTaskPlans by lazy { CoreTaskPlanDispatcher(coreDispatch) }
+    private val taskPlans by lazy {
+        TaskPlanStore(
+            dao = dao,
+            legacyPreferences = appContext.getSharedPreferences("task-board", Context.MODE_PRIVATE),
+            core = coreTaskPlans,
+        )
+    }
     private var taskScope = ""
     private var lastSyncAtMs: Long? = null
     private var completionSyncError = false
     private var completionSupported = false
+    private var planSyncError = false
+    private var planSupported = false
     private val centralizedAccountSync = CentralizedAccountSyncAggregate(
         eventSink = AccountWorkspaceEventSink {},
     )
@@ -582,6 +595,7 @@ class TimerRepository(
             return@withLock false
         }
         installStoredWorkspace(stored)
+        openTaskPlans()
         true
     }
 
@@ -660,6 +674,7 @@ class TimerRepository(
         persistLocalInitializationRepair(repair)
         installCoreProjection(initialProjection)
         openTaskCompletions()
+        openTaskPlans()
         finishLocalInitialization()
     }
 
@@ -1448,11 +1463,18 @@ class TimerRepository(
         } catch (error: IOException) {
             CrashReporter.report(error)
         }
+        try {
+            taskPlans.clear()
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            CrashReporter.report(error)
+        }
         installClearedCanonical(nextLocal, clearedSettings)
         installClearedPending()
         projectionCheckpoints.install(null, CoreProjectionPending())
         installClearedSession(clearCorruption, resetSequence, reason)
         openTaskCompletions(reset = true)
+        openTaskPlans(reset = true)
         accountWorkspaceController.setDeletionAdmissionQuarantined(false)
         replication?.releaseAccountQuarantine()
         accountPublication.transition(quarantined = false)
@@ -1872,6 +1894,7 @@ class TimerRepository(
     }
 
     private suspend fun onPlanFromStart(taskId: String, position: String) {
+        planTaskForToday(taskId, position)
         if (position == "first" && state.value.timer?.status in activeStatuses) {
             selectNextTask(taskId)
         }
@@ -2189,6 +2212,8 @@ class TimerRepository(
             lastSyncAtMs = null
             completionSyncError = false
             completionSupported = false
+            planSyncError = false
+            planSupported = false
         }
         taskScope = ""
         try {
@@ -2202,6 +2227,80 @@ class TimerRepository(
         }
     }
 
+    private fun currentLocalDay(): String =
+        Instant.ofEpochMilli(currentTimeMillis()).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+
+    private suspend fun openTaskPlans(adoptLocal: Boolean = false, reset: Boolean = false) {
+        if (taskScope.isEmpty()) return
+        try {
+            taskPlans.open(
+                nextScope = taskScope,
+                today = currentLocalDay(),
+                tasks = tasks,
+                completedTaskIds = taskCompletions.journal.completed,
+                nowMs = currentTimeMillis(),
+                adoptLocal = adoptLocal,
+                reset = reset,
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            CrashReporter.report(error)
+            planSyncError = true
+        }
+    }
+
+    private fun refreshDayPlanListsLocked() {
+        if (taskScope.isEmpty()) return
+        try {
+            taskPlans.refreshLists(currentLocalDay(), tasks, taskCompletions.journal.completed)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            CrashReporter.report(error)
+        }
+    }
+
+    override suspend fun planTaskForToday(taskId: String, position: String, anchorTaskId: String?) {
+        applyDayPlanMutation(DayPlanAction.Plan(taskId, position, anchorTaskId))
+    }
+
+    override suspend fun unplanTask(taskId: String) {
+        applyDayPlanMutation(DayPlanAction.Unplan(taskId))
+    }
+
+    override suspend fun setTaskEstimate(taskId: String, estimate: Int?) {
+        applyDayPlanMutation(DayPlanAction.Estimate(taskId, estimate))
+    }
+
+    private suspend fun applyDayPlanMutation(action: DayPlanAction) {
+        initialize()
+        actionMutex.withLock {
+            if (mutationsBlocked() || taskScope.isEmpty()) return@withLock
+            if (applyDayPlanLocked(action)) {
+                publish()
+                if (authStatus == AuthStatus.SignedIn && replicationMode() == ReplicationMode.CENTRALIZED) {
+                    requestSync(force = true)
+                }
+            }
+        }
+    }
+
+    private suspend fun applyDayPlanLocked(action: DayPlanAction): Boolean = try {
+        taskPlans.applyAction(
+            today = currentLocalDay(),
+            tasks = tasks,
+            completedTaskIds = taskCompletions.journal.completed,
+            action = action,
+            nowMs = currentTimeMillis(),
+        )
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        CrashReporter.report(error)
+        false
+    }
+
     override suspend fun setTaskDone(taskId: String, done: Boolean) {
         initialize()
         actionMutex.withLock {
@@ -2209,6 +2308,7 @@ class TimerRepository(
             val journal = taskCompletions.journal
             try {
                 taskCompletions.save(journal.edit(taskId, done, currentTimeMillis()))
+                refreshDayPlanListsLocked()
                 publish()
                 if (authStatus == AuthStatus.SignedIn && replicationMode() == ReplicationMode.CENTRALIZED) {
                     requestSync(force = true)
@@ -2700,7 +2800,16 @@ class TimerRepository(
             if (selectedTaskId != renamed.id) return saved
         }
         if (mutationsBlocked()) return saved
-        return commitTaskOperationLocked(TaskOperationType.Rename, current, renamedTitle = renamed.title) || saved
+        val renamedCommitted = commitTaskOperationLocked(
+            TaskOperationType.Rename,
+            current,
+            renamedTitle = renamed.title,
+        )
+        if (renamedCommitted && taskScope.isNotEmpty()) {
+            applyDayPlanLocked(DayPlanAction.Rename(current.id, renamed.id))
+            publish()
+        }
+        return renamedCommitted || saved
     }
 
     override suspend fun finishExpiredTimer(): Boolean = finishExpiredTimer(expectedTimerId = null)
@@ -3685,6 +3794,7 @@ class TimerRepository(
             event.clearLocal,
             event.clockSample,
         )
+        openTaskPlans(adoptLocal = !event.clearLocal, reset = event.clearLocal)
     }
 
     private fun installBootstrapState(
@@ -4172,6 +4282,8 @@ class TimerRepository(
         actionMutex.withLock {
             if (!workspaceReloadAdmitted(mode)) return@withLock
             installStoredWorkspace(timerStore.loadWorkspace())
+            openTaskPlans()
+            publish()
             adoptReloadedLegacyDependencies()
         }
         if (mode == ReplicationMode.CENTRALIZED && foreground) {
@@ -4277,17 +4389,63 @@ class TimerRepository(
 
     private suspend fun acceptSyncSnapshot(event: CentralizedSyncRuntimeEvent.SyncResponseReady) {
         val incarnation = event.response.taskCompletionIncarnation
+        val planIncarnation = event.response.taskPlanIncarnation
         val accepted = actionMutex.withLock {
             if (!currentSyncAttempt(event.attempt.identity)) return@withLock false
             applySyncResponse(event.attempt, event.response, event.receivedPhysicalMs, event.receivedElapsedRealtimeMs)
             lastSyncAtMs = currentTimeMillis()
             completionSupported = incarnation != null
             if (!completionSupported) completionSyncError = false
+            planSupported = planIncarnation != null
+            if (!planSupported) planSyncError = false
             publish()
             true
         }
+        val serverTaskIds = event.response.tasks.map { it.id }.toSet()
         if (accepted && incarnation != null) {
-            syncTaskCompletions(event.attempt.accountGeneration, incarnation, event.response.tasks.map { it.id }.toSet())
+            syncTaskCompletions(event.attempt.accountGeneration, incarnation, serverTaskIds)
+        }
+        if (accepted && planIncarnation != null) {
+            syncTaskPlans(event.attempt.accountGeneration, planIncarnation, serverTaskIds)
+        }
+    }
+
+    private suspend fun syncTaskPlans(generation: Long, incarnation: String, serverTaskIds: Set<String>) {
+        try {
+            val sent = actionMutex.withLock {
+                if (!acceptsCompletions(generation)) return@withLock null
+                taskPlans.bindIncarnation(incarnation)
+                taskPlans.uploadRequest(serverTaskIds)
+            } ?: return
+            val response = auth.authorized { token ->
+                if (!actionMutex.withLock { acceptsCompletions(generation) }) return@authorized null
+                api.taskPlans(token, incarnation, sent)
+            } ?: return
+            actionMutex.withLock {
+                if (!acceptsCompletions(generation) || taskPlans.incarnation != incarnation) return@withLock
+                val hasMore = taskPlans.receiveSync(
+                    sent = sent,
+                    response = response,
+                    activeTaskIds = tasks.map { it.id }.toSet(),
+                    serverTaskIds = serverTaskIds,
+                    today = currentLocalDay(),
+                    tasks = tasks,
+                    completedTaskIds = taskCompletions.journal.completed,
+                    nowMs = currentTimeMillis(),
+                )
+                planSyncError = false
+                publish()
+                if (hasMore) requestSync(force = true)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            actionMutex.withLock {
+                if (!acceptsCompletions(generation)) return@withLock
+                planSupported = error !is ApiException || error.statusCode != 404
+                planSyncError = planSupported
+                publish()
+            }
         }
     }
 
@@ -4644,6 +4802,7 @@ class TimerRepository(
             autoStartBreaks = result.autoStartBreaks,
         )
         knownTasks = (knownTasks.values + canonicalTasks + result.tasks).associateBy(FocusTask::id)
+        refreshDayPlanListsLocked()
     }
 
     private fun awaitingDurableLocalCompletion(): Boolean {
@@ -4764,6 +4923,11 @@ class TimerRepository(
             ),
         )
         installResolvedBootstrap(event.application, event.response, event.clockSample, request.strategy)
+        openTaskPlans(
+            adoptLocal = request.strategy != BootstrapStrategy.KeepRemote,
+            reset = request.strategy == BootstrapStrategy.KeepRemote,
+        )
+        publish()
     }
 
     private fun installResolvedBootstrap(
@@ -5481,7 +5645,7 @@ class TimerRepository(
     }
 
     private fun publishedPendingCounts(accountQuarantined: Boolean): List<Int> {
-        if (accountQuarantined) return List(6) { 0 }
+        if (accountQuarantined) return List(7) { 0 }
         return listOf(
             pending.size,
             pendingTaskOperations.size,
@@ -5489,6 +5653,7 @@ class TimerRepository(
             pendingAutoStartOperations.size,
             pendingSelectedTaskOperations.size,
             if (completionSupported && taskScope.isNotEmpty()) tasks.count { it.id in taskCompletions.journal.waiting } else 0,
+            if (planSupported && taskScope.isNotEmpty()) taskPlans.pending.size else 0,
         )
     }
 
@@ -5498,6 +5663,7 @@ class TimerRepository(
         pendingDurationOperations.minOfOrNull { it.hlcWallMs },
         pendingAutoStartOperations.minOfOrNull { it.hlcWallMs },
         pendingSelectedTaskOperations.minOfOrNull { it.hlcWallMs },
+        if (planSupported && taskScope.isNotEmpty()) taskPlans.pending.values.minOfOrNull { it.updatedAtMs } else null,
     ).minOrNull()
 
     private fun publishSnapshot(accountQuarantined: Boolean) {
@@ -5533,6 +5699,9 @@ class TimerRepository(
             network = if (accountQuarantined) IrohNetworkState() else networkState,
             skipDestinationPhase = if (accountQuarantined) null else skipDestinationPhase(),
             nextBreakDurationMs = if (accountQuarantined) null else nextBreakDurationMs(),
+            todayPlan = if (accountQuarantined || taskScope.isEmpty()) emptyList() else taskPlans.todayList,
+            laterPlan = if (accountQuarantined || taskScope.isEmpty()) emptyList() else taskPlans.laterList,
+            planSyncError = planSyncError && !accountQuarantined,
         ))
     }
 

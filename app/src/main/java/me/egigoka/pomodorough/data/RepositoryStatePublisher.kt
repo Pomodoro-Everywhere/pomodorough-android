@@ -40,6 +40,9 @@ internal data class RepositoryPublication(
     val completionSyncError: Boolean = false,
     val oldestPendingAtMs: Long? = null,
     val nextBreakDurationMs: Long? = null,
+    val todayPlan: List<TodayPlannedTask> = emptyList(),
+    val laterPlan: List<LaterPlannedTask> = emptyList(),
+    val planSyncError: Boolean = false,
 )
 
 internal class AccountPublicationLinearizer {
@@ -112,6 +115,9 @@ internal class RepositoryStatePublisher {
             completionSyncError = value.completionSyncError,
             oldestPendingAtMs = value.oldestPendingAtMs,
             nextBreakDurationMs = value.nextBreakDurationMs,
+            todayPlan = value.todayPlan,
+            laterPlan = value.laterPlan,
+            planSyncError = value.planSyncError,
         )
     }
 

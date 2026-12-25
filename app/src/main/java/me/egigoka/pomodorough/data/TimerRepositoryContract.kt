@@ -36,6 +36,9 @@ interface TimerRepositoryContract {
     suspend fun selectTask(taskId: String?)
     suspend fun selectNextTask(taskId: String?) = selectTask(taskId)
     suspend fun setTaskDone(taskId: String, done: Boolean) = Unit
+    suspend fun planTaskForToday(taskId: String, position: String = "last", anchorTaskId: String? = null) = Unit
+    suspend fun unplanTask(taskId: String) = Unit
+    suspend fun setTaskEstimate(taskId: String, estimate: Int?) = Unit
     suspend fun repeatFocus(taskId: String?) = Unit
     suspend fun repeatFocus(taskId: String?, openEnded: Boolean) = repeatFocus(taskId)
     suspend fun addDuringFocus(title: String, useNext: Boolean): Boolean = addTask(title)

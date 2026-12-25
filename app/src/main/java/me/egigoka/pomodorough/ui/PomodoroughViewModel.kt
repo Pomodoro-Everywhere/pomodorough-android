@@ -117,6 +117,13 @@ class PomodoroughViewModel(
     fun setAutoStart(enabled: Boolean) = launch { repository.setAutoStart(enabled) }
     fun selectNextTask(taskId: String?) = launch { repository.selectNextTask(taskId) }
     fun setTaskDone(taskId: String, done: Boolean) = launch { repository.setTaskDone(taskId, done) }
+    fun planTaskForToday(taskId: String, position: String = "last", anchorTaskId: String? = null) = launch {
+        repository.planTaskForToday(taskId, position, anchorTaskId)
+    }
+    fun unplanTask(taskId: String) = launch { repository.unplanTask(taskId) }
+    fun setTaskEstimate(taskId: String, estimate: Int?) = launch {
+        repository.setTaskEstimate(taskId, estimate)
+    }
     fun repeatFocus(taskId: String?) = launch {
         repository.repeatFocus(taskId, openEnded = flowHooks.openEndedFocusEnabled())
     }
