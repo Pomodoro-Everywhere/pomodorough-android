@@ -100,7 +100,7 @@ internal fun BackToItQuestion(
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
         )
-        ContinueFocusButton(state, actions.onContinueFocus, surface)
+        ContinueFocusButton(state, actions.onContinueFocus)
         SwitchTaskButton(state, actions.onContinueFocus, outline, surface)
         TextButton(
             onClick = actions.onStopForNow,
@@ -111,17 +111,14 @@ internal fun BackToItQuestion(
 }
 
 @Composable
-private fun ContinueFocusButton(state: TimerHeroState, onContinueFocus: (String?) -> Unit, surface: BackToItSurface) {
+private fun ContinueFocusButton(state: TimerHeroState, onContinueFocus: (String?) -> Unit) {
     val selector = state.taskSelectorState
     val task = selector.tasks.firstOrNull { it.id == selector.selectedTaskId }
     Button(
         onClick = { onContinueFocus(task?.id) },
         enabled = state.ready,
         modifier = Modifier.marksPrimaryTimerControlBottom().fillMaxWidth().heightIn(min = 48.dp),
-        colors = when (surface) {
-            BackToItSurface.InkPanel -> landscapePrimaryTimerButtonColors()
-            BackToItSurface.HeroCard -> primaryTimerButtonColors()
-        },
+        colors = primaryTimerButtonColors(),
     ) {
         Text(task?.let { stringResource(R.string.continue_task, it.title) } ?: stringResource(R.string.continue_label))
     }

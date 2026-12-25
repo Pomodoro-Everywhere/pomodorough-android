@@ -122,6 +122,7 @@ private fun ClockControls(hero: TimerHeroState, actions: TimerHeroActions, onLea
         Button(
             onClick = actions.onToggleTimer, enabled = hero.ready && hero.mutationsEnabled,
             modifier = Modifier.heightIn(min = 48.dp),
+            colors = primaryTimerButtonColors(),
         ) { Text(timerToggleLabel(status, hero.settings.selectedPhase), textAlign = TextAlign.Center) }
         OutlinedButton(onClick = onLeave, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(stringResource(R.string.device_role_full), textAlign = TextAlign.Center)

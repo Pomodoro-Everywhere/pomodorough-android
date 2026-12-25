@@ -719,7 +719,11 @@ private fun TaskRowButtons(
 @Composable
 private fun TaskStartAction(title: String, actions: TaskRowActions, enabled: Boolean, current: Boolean) {
     when {
-        actions.onStart != null -> Button(onClick = actions.onStart, enabled = enabled) {
+        actions.onStart != null -> Button(
+            onClick = actions.onStart,
+            enabled = enabled,
+            colors = primaryTimerButtonColors(),
+        ) {
             Text(stringResource(R.string.start_focus))
         }
         actions.onNext != null -> {

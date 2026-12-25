@@ -1,18 +1,25 @@
 package me.egigoka.pomodorough.ui
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.view.View
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.IntRect
 import me.egigoka.pomodorough.data.AppState
 import me.egigoka.pomodorough.data.AuthStatus
 import me.egigoka.pomodorough.data.CanonicalTimer
@@ -141,6 +148,45 @@ class DeviceRoleScreenTest {
         compose.onNodeWithText("Everything").assertIsNotSelected()
         assertEquals(DeviceRole.Remote, TimerPreferences(RuntimeEnvironment.getApplication()).deviceRole)
         assertEquals(emptyList<String>(), calls)
+    }
+
+    @Test
+    fun remotePrimaryButtonUsesTicketYellowInLightTheme() =
+        assertRolePrimaryColors(DeviceRole.Remote, darkTheme = false, reveal = false)
+
+    @Test
+    fun remotePrimaryButtonUsesTicketYellowInDarkTheme() =
+        assertRolePrimaryColors(DeviceRole.Remote, darkTheme = true, reveal = false)
+
+    @Test
+    fun clockPrimaryButtonUsesTicketYellowInLightTheme() =
+        assertRolePrimaryColors(DeviceRole.Dial, darkTheme = false, reveal = true)
+
+    @Test
+    fun clockPrimaryButtonUsesTicketYellowInDarkTheme() =
+        assertRolePrimaryColors(DeviceRole.Dial, darkTheme = true, reveal = true)
+
+    private fun assertRolePrimaryColors(role: DeviceRole, darkTheme: Boolean, reveal: Boolean) {
+        preferences.chooseDeviceRole(role)
+        val appState = state(starter = "me")
+        compose.setContent {
+            PomodoroughTheme(darkTheme = darkTheme) {
+                DeviceRoleScreen(appState, actions, mutationsEnabled = true, preferences) { FullApp(appState) }
+            }
+        }
+        if (reveal) compose.onNodeWithTag(ClockScreenTag).performClick()
+        compose.waitForIdle()
+        val button = compose.onNode(hasText("Pause") and hasClickAction()).fetchSemanticsNode()
+        val view = (button.root as ViewRootForTest).view
+        val frame = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        compose.runOnUiThread { view.draw(Canvas(frame)) }
+        val bounds = button.boundsInRoot
+        val box = IntRect(bounds.left.toInt(), bounds.top.toInt(), bounds.right.toInt(), bounds.bottom.toInt())
+        assertEquals(DialSpec.brandTicket, dominantColorInBox(frame, box))
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("Pause", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(DialSpec.brandPlatformDeep, layouts.single().layoutInput.style.color)
     }
 
     private fun show(state: AppState) {

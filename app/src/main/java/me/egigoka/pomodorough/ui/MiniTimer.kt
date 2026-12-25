@@ -59,6 +59,7 @@ internal fun MiniTimer(state: AppState, mutationsEnabled: Boolean, onToggle: () 
                 onClick = { if (current == timer) onToggle() },
                 enabled = state.ready && mutationsEnabled,
                 modifier = Modifier.padding(ButtonDefaults.TextButtonContentPadding).testTag("miniTimer.toggle"),
+                colors = primaryTimerButtonColors(),
             ) { Text(stringResource(if (paused) R.string.resume else R.string.pause)) }
         }
     }

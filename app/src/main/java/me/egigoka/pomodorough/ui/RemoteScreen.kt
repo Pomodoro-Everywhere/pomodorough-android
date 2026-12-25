@@ -68,7 +68,12 @@ private fun RemoteButtons(hero: TimerHeroState, actions: TimerHeroActions, butto
             RemoteLabel(stringResource(R.string.stop_sound))
         }
     }
-    Button(onClick = actions.onToggleTimer, enabled = enabled, modifier = wide) {
+    Button(
+        onClick = actions.onToggleTimer,
+        enabled = enabled,
+        modifier = wide,
+        colors = primaryTimerButtonColors(),
+    ) {
         RemoteLabel(timerToggleLabel(controls.status, hero.settings.selectedPhase))
     }
     val next = remoteNext(hero, actions)

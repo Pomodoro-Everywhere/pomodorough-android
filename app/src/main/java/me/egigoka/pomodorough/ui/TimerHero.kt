@@ -310,12 +310,12 @@ internal fun PrimaryTimerButton(state: TimerHeroState, onClick: () -> Unit) {
     }
 }
 
-// A ticket-gold button on the navy focus card in both themes: the one
-// bright control on the screen. Ink on Butter reads at 11.7:1.
+// DESIGN §3: primary timer actions use ticket yellow with platformDeep text in day and night.
+// Midnight (#0C1B39) on Butter (#F5D05B) reads at 11.5:1.
 @Composable
 internal fun primaryTimerButtonColors(): ButtonColors = ButtonDefaults.buttonColors(
     containerColor = Butter,
-    contentColor = Ink,
+    contentColor = Midnight,
     disabledContainerColor = disabledFilledContainerColor(),
     disabledContentColor = disabledFilledContentColor(),
 )
@@ -555,12 +555,7 @@ private fun LandscapeSkipAction(state: TimerHeroState, onSelectPhase: (String) -
 }
 
 @Composable
-internal fun landscapePrimaryTimerButtonColors(): ButtonColors = ButtonDefaults.buttonColors(
-    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-    contentColor = darkModeTextColor(Ink),
-    disabledContainerColor = disabledFilledContainerColor(),
-    disabledContentColor = disabledFilledContentColor(),
-)
+internal fun landscapePrimaryTimerButtonColors(): ButtonColors = primaryTimerButtonColors()
 
 @Composable
 private fun LandscapePrimaryTimerAction(state: TimerHeroState, onClick: () -> Unit, status: String) {
