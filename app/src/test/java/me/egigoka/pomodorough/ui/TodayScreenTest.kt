@@ -61,6 +61,8 @@ class TodayScreenTest {
         compose.waitForIdle()
         val viewportBottomPx = with(compose.density) { 844.dp.toPx() }
         val dialBounds = compose.onNodeWithTag(TimerDialTag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val paddedWidth = with(compose.density) { (390.dp - 16.dp * 2).toPx() }
+        assertTrue("Dial must fill padded width: $dialBounds", kotlin.math.abs(dialBounds.width - paddedWidth) <= 1f)
         val firstTaskBounds = compose.onNodeWithTag(TodayPlannedRowTagPrefix + "t1")
             .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue("Dial must sit inside the first 844dp viewport: $dialBounds", dialBounds.top >= 0f && dialBounds.bottom <= viewportBottomPx)

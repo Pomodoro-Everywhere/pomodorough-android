@@ -1019,12 +1019,11 @@ internal fun TimerOrbit(
     maxSize: Dp,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        TimerOrbitDial(state, palette, min(min(maxWidth.value, maxSize.value), PhoneOrbitMaxSize.value).dp)
+        TimerOrbitDial(state, palette, minOf(maxWidth, maxSize))
     }
 }
 
-// The dial at a diameter its caller measured. TimerOrbit keeps the phone
-// maximum; AND-29: the expanded Timer pane passes the diameter its space allows.
+// The dial at a diameter its caller measured.
 @Composable
 internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitSize: Dp) {
     val safeOrbitSize = orbitSize.coerceAtLeast(0.dp)
