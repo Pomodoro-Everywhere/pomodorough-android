@@ -142,7 +142,7 @@ class EventLogSyncEngine(
         afterSeq = lastSeq,
         expectedLogEpoch = logEpoch,
         limit = limit,
-        push = pendingEvents.values.sortedBy { it.originSeq },
+        push = pendingEvents.values.sortedBy { it.originSeq }.take(500),
     )
 
     fun applySyncResponse(response: SyncV2Response): SyncV2ApplyOutcome {
@@ -163,8 +163,12 @@ class EventLogSyncEngine(
             if (ev.atMs > maxAtMs) maxAtMs = ev.atMs
         }
         for (ack in response.acks) {
+            when (ack.status) {
+                "accepted", "duplicate" -> if ((ack.seq ?: 0L) > lastSeq) continue
+                "rejected" -> rejected.add(ack)
+                else -> continue
+            }
             pendingEvents.remove(ack.id)
-            if (ack.status == "rejected") rejected.add(ack)
         }
         advanceNextOriginSeq()
         return SyncV2ApplyOutcome(rejected, response.hasMore, response.headSeq)
