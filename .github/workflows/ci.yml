@@ -56,8 +56,8 @@ env:
   # component of SDK/emulator cache keys; bump it when GitHub refreshes the
   # ubuntu-24.04 image so stale SDK/system-image bytes cannot be reused.
   ANDROID_CACHE_REVISION: "1"
-  CORE_COMMIT: "d8687e68b85bdd4fe3b2dc0a8b6e3e0bdbf253f9"
-  CORE_SHA256: "4a254f1aca5d26f38891b8583f898b6184df851450b0e8dc7be8660877ef8e3f"
+  CORE_COMMIT: "1bd262c65cb2e2ef880e364beadc1c54c263dd35"
+  CORE_SHA256: "3f6688d510fe896c4b16dc4f7873b28c5a704c9baf747597b54f1d19553c5f21"
   TZ: Etc/UTC
 
 jobs:
