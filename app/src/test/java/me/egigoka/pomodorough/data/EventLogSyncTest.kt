@@ -15,6 +15,20 @@ import org.junit.Test
 
 class EventLogSyncTest {
     @Test
+    fun pushLimitPreservesOverflow() {
+        val peer = EventLogSyncEngine("android", ::coreCall, json)
+        val action = buildJsonObject {
+            put("type", "pref.autoStart")
+            put("enabled", true)
+        }
+        repeat(501) { peer.recordLocalAction(action, 1_766_728_800_000L) }
+        val push = peer.buildSyncRequest().push
+        assertEquals(500, push.size)
+        assertEquals(500L, push.last().originSeq)
+        assertEquals(501, peer.pendingEventCount())
+    }
+
+    @Test
     fun acknowledgementBeforeDeltaKeepsPendingAction() {
         val peer = EventLogSyncEngine("android", ::coreCall, json)
         val event = peer.recordLocalAction(buildJsonObject {
