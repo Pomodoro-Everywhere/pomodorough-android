@@ -95,4 +95,42 @@ class EventLogSyncTest {
         assertEquals(betaId, stateB["tasks"]!!.jsonArray[0].jsonObject["id"]!!.jsonPrimitive.content)
         assertEquals(2, stateB["history"]!!.jsonArray.size)
     }
+
+    @Test
+    fun irohDeltaAndSyncResetKeepOriginSeqAndLogicalClockMonotonic() {
+        val baseMs = 1_766_728_800_000L
+        val engine = EventLogSyncEngine("and-rehyd", ::coreCall)
+        val snap = buildJsonObject {
+            put("version", 1)
+            put("compactedAtMs", baseMs + 100_000L)
+            put("vectorClock", buildJsonObject { put("and-rehyd", 7L) })
+        }
+        engine.applyIrohDelta(
+            IrohEventLogDelta(
+                roomId = "r",
+                deviceId = "peer-1",
+                snapshot = snap,
+                events = emptyList(),
+                vectorClock = mapOf("and-rehyd" to 7L),
+                compactedClock = mapOf("and-rehyd" to 7L),
+            ),
+            baseMs + 100_000L,
+        )
+        val ev1 = engine.recordLocalAction(buildJsonObject { put("type", "pref.autoStart"); put("enabled", true) }, baseMs + 50_000L)
+        assertEquals(8L, ev1.originSeq)
+        assertEquals(baseMs + 100_001L, ev1.atMs)
+
+        engine.applySyncResponse(
+            SyncV2Response(
+                serverTimeMs = baseMs + 200_000L,
+                logEpoch = 2L,
+                reset = true,
+                headSeq = 0L,
+                baseSeq = 0L,
+                acks = listOf(SyncV2Ack(id = ev1.id, status = "accepted")),
+            ),
+        )
+        val ev2 = engine.recordLocalAction(buildJsonObject { put("type", "pref.autoStart"); put("enabled", false) }, baseMs + 200_000L)
+        assertEquals(1L, ev2.originSeq)
+    }
 }

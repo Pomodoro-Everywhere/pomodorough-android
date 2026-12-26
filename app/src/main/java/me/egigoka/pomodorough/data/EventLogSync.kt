@@ -1,6 +1,7 @@
 package me.egigoka.pomodorough.data
 
 import java.util.UUID
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -92,10 +93,15 @@ data class SyncV2ApplyOutcome(
     val headSeq: Long,
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 class EventLogSyncEngine(
     val deviceId: String,
     private val coreCall: CoreJsonCaller,
-    private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
+    private val json: Json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        explicitNulls = false
+    },
 ) {
     var logEpoch: Long = 1L
         private set
@@ -141,6 +147,7 @@ class EventLogSyncEngine(
 
     fun applySyncResponse(response: SyncV2Response): SyncV2ApplyOutcome {
         val rejected = mutableListOf<SyncV2Ack>()
+        if (response.reset) nextOriginSeq = 1L
         if (response.reset || response.snapshot != null) {
             snapshot = response.snapshot
             syncedEvents.clear()
@@ -159,6 +166,7 @@ class EventLogSyncEngine(
             pendingEvents.remove(ack.id)
             if (ack.status == "rejected") rejected.add(ack)
         }
+        advanceNextOriginSeq()
         return SyncV2ApplyOutcome(rejected, response.hasMore, response.headSeq)
     }
 
@@ -226,6 +234,8 @@ class EventLogSyncEngine(
             } else {
                 delta.snapshot
             }
+            val compactedAt = snapshot?.get("compactedAtMs")?.jsonPrimitive?.long ?: 0L
+            if (compactedAt > maxAtMs) maxAtMs = compactedAt
             pruneCoveredEvents()
         }
         val compacted = snapshotVectorClock()
@@ -235,6 +245,18 @@ class EventLogSyncEngine(
             if (ev.atMs > maxAtMs) maxAtMs = ev.atMs
         }
         peerCursors[delta.deviceId] = PeerCursorRecord(delta.vectorClock, nowMs)
+        advanceNextOriginSeq()
+    }
+
+    private fun advanceNextOriginSeq() {
+        var maxOwn = snapshotVectorClock()[deviceId] ?: 0L
+        for (ev in syncedEvents.values) {
+            if (ev.deviceId == deviceId) maxOwn = maxOf(maxOwn, ev.originSeq)
+        }
+        for (ev in pendingEvents.values) {
+            if (ev.deviceId == deviceId) maxOwn = maxOf(maxOwn, ev.originSeq)
+        }
+        if (maxOwn + 1L > nextOriginSeq) nextOriginSeq = maxOwn + 1L
     }
 
     fun maybeCompactLocal(nowMs: Long, policy: EventLogCompactionPolicy = EventLogCompactionPolicy()): Boolean {
