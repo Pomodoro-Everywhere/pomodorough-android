@@ -28,7 +28,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -136,8 +136,9 @@ class R48A03DeletionDialogTest {
     private fun openDeleteDialog() {
         composeRule.onNodeWithTag(SettingsButtonTag).performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(label(R.string.delete_account))
-            .performScrollTo().performClick()
+        val deleteAccount = hasText(label(R.string.delete_account))
+        composeRule.onNodeWithTag(SettingsScreenTag).performScrollToNode(deleteAccount)
+        composeRule.onNode(deleteAccount).performClick()
         composeRule.waitForIdle()
     }
 

@@ -1021,22 +1021,7 @@ class GeneratedAutoBreakDependencyTest {
             context,
             PomodoroughDatabase::class.java,
             LegacyResolutionDatabaseName,
-        ).addMigrations(
-            PomodoroughDatabase.Migration5To6,
-            PomodoroughDatabase.Migration6To7,
-            PomodoroughDatabase.Migration7To8,
-            PomodoroughDatabase.Migration8To9,
-            PomodoroughDatabase.Migration9To10,
-            PomodoroughDatabase.Migration10To11,
-            PomodoroughDatabase.Migration11To12,
-            PomodoroughDatabase.Migration12To13,
-            PomodoroughDatabase.Migration13To14,
-            PomodoroughDatabase.Migration14To15,
-            PomodoroughDatabase.Migration15To16,
-            PomodoroughDatabase.Migration16To17,
-            PomodoroughDatabase.Migration17To18,
-            PomodoroughDatabase.Migration18To19,
-        ).build()
+        ).addMigrations(*PomodoroughDatabase.AllMigrations).build()
         val service = TestRepositoryService(profile).apply {
             bootstrapResponse = response(revision = 5)
             resolveFailure = IOException("lost resolution response")
