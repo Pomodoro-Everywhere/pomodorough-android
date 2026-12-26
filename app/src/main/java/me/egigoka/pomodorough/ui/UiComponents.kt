@@ -317,6 +317,7 @@ internal fun linearChannel(value: Float): Double {
 
 @Composable
 internal fun contentColorForContainer(container: Color): Color = when (container) {
+    LocalBreakNight.current?.surface -> LocalBreakNight.current?.text ?: Cloud
     Lavender -> textColorOnLavender()
     PaleSky -> Violet
     Violet -> darkModeTextColor(Cloud)
@@ -331,8 +332,17 @@ internal data class PhasePalette(
 
 @Composable
 internal fun phasePalette(phase: String): PhasePalette = when (phase) {
-    TimerPhase.ShortBreak, TimerPhase.LongBreak -> PhasePalette(container = Lavender, accent = DangerAccent)
+    TimerPhase.ShortBreak, TimerPhase.LongBreak -> breakPalette()
     else -> focusPalette()
+}
+
+// DESIGN §5: at night the break card takes the break sky's surface; in high
+// contrast, where no night falls, it keeps Lavender.
+@Composable
+private fun breakPalette(): PhasePalette {
+    val night = LocalBreakNight.current?.takeIf { it.dark }
+        ?: return PhasePalette(container = Lavender, accent = DangerAccent)
+    return PhasePalette(container = night.surface, accent = DialSpec.brandSignal, onContainer = night.text)
 }
 
 @Composable
@@ -437,28 +447,6 @@ internal const val ControlOutlineAlpha = 0.7f
 // the Violet focus card (1.12:1). At 60% Ink on Lavender is 3.23:1, Cloud on Violet 5.21:1
 // and Cloud on Ink 6.18:1.
 internal const val DisabledControlAlpha = 0.6f
-
-// AND-04: the chip colour follows the same route and account branches as syncLabel, so a
-// calm label such as "On device" never sits on the attention colour of a stale sync status.
-@Composable
-internal fun syncColor(state: AppState): Color =
-    if (syncNeedsAttention(state)) MaterialTheme.colorScheme.tertiaryContainer else Lavender
-
-internal fun syncNeedsAttention(state: AppState): Boolean = when (state.network.mode) {
-    ReplicationMode.OFFLINE -> false
-    ReplicationMode.IROH -> roomNeedsAttention(state.network.status)
-    ReplicationMode.CENTRALIZED -> cloudNeedsAttention(state)
-}
-
-private fun roomNeedsAttention(status: IrohConnectionStatus): Boolean =
-    status != IrohConnectionStatus.LISTENING && status != IrohConnectionStatus.WAITING_FOR_PEERS
-
-// Signed out, the Cloud route stays on this device and the chip reads "On device".
-private fun cloudNeedsAttention(state: AppState): Boolean = when {
-    state.historyResolution != null || state.completionSyncError -> true
-    state.authStatus == AuthStatus.SignedIn -> state.syncStatus != SyncStatus.Synced && state.syncStatus != SyncStatus.Offline
-    else -> state.authStatus == AuthStatus.Loading || state.authStatus == AuthStatus.SigningIn
-}
 
 internal fun timerOutcomeMessage(status: String?): Int? = when (status) {
     TimerStatus.Completed -> R.string.session_complete

@@ -204,7 +204,10 @@ class R56A06DialLayoutSpacingTest {
 
     @Test
     @Config(qualifiers = "en-w360dp-h740dp-port", fontScale = 1.75f)
-    fun largeFontScaleOn360dpPhoneFitsCompactPauseSymbol() {
+    // DESIGN §3 dropped the condensed face: "Short break" in the system sans face at 1.75x
+    // is wider than the ring's inscribed circle allows, so the dial stacks instead of
+    // letting the label cross the ticks. The pause symbol stays beside the phase.
+    fun largeFontScaleOn360dpPhoneStacksAndKeepsPauseSymbol() {
         val pausedTimer = timer(TimerStatus.Paused, phase = TimerPhase.ShortBreak)
         compose.setContent {
             PomodoroughTheme(darkTheme = false) {
@@ -212,7 +215,7 @@ class R56A06DialLayoutSpacingTest {
             }
         }
         val dial = bounds(TimerDialTag)
-        assertEquals("Compact pause symbol fits in ring", dial.width, dial.height, 1f)
+        assertTrue("1.75x font scale stacks the dial (w=${dial.width}, h=${dial.height})", dial.height < dial.width)
         compose.onNode(hasTestTag("timer_pause"), useUnmergedTree = true).assertExists()
     }
 

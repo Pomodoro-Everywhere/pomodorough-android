@@ -1,11 +1,16 @@
 package me.egigoka.pomodorough.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -13,9 +18,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import me.egigoka.pomodorough.R
 import me.egigoka.pomodorough.data.DurationLimits
 import me.egigoka.pomodorough.data.DurationsMs
@@ -40,6 +47,28 @@ internal fun LocalTimerSettings() {
         )
     }
     if (preferences.playbackFailed) Text(stringResource(R.string.rain_failed), color = MaterialTheme.colorScheme.error)
+    DeviceRoleChoice(preferences)
+}
+
+/** DESIGN §6: "This device is", stored on this device only. */
+@Composable
+private fun DeviceRoleChoice(preferences: TimerPreferences) {
+    Text(stringResource(R.string.device_role_title), style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.device_role_hint), style = MaterialTheme.typography.bodyMedium)
+    Column(Modifier.fillMaxWidth().selectableGroup()) {
+        DeviceRole.entries.forEach { role ->
+            val selected = preferences.deviceRole == role
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .selectable(selected, role = Role.RadioButton) { preferences.chooseDeviceRole(role) },
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = selected, onClick = null)
+                Text(stringResource(role.label), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+    }
 }
 
 @Composable

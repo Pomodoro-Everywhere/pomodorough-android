@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun PomodoroughContent() {
         val state by viewModel.state.collectAsStateWithLifecycle()
-        PomodoroughTheme {
+        PomodoroughTheme(breakTimer = state.timer) {
             PomodoroughScreen(
                 state = state,
                 onSignIn = ::signIn,
@@ -97,6 +97,7 @@ class MainActivity : ComponentActivity() {
                 onToggleTimer = ::startOrToggleTimer,
                 onFinishTimer = viewModel::finishTimer,
                 onCancelTimer = viewModel::cancelTimer,
+                onClearTimer = viewModel::clearTimer,
                 onSelectPhase = viewModel::selectPhase,
                 onChangeDuration = viewModel::changeDuration,
                 onApplyPreset = viewModel::applyPreset,

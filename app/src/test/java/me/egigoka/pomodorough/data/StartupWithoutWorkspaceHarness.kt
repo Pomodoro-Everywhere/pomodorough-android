@@ -138,6 +138,17 @@ internal class StartupWithoutWorkspaceHarness {
         assertEquals("reports after $failure", listOf(failure.reportMessage), reported.map { it.message })
     }
 
+    /** Starts a healthy repository on the seeded workspace. */
+    suspend fun startHealthy(): TimerRepository = repository(database.timerDao()).also { it.initialize() }
+
+    /** The HLC wall times of every queued row in Room. */
+    suspend fun queuedWallTimes(): List<Long> {
+        val dao = database.timerDao()
+        return dao.pendingTaskOperations().map { it.hlcWallMs } +
+            dao.pendingSelectedTaskOperations().map { it.hlcWallMs } +
+            dao.pendingCommands().map { it.hlcWallMs }
+    }
+
     fun durable(): Durable = runBlocking {
         val dao = database.timerDao()
         Durable(

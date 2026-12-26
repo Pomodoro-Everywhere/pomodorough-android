@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Offset
 import me.egigoka.pomodorough.data.TimerPhase
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 internal data class SkyPosition(
@@ -32,35 +33,38 @@ internal class DialSkyTransition(
     val settingSun: Boolean,
 ) {
     val longBreak get() = night?.phase == TimerPhase.LongBreak
+    val dayTheme: DialTheme get() = DialSpec.focus
+    val nightTheme: DialTheme get() = if (longBreak) DialSpec.longBreak else DialSpec.shortBreak
 }
 
 internal data class SkyLight(val center: Offset, val opacity: Float)
 
+private val OrbitPivot = Offset(DialSpec.orbitCenterX, DialSpec.orbitCenterY)
+
 // Use the same 100-unit drawing space as the dial. Keep the light upright
-// while its center follows a circle through the timer's current position.
-internal fun skyLight(phase: String, progress: Float, visibility: Float, setting: Boolean): SkyLight {
+// while its center follows one orbit through the timer's current position.
+internal fun skyLight(progress: Float, visibility: Float, setting: Boolean): SkyLight {
     val position = 2f * progress - 1f
-    val dx = 16f * position
-    val y = when (phase) {
-        TimerPhase.Focus -> 16f - 4f * position + 2f * position * position
-        TimerPhase.ShortBreak -> 18f + 4f * position
-        else -> 16f + 4f * position * position
-    }
-    if (visibility >= 1f) return SkyLight(Offset(50f + dx, y), 1f)
+    val rest = Offset(
+        DialSpec.orbitCenterX + DialSpec.orbitReachX * position,
+        DialSpec.orbitCenterY - DialSpec.orbitTopRise + DialSpec.orbitSideDrop * position * position,
+    )
+    if (visibility >= 1f) return SkyLight(rest, 1f)
 
     // Overlap the arcs briefly, fading only near the sides of the dial.
-    val travel = ((1f - visibility) / 0.62f).coerceAtMost(1f)
-    val edge = Math.toRadians(if (setting) 70.0 else -70.0).toFloat()
-    val radius = Offset(dx, 50f - y).getDistance()
-    val rest = atan2(dx, 50f - y)
-    val angle = rest + (edge - rest) * travel
-    val center = Offset(50f + radius * sin(angle), 50f - radius * cos(angle))
+    val travel = ((1f - visibility) / DialSpec.orbitSetShare).coerceAtMost(1f)
+    val edge = Math.toRadians((if (setting) 1.0 else -1.0) * DialSpec.orbitSetDegrees).toFloat()
+    val arm = rest - OrbitPivot
+    val radius = arm.getDistance()
+    val restAngle = atan2(arm.x, -arm.y)
+    val angle = restAngle + (edge - restAngle) * travel
+    val center = OrbitPivot + Offset(radius * sin(angle), -radius * cos(angle))
     val fade = (travel * 2f - 1f).coerceAtLeast(0f)
     return SkyLight(center, 1f - fade * fade * (3f - 2f * fade))
 }
 
-internal val SkyEasing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
-internal const val SkyDurationMillis = 1200
+internal val SkyEasing = DialSpec.transitionEasing.let { CubicBezierEasing(it[0], it[1], it[2], it[3]) }
+internal val SkyDurationMillis = (DialSpec.transitionSeconds * 1000f).roundToInt()
 
 @Composable
 internal fun rememberDialSky(

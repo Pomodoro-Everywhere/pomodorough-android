@@ -138,7 +138,8 @@ class R43A12FoldTrackerFailureTest {
     }
 
     private fun foldWindowSection(scaffold: String): String {
-        val start = scaffold.indexOf("private fun rememberFoldWindowState()")
+        // DESIGN §6: the clock reads fold state too, so the tracker is internal.
+        val start = scaffold.indexOf("internal fun rememberFoldWindowState()")
         assertTrue(start >= 0)
         return scaffold.substring(start, (start + 2_500).coerceAtMost(scaffold.length))
     }

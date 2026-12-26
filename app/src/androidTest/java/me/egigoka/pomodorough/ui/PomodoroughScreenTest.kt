@@ -122,7 +122,8 @@ class PomodoroughScreenTest {
         )
 
         composeRule.onNodeWithText("Sign in").assertExists()
-        composeRule.onNodeWithText("Saved on this device").assertExists()
+        // DESIGN §4: a calm local queue says nothing on the main screen.
+        composeRule.onNodeWithText("Saved on this device").assertDoesNotExist()
         composeRule.onNodeWithText("Local clock · sign in to sync").assertDoesNotExist()
         composeRule.onNode(hasText("History") or hasContentDescription("History")).performClick()
         composeRule.onNodeWithText("Sessions").assertExists()

@@ -195,6 +195,7 @@ private fun NetworkRoutes(
 ) {
     val network = state.network
     NetworkSectionHeader()
+    SyncSummary(state)
     network.identityRecovery?.let { kind ->
         IdentityRecoveryCard(kind, network.recoveryAttemptFailed, !network.transitioning, onReviewRecovery)
     }

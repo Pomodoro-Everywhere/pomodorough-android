@@ -113,7 +113,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -653,7 +652,7 @@ private fun TaskSummaryMetric(text: String, modifier: Modifier, monospace: Boole
             text,
             modifier,
             color = darkModeTextColor(MaterialTheme.colorScheme.primary),
-            fontFamily = FontFamily.Monospace,
+            fontFamily = Signage,
             fontWeight = FontWeight.Black,
             textAlign = TextAlign.Center,
             maxLines = 1,
@@ -720,7 +719,11 @@ private fun TaskRowButtons(
 @Composable
 private fun TaskStartAction(title: String, actions: TaskRowActions, enabled: Boolean, current: Boolean) {
     when {
-        actions.onStart != null -> Button(onClick = actions.onStart, enabled = enabled) {
+        actions.onStart != null -> Button(
+            onClick = actions.onStart,
+            enabled = enabled,
+            colors = primaryTimerButtonColors(),
+        ) {
             Text(stringResource(R.string.start_focus))
         }
         actions.onNext != null -> {

@@ -144,6 +144,7 @@ fun PomodoroughScreen(
     taskEditing: TaskEditingActions = TaskEditingActions(),
     joinInviteFailed: Boolean = false,
     onApplyPreset: ((DurationsMs) -> Unit)? = null,
+    onClearTimer: () -> Unit = {},
 ) {
     Surface(
         modifier = Modifier.fillMaxSize().fadeOnChange(state.ready to state.localStorageReadFailed),
@@ -163,7 +164,7 @@ fun PomodoroughScreen(
                 onShareIrohInvite,
                 onDeleteAccount, onOpenPrivacy,
                 joinInviteDraft, onJoinInviteChange, taskEditing,
-                joinInviteFailed = joinInviteFailed, onApplyPreset = onApplyPreset,
+                joinInviteFailed = joinInviteFailed, onApplyPreset = onApplyPreset, onClearTimer = onClearTimer,
             ))
         }
     }
@@ -217,4 +218,5 @@ internal data class TimerScreenActions(
     val taskEditing: TaskEditingActions = TaskEditingActions(),
     val joinInviteFailed: Boolean = false,
     val onApplyPreset: ((DurationsMs) -> Unit)? = null,
+    val onClearTimer: () -> Unit = {},
 )

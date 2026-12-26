@@ -111,6 +111,8 @@ data class AppState(
     val taskWorkspace: String = "",
     val lastSyncAtMs: Long? = null,
     val completionSyncError: Boolean = false,
+    /** Wall time of the oldest change still waiting to sync, or null with an empty queue. */
+    val oldestPendingAtMs: Long? = null,
 ) {
     /** Named reset state; Boolean remains a constructor component for source compatibility. */
     val accountStatus: AccountStatus
@@ -5324,6 +5326,14 @@ class TimerRepository(
         )
     }
 
+    private fun oldestPendingAtMs(): Long? = listOfNotNull(
+        pending.minOfOrNull { it.hlcWallMs },
+        pendingTaskOperations.minOfOrNull { it.hlcWallMs },
+        pendingDurationOperations.minOfOrNull { it.hlcWallMs },
+        pendingAutoStartOperations.minOfOrNull { it.hlcWallMs },
+        pendingSelectedTaskOperations.minOfOrNull { it.hlcWallMs },
+    ).minOrNull()
+
     private fun publishSnapshot(accountQuarantined: Boolean) {
         statePublisher.publish(RepositoryPublication(
             ready = initialized.isCompleted && !replicationStartupReadFailed,
@@ -5344,6 +5354,7 @@ class TimerRepository(
             completionSyncError = completionSyncError && !accountQuarantined,
             settings = if (accountQuarantined) TimerSettings() else settings,
             pendingCounts = publishedPendingCounts(accountQuarantined),
+            oldestPendingAtMs = oldestPendingAtMs().takeUnless { accountQuarantined },
             online = online && !accountQuarantined,
             syncing = syncing && !accountQuarantined,
             retrying = retrying && !accountQuarantined,

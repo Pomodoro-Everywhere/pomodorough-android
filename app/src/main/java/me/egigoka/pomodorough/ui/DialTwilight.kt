@@ -18,59 +18,55 @@ import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.sin
 
-private val TwilightBlue = Color(0xFF234F82)
-
-internal fun DialSkyTransition.track() =
-    lerp(Color(0xFF273C5D), if (longBreak) Violet else Color(0xFF174562), darkness.value)
+internal fun DialSkyTransition.track() = lerp(dayTheme.ringTrack, nightTheme.ringTrack, darkness.value)
 
 internal fun DialSkyTransition.accent(): Color {
     val time = darkness.value
-    val end = if (longBreak) Butter else MoonMint
     // Pass through warm sunlight so the red-to-mint path never turns muddy.
-    return if (time < 0.5f) lerp(Danger, Butter, time * 2f) else lerp(Butter, end, time * 2f - 1f)
+    return if (time < 0.5f) lerp(dayTheme.ring, DialSpec.brandTicket, time * 2f)
+    else lerp(DialSpec.brandTicket, nightTheme.ring, time * 2f - 1f)
 }
 
-internal fun DialSkyTransition.rimGlow(diameter: Float): Brush {
-    val radius = diameter * 0.59f
-    val end = if (longBreak) Violet else Color(0xFF164664)
-    val time = darkness.value
-    val color = if (time < 0.5f) lerp(Color(0xFF4DAFF9), TwilightBlue, time * 2f)
-        else lerp(TwilightBlue, end, time * 2f - 1f)
+internal fun DialSkyTransition.rim() = lerp(dayTheme.rim, nightTheme.rim, darkness.value)
+
+internal fun DialSkyTransition.tickColor(onLand: Boolean): Color {
+    val day = if (onLand) dayTheme.tickOnLand else dayTheme.tick
+    val night = if (onLand) nightTheme.tickOnLand else nightTheme.tick
+    return lerp(day, night, darkness.value).copy(alpha = DialSpec.ticksOpacity)
+}
+
+// How far the scene is from either rest: 0 by day and by night, 1 halfway.
+internal fun DialSkyTransition.twilight() = 1f - abs(2f * darkness.value - 1f)
+
+internal fun twilightSkyBrush(diameter: Float): Brush =
+    Brush.verticalGradient(*DialSpec.transitionTwilightSky.toTypedArray(), startY = 0f, endY = diameter)
+
+// The soft glow just outside the dial in the theme's halo colour. The stops
+// and the radius are shape styling relative to the diameter.
+internal fun DialSkyTransition.haloGlow(diameter: Float): Brush {
+    val color = lerp(dayTheme.halo, nightTheme.halo, darkness.value)
     return Brush.radialGradient(
         0.83f to color.copy(alpha = 0.56f),
         0.91f to color.copy(alpha = 0.18f),
         1f to color.copy(alpha = 0f),
         center = Offset(diameter / 2, diameter * 0.515f),
-        radius = radius,
+        radius = diameter * HaloGlowRadius,
     )
 }
 
-// User shadow preset: day alpha 0, night alpha 0, twilight per-element soft blur
-// (#3a5a73 @ 0.59, power 4.5, inkSwitch 0.5, blur 5.5%, spread 1.03 x 1.09).
-private val DayShadowColor = Color(0x00EEF9FF)
-private val TwilightShadowColor = Color(0xFF3A5A73)
-private val NightShadowColor = Color(0x000C1B39)
-private const val TwilightShadowPeakAlpha = 0.59f
-private const val TwilightShadowPower = 4.5
-private const val TwilightInkSwitch = 0.5f
+internal const val HaloGlowRadius = 0.59f
+internal const val HaloGlowExtent = 0.61f
 
-internal fun dialBackdrop(phase: String) = if (phase == TimerPhase.Focus) DayShadowColor else NightShadowColor
-
-internal fun dialLabelColor(phase: String) = if (phase == TimerPhase.Focus) Midnight else Cloud
+internal fun dialLabelColor(phase: String) = dialTheme(phase).label
 
 internal fun twilightShadowAlpha(night: Float): Float {
     val clamped = night.coerceIn(0f, 1f)
     if (clamped <= 0f || clamped >= 1f) return 0f
-    return (TwilightShadowPeakAlpha * sin(clamped * PI).pow(TwilightShadowPower)).toFloat()
+    return DialSpec.transitionShadowOpacity * sin(clamped * PI.toFloat()).pow(DialSpec.transitionShadowPower)
 }
 
-internal fun twilightShadowColor(night: Float): Color {
-    val clamped = night.coerceIn(0f, 1f)
-    val day = DayShadowColor.copy(alpha = 1f)
-    val nightRgb = NightShadowColor.copy(alpha = 1f)
-    return if (clamped <= 0.5f) lerp(day, TwilightShadowColor, clamped * 2f)
-    else lerp(TwilightShadowColor, nightRgb, (clamped - 0.5f) * 2f)
-}
+internal fun twilightShadowColor(night: Float): Color =
+    DialSpec.transitionShadow.copy(alpha = twilightShadowAlpha(night))
 
 private fun softBlurBrush(color: Color, radius: Float, center: Offset) = Brush.radialGradient(
     0f to color,
@@ -82,9 +78,11 @@ private fun softBlurBrush(color: Color, radius: Float, center: Offset) = Brush.r
     radius = radius,
 )
 
-private fun transitionInk(night: Float, nightInk: Color): Color {
+// Ink leans to black or white at twilight so labels stay legible on the
+// changing sky, and switches side at the spec's ink switch point.
+private fun transitionInk(night: Float, dayInk: Color, nightInk: Color): Color {
     val twilight = 1f - abs(2f * night - 1f)
-    return if (night < TwilightInkSwitch) lerp(Midnight, Color.Black, twilight)
+    return if (night < DialSpec.transitionInkSwitch) lerp(dayInk, Color.Black, twilight)
     else lerp(nightInk, Color.White, twilight)
 }
 
@@ -94,12 +92,14 @@ internal fun Modifier.dialHalo(
     phase: String,
     sky: DialSkyTransition?,
     dialSize: Dp,
-    nightInk: Color = Cloud,
+    dayInk: Color = DialSpec.focus.label,
+    nightInk: Color = DialSpec.shortBreak.label,
 ) = drawWithCache {
     if (size.isEmpty()) return@drawWithCache onDrawBehind {}
-    val blur = dialSize.toPx().coerceAtLeast(0f) * 0.055f
-    val rx = size.width * 1.03f * 0.5f + blur * 1.6f
-    val ry = size.height * 1.09f * 0.5f + blur * 1.6f
+    val blur = dialSize.toPx().coerceAtLeast(0f) * DialSpec.transitionShadowBlur / DialUnits
+    // The cushion reaches past the blur so its edge has faded out (shape styling).
+    val rx = size.width * DialSpec.transitionShadowSpreadX * 0.5f + blur * 1.6f
+    val ry = size.height * DialSpec.transitionShadowSpreadY * 0.5f + blur * 1.6f
     val middle = Offset(size.width / 2f, size.height / 2f)
     val contentBounds = Rect(Offset.Zero, size)
     val layer = Paint()
@@ -112,10 +112,10 @@ internal fun Modifier.dialHalo(
         }
         val alpha = twilightShadowAlpha(time)
         if (alpha > 0.001f) {
-            val brush = softBlurBrush(twilightShadowColor(time).copy(alpha = alpha), ry, middle)
+            val brush = softBlurBrush(twilightShadowColor(time), ry, middle)
             scale(rx / ry, 1f, pivot = middle) { drawCircle(brush, ry, center = middle) }
         }
-        tintLayer(contentBounds, transitionInk(time, nightInk), layer) { drawContent() }
+        tintLayer(contentBounds, transitionInk(time, dayInk, nightInk), layer) { drawContent() }
     }
 }
 

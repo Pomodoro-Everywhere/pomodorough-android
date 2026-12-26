@@ -23,6 +23,17 @@ internal class TimerPreferences(context: Context) {
     )
         private set
 
+    /** DESIGN §6: what this device shows. Stored here only, never synced or backed up. */
+    var deviceRole by mutableStateOf(DeviceRole.fromWire(file.getString("device_role", null)))
+        private set
+
+    /** A role change is a local view choice: it never creates a timer command. */
+    fun chooseDeviceRole(role: DeviceRole) {
+        if (role == deviceRole) return
+        deviceRole = role
+        file.edit { putString("device_role", role.wire) }
+    }
+
     fun chooseRain(enabled: Boolean) {
         rain = enabled
         playbackFailed = false

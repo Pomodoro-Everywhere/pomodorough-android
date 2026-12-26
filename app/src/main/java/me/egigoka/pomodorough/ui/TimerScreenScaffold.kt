@@ -55,6 +55,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -120,8 +121,11 @@ internal fun TimerScreen(state: AppState, actions: TimerScreenActions) {
             LocalRepeatFocus provides repeatAction(ui, actions, mutationsEnabled),
             LocalTimerPreferences provides preferences,
             LocalApplyPreset provides actions.onApplyPreset,
+            LocalSyncNeedsAttention provides (rememberSyncAttention(state) != null),
         ) {
-            TimerScreenLayout(state, choices, ui, mutationsEnabled, recentHistory)
+            DeviceRoleScreen(state, timerContentActions(choices, ui.dialogs).hero, mutationsEnabled, preferences) {
+                TimerScreenLayout(state, choices, ui, mutationsEnabled, recentHistory)
+            }
         }
         TimerScreenDialogs(state, actions, ui)
     }
@@ -404,7 +408,7 @@ internal data class FoldWindowState(
 )
 
 @Composable
-private fun rememberFoldWindowState(): FoldWindowState {
+internal fun rememberFoldWindowState(): FoldWindowState {
     val context = LocalContext.current
     var foldState by remember { mutableStateOf(FoldWindowState()) }
     LaunchedEffect(context) {
@@ -715,10 +719,13 @@ private fun timerContentActions(actions: TimerScreenActions, dialogs: TimerDialo
         onSelectTask = actions.onSelectTask,
         onAddTask = actions.onAddTask,
         onSelectPhase = actions.onSelectPhase,
+        onContinueFocus = { taskId -> actions.taskEditing.onRepeatFocus?.invoke(taskId) },
+        onStopForNow = actions.onClearTimer,
     ),
     onDismissConflict = actions.onDismissConflict,
     onDismissNotice = actions.onDismissNotice,
     onRetryNotice = { retry -> retryNotice(actions, retry) },
+    onSyncNow = actions.onRefresh,
 )
 
 // UX round 2, L1: the notice stays until the retry has an outcome. A retry
@@ -792,7 +799,8 @@ private fun SecondaryTabList(
             ) {
                 LazyColumn(
                     state = navigation.listState(),
-                    modifier = Modifier.widthIn(max = SecondaryTabMaxWidth).fillMaxSize(),
+                    modifier = Modifier.widthIn(max = SecondaryTabMaxWidth).fillMaxSize()
+                        .alpha(if (hushedDuringBreak(activeTab)) breakHushAlpha() else 1f),
                     contentPadding = PaddingValues(bottom = tabListBottomPadding(ui)),
                 ) {
                     secondaryHeader(state, contentActions)
@@ -814,13 +822,13 @@ private fun SecondaryTabList(
 internal fun tabListBottomPadding(ui: TimerScreenUiState): Dp =
     20.dp + with(LocalDensity.current) { ui.snackbarHeightPx.intValue.toDp() }
 
-private enum class HeaderMessage { Conflict, Notice }
+private enum class HeaderMessage { Sync, Notice }
 
 internal fun LazyListScope.secondaryHeader(state: AppState, actions: TimerContentActions) {
     item { AppHeader(state, actions.header) }
-    if (state.conflict != null) {
-        item(key = HeaderMessage.Conflict) {
-            ConflictCard(actions.onDismissConflict, Modifier.animateItem().padding(horizontal = 16.dp, vertical = 8.dp))
+    item(key = HeaderMessage.Sync) {
+        syncMessage(state, rememberSyncAttention(state))?.let {
+            SyncMessageCard(it, actions, Modifier.animateItem().padding(horizontal = 16.dp, vertical = 8.dp))
         }
     }
     state.notice?.let { notice ->

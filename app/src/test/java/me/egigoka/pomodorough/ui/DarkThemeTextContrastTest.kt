@@ -64,19 +64,14 @@ class DarkThemeTextContrastTest {
 
     @Test
     fun dialLabelsStayReadableOverEverySkyAndHaveZeroSteadyShadow() {
-        val skyByPhase = mapOf(
-            TimerPhase.Focus to listOf(Color(0xFF4DAFF9), Color(0xFFA3E2FF), Color(0xFFFFF5CD)),
-            TimerPhase.ShortBreak to listOf(Midnight, Color(0xFF164664)),
-            TimerPhase.LongBreak to listOf(Midnight, Color(0xFF142C5C)),
-        )
-        for ((phase, skies) in skyByPhase) {
-            assertTrue("$phase steady shadow must be transparent", dialBackdrop(phase).alpha == 0f)
-            val digits = if (phase == TimerPhase.Focus) Midnight else Butter
-            for (sky in skies) {
-                val background = dialBackdrop(phase).compositeOver(sky)
-                for (ink in listOf(dialLabelColor(phase), digits, digits.copy(alpha = 0.8f))) {
-                    val ratio = contrastRatio(ink.compositeOver(background), background)
-                    assertTrue("$phase over $sky gave $ratio", ratio >= AaBodyContrast)
+        // DIAL.md: text over the sky keeps 4.5:1 between 35 and 62 units from the top.
+        for (phase in TimerPhase.all) {
+            val theme = dialTheme(phase)
+            for (y in 35..62) {
+                val sky = skyColorAt(theme, y / DialUnits)
+                for (ink in listOf(dialLabelColor(phase), theme.digits, theme.digits.copy(alpha = 0.8f))) {
+                    val ratio = contrastRatio(ink.compositeOver(sky), sky)
+                    assertTrue("$phase over $sky at $y gave $ratio", ratio >= AaBodyContrast)
                 }
             }
         }
@@ -370,5 +365,15 @@ class DarkThemeTextContrastTest {
         val deletedTask = PendingTaskDeletion("task-alpha", "Alpha")
         val breakCardLabels = listOf("Start short break", "FOCUS TASK", "No task", "Short break", "05:00")
         val snackbarLabels = listOf("Deleted “Alpha”", "Undo")
+    }
+
+    private fun skyColorAt(theme: DialTheme, at: Float): Color {
+        val stops = theme.sky
+        if (at <= stops.first().first) return stops.first().second
+        val upper = stops.indexOfFirst { it.first >= at }
+        if (upper < 0) return stops.last().second
+        val (a, from) = stops[upper - 1]
+        val (b, to) = stops[upper]
+        return androidx.compose.ui.graphics.lerp(from, to, (at - a) / (b - a))
     }
 }

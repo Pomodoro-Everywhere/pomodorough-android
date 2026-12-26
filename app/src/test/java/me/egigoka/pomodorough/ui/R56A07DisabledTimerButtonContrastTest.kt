@@ -66,13 +66,12 @@ class R56A07DisabledTimerButtonContrastTest {
                 primary = primaryTimerButtonColors(),
                 landscapePrimary = landscapePrimaryTimerButtonColors(),
                 finish = finishTimerButtonColors(),
-                tertiaryContainer = MaterialTheme.colorScheme.tertiaryContainer,
                 secondaryContainer = MaterialTheme.colorScheme.secondaryContainer,
                 onSecondaryContainer = MaterialTheme.colorScheme.onSecondaryContainer,
             )
         }
-        assertTokenContract("light", light, darkTheme = false)
-        assertTokenContract("dark", dark, darkTheme = true)
+        assertTokenContract("light", light)
+        assertTokenContract("dark", dark)
     }
 
     @Test
@@ -99,11 +98,12 @@ class R56A07DisabledTimerButtonContrastTest {
     fun darkExpandedTimerPaneDisabledPrimaryAndFinishStayReadable() =
         assertPaneDisabledButtons(darkTheme = true)
 
-    private fun assertTokenContract(theme: String, captured: CapturedColors, darkTheme: Boolean) {
-        assertEquals(Butter, captured.primary.containerColor)
-        assertEquals(Ink, captured.primary.contentColor)
-        assertEquals(captured.tertiaryContainer, captured.landscapePrimary.containerColor)
-        assertEquals(if (darkTheme) Color.White else Ink, captured.landscapePrimary.contentColor)
+    private fun assertTokenContract(theme: String, captured: CapturedColors) {
+        // DESIGN §3: primary timer actions use ticket yellow with platformDeep text in day and night.
+        assertEquals(DialSpec.brandTicket, captured.primary.containerColor)
+        assertEquals(DialSpec.brandPlatformDeep, captured.primary.contentColor)
+        assertEquals(DialSpec.brandTicket, captured.landscapePrimary.containerColor)
+        assertEquals(DialSpec.brandPlatformDeep, captured.landscapePrimary.contentColor)
         assertEquals(captured.secondaryContainer, captured.finish.containerColor)
         assertEquals(captured.onSecondaryContainer, captured.finish.contentColor)
 
@@ -285,7 +285,6 @@ class R56A07DisabledTimerButtonContrastTest {
         val primary: ButtonColors,
         val landscapePrimary: ButtonColors,
         val finish: ButtonColors,
-        val tertiaryContainer: Color,
         val secondaryContainer: Color,
         val onSecondaryContainer: Color,
     )
@@ -302,7 +301,9 @@ class R56A07DisabledTimerButtonContrastTest {
         ;
 
         fun filledLabels(phase: String): List<String> = when (this) {
-            Idle, Finished -> listOf("Start ${phaseLabelText(phase)}")
+            Idle -> listOf("Start ${phaseLabelText(phase)}")
+            // DESIGN §5: an ended break asks "Back to it?" and offers to continue the task.
+            Finished -> listOf(if (phase == TimerPhase.Focus) "Start focus" else "Continue ${FocusedTask.title}")
             Running -> listOf("Pause", "Finish")
             Paused -> listOf("Resume", "Finish")
         }

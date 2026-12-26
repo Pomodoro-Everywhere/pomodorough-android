@@ -1,5 +1,6 @@
 package me.egigoka.pomodorough.ui
 
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -124,7 +125,7 @@ internal fun TaskBoardPane(tabs: MainTabInputs, modifier: Modifier, includeHeade
     val selector = TaskSelectorState(state.tasks, state.displayedTaskId(), tabs.mutationsEnabled)
     val heroActions = tabs.contentActions.hero
     ProvideTaskTableColumnNeeds {
-        PaneList(modifier, tabs.ui, tabs.ui.navigation.tasks) {
+        PaneList(modifier.alpha(breakHushAlpha()), tabs.ui, tabs.ui.navigation.tasks) {
             if (includeHeader) secondaryHeader(state, tabs.contentActions)
             item {
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -192,9 +193,11 @@ private fun RowScope.ArrivalsPanes(tabs: MainTabInputs) {
     val knownTaskTitles = remember(tabs.state.knownTasks) {
         tabs.state.knownTasks.associateBy({ it.id }, { it.title })
     }
-    PaneList(Modifier.leadingPane(this), tabs.ui) { arrivalsSummary(tabs.state, tabs.recentHistory) }
+    val summary = Modifier.leadingPane(this).alpha(breakHushAlpha())
+    PaneList(summary, tabs.ui) { arrivalsSummary(tabs.state, tabs.recentHistory) }
     val runLogSpacing = PaneListSpacing(top = ArrivalsTitleVerticalPadding, betweenItems = RunLogRowVerticalPadding * 2)
-    PaneList(Modifier.trailingPane(this), tabs.ui, tabs.ui.navigation.listState(), runLogSpacing) {
+    val runLog = Modifier.trailingPane(this).alpha(breakHushAlpha())
+    PaneList(runLog, tabs.ui, tabs.ui.navigation.listState(), runLogSpacing) {
         arrivalsRunLog(tabs.state, tabs.recentHistory, rowVerticalPadding = 0.dp, knownTaskTitles = knownTaskTitles)
     }
 }
