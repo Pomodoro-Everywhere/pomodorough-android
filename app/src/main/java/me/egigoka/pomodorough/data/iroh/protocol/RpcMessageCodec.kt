@@ -83,7 +83,7 @@ object IrohMessageCodec {
             IrohProtocolV1.isDisplayName(hello.displayName) &&
             hello.capabilities.size <= MaxHelloCapabilities &&
             hello.capabilities.toSet().size == hello.capabilities.size &&
-            hello.capabilities.all { it in SupportedHelloCapabilities }
+            hello.capabilities.all(HelloCapabilityPattern::matches)
         ) { "Iroh hello is invalid" }
         return IrohRpcMessage.Hello(hello)
     }
@@ -188,6 +188,6 @@ object IrohMessageCodec {
         "bad_frame", "unauthorized", "wrong_room", "unsupported_version", "invalid_request",
         "not_found", "immutable_conflict", "limit", "internal",
     )
-    private const val MaxHelloCapabilities = 8
-    private val SupportedHelloCapabilities = setOf(IrohRetargetCapability.RetargetV1)
+    private const val MaxHelloCapabilities = 16
+    private val HelloCapabilityPattern = Regex("^[a-z0-9._-]{1,64}$")
 }

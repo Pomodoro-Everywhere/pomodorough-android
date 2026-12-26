@@ -43,19 +43,22 @@ internal fun twilightSkyBrush(diameter: Float): Brush =
 
 // The soft glow just outside the dial in the theme's halo colour. The stops
 // and the radius are shape styling relative to the diameter.
+internal fun haloGlowCenter(diameter: Float): Offset = Offset(diameter / 2f, diameter * 0.515f)
+
 internal fun DialSkyTransition.haloGlow(diameter: Float): Brush {
     val color = lerp(dayTheme.halo, nightTheme.halo, darkness.value)
     return Brush.radialGradient(
+        0f to color.copy(alpha = 0.56f),
         0.83f to color.copy(alpha = 0.56f),
         0.91f to color.copy(alpha = 0.18f),
         1f to color.copy(alpha = 0f),
-        center = Offset(diameter / 2, diameter * 0.515f),
+        center = haloGlowCenter(diameter),
         radius = diameter * HaloGlowRadius,
     )
 }
 
 internal const val HaloGlowRadius = 0.59f
-internal const val HaloGlowExtent = 0.61f
+internal const val HaloGlowExtent = 0.59f
 
 internal fun dialLabelColor(phase: String) = dialTheme(phase).label
 

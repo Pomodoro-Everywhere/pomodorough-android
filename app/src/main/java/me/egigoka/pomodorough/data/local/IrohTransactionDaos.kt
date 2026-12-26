@@ -214,6 +214,7 @@ interface IrohPersistenceDao :
     IrohRoomTransactionsDao,
     IrohWorkspaceTransactionsDao,
     IrohInventoryDao,
+    IrohTaskPlanRecordsDao,
     IrohConflictsDao {
     @Transaction
     suspend fun scrubDeletedIrohWorkspace(settings: ReplicationSettingsEntity) {
@@ -227,6 +228,7 @@ interface IrohPersistenceDao :
 }
 
 internal fun IrohOperationEntity.isAtOrBeforeFrontier(checkpoint: IrohRoomCheckpointEntity): Boolean {
+    if (domain == IrohDomain.taskPlan.name) return false
     if (domain == IrohDomain.genesis.name) return true
     val wall = hlcWallMs.compareTo(checkpoint.frontierWallMs)
     if (wall != 0) return wall < 0

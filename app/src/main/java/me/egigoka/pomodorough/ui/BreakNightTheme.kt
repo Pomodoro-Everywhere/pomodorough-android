@@ -76,6 +76,7 @@ internal fun BreakNightTheme(timer: CanonicalTimer?, content: @Composable () -> 
         LocalBreakNight provides night,
         LocalPomodoroughDarkTheme provides (dayDark || night?.dark == true),
     ) {
+        BreakNightSystemBarIcons(active = night?.dark == true)
         MaterialExpressiveTheme(colorScheme = scheme, content = content)
     }
 }

@@ -9,6 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -37,6 +38,7 @@ internal data class IrohRoomServicePort(
     val replaceEndpointIdentity: suspend () -> Unit = ::unsupportedRecoveryAction,
     val beginIdentityReset: suspend () -> Unit = ::unsupportedRecoveryAction,
     val completeIdentityReset: suspend () -> Unit = ::unsupportedRecoveryAction,
+    val endpointTicket: StateFlow<Pair<String, String>?> = MutableStateFlow(null),
 )
 
 internal data class IrohRoomPersistencePort(
@@ -91,6 +93,27 @@ internal class IrohRoomOrchestration(
     init {
         scope.launch {
             service.state.collect { attachCachedInvite() }
+        }
+        scope.launch {
+            service.endpointTicket.collect { update ->
+                if (update != null) refreshPublishedInviteForTicket(update.first, update.second)
+            }
+        }
+    }
+
+    private suspend fun refreshPublishedInviteForTicket(roomId: String, ticket: String) {
+        if (invite == null || closed.get()) return
+        runIrohAction {
+            if (invite == null) return@runIrohAction
+            val room = persistence.activeRoom() ?: return@runIrohAction
+            if (room.roomId != roomId) return@runIrohAction
+            val secret = persistence.activeRoomSecret() ?: return@runIrohAction
+            try {
+                invite = IrohRoomInvite(room.roomId, room.roomName, ticket, secret).encode()
+                publish(service.state.value.copy(invite = invite, failure = null))
+            } finally {
+                secret.fill(0)
+            }
         }
     }
 

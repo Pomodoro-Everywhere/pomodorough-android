@@ -125,6 +125,9 @@ private fun LazyListScope.settingsBodyItems(
             joinInviteFailed = actions.joinInviteFailed,
         )
     }
+    item(key = "settings_version") {
+        VersionFooter(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+    }
 }
 
 @Composable

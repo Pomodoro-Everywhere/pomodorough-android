@@ -211,6 +211,7 @@ class TimerRepository(
     private var completionSupported = false
     private var planSyncError = false
     private var planSupported = false
+    @Volatile private var supportsOpenEnded: Boolean? = null
     private val centralizedAccountSync = CentralizedAccountSyncAggregate(
         eventSink = AccountWorkspaceEventSink {},
     )
@@ -376,7 +377,7 @@ class TimerRepository(
         initialOnline = currentOnlineState(),
         json = json,
         host = centralizedSyncRuntimeHost(),
-        executeSync = { request -> auth.authorized { api.sync(it, request) } },
+        executeSync = ::executeCentralizedSync,
         openRevisionStream = { listener: EventSourceListener ->
             auth.authorized { api.revisionStream(it, listener) }
         },
@@ -1129,6 +1130,7 @@ class TimerRepository(
         val sentPhysicalMs = currentTimeMillis()
         val sentElapsedRealtimeMs = elapsedRealtimeMillis()
         val response = auth.authorized(api::bootstrap)
+        response.serverSupportsOpenEnded?.let { supportsOpenEnded = it }
         val receivedPhysicalMs = currentTimeMillis()
         val receivedElapsedRealtimeMs = elapsedRealtimeMillis()
         return TimedBootstrap(
@@ -1890,6 +1892,9 @@ class TimerRepository(
     private suspend fun executeStartFocus(parsed: StartParseResult, openEndedDefault: Boolean) {
         val taskId = ensureTaskForStart(parsed.task)
         if (taskId != null && state.value.selectedTaskId != taskId) selectTask(taskId)
+        if (taskId != null && state.value.todayPlan.none { it.taskId == taskId }) {
+            planTaskForToday(taskId, position = "first")
+        }
         startSession(
             phase = TimerPhase.Focus,
             plannedDurationMs = parsed.plannedDurationMs,
@@ -2247,6 +2252,7 @@ class TimerRepository(
             completionSupported = false
             planSyncError = false
             planSupported = false
+            supportsOpenEnded = null
         }
         taskScope = ""
         try {
@@ -2308,15 +2314,19 @@ class TimerRepository(
 
     private suspend fun applyDayPlanMutation(action: DayPlanAction) {
         initialize()
+        var mutatedIroh = false
         actionMutex.withLock {
             if (mutationsBlocked() || taskScope.isEmpty()) return@withLock
             if (applyDayPlanLocked(action)) {
                 publish()
                 if (authStatus == AuthStatus.SignedIn && replicationMode() == ReplicationMode.CENTRALIZED) {
                     requestSync(force = true)
+                } else if (replicationMode() == ReplicationMode.IROH) {
+                    mutatedIroh = true
                 }
             }
         }
+        if (mutatedIroh) afterLocalMutation()
     }
 
     private suspend fun applyDayPlanLocked(action: DayPlanAction): Boolean = try {
@@ -3341,7 +3351,13 @@ class TimerRepository(
             attempt.request.requestId,
         )
         try {
-            val response = auth.authorized { api.resolveBootstrap(it, attempt.request) }
+            val wireRequest = if (supportsOpenEnded == false) {
+                stripOpenEndedForWire(attempt.request)
+            } else {
+                attempt.request
+            }
+            val response = auth.authorized { api.resolveBootstrap(it, wireRequest) }
+            response.serverSupportsOpenEnded?.let { supportsOpenEnded = it }
             val receivedPhysicalMs = currentTimeMillis()
             val receivedElapsedRealtimeMs = elapsedRealtimeMillis()
             val shouldSync = applyBootstrapResponse(
@@ -4420,9 +4436,50 @@ class TimerRepository(
         return attempt
     }
 
+    private suspend fun executeCentralizedSync(request: SyncRequest): SyncResponse {
+        val wireRequest = if (supportsOpenEnded == false) stripOpenEndedForWire(request) else request
+        return try {
+            auth.authorized { api.sync(it, wireRequest) }.also { response ->
+                response.serverSupportsOpenEnded?.let { supportsOpenEnded = it }
+            }
+        } catch (error: ApiException) {
+            if (supportsOpenEnded == null && error.statusCode == 400 &&
+                error.serverSupportsOpenEnded == false && hasOpenEndedStart(wireRequest)
+            ) {
+                supportsOpenEnded = false
+                auth.authorized { api.sync(it, stripOpenEndedForWire(request)) }.also { response ->
+                    response.serverSupportsOpenEnded?.let { supportsOpenEnded = it }
+                }
+            } else {
+                throw error
+            }
+        }
+    }
+
+    private fun hasOpenEndedStart(request: SyncRequest): Boolean =
+        request.commands.any { it.type == CommandType.Start && it.openEnded != null }
+
+    private fun stripOpenEndedForWire(request: SyncRequest): SyncRequest =
+        if (!hasOpenEndedStart(request)) request
+        else request.copy(commands = stripOpenEndedCommands(request.commands))
+
+    private fun stripOpenEndedForWire(request: BootstrapResolutionRequest): BootstrapResolutionRequest =
+        if (request.commands.none { it.type == CommandType.Start && it.openEnded != null }) request
+        else request.copy(commands = stripOpenEndedCommands(request.commands))
+
+    private fun stripOpenEndedCommands(commands: List<TimerCommand>): List<TimerCommand> =
+        commands.map { command ->
+            if (command.type == CommandType.Start && command.openEnded != null) {
+                command.copy(openEnded = null)
+            } else {
+                command
+            }
+        }
+
     private suspend fun acceptSyncSnapshot(event: CentralizedSyncRuntimeEvent.SyncResponseReady) {
         val incarnation = event.response.taskCompletionIncarnation
         val planIncarnation = event.response.taskPlanIncarnation
+        event.response.serverSupportsOpenEnded?.let { supportsOpenEnded = it }
         val accepted = actionMutex.withLock {
             if (!currentSyncAttempt(event.attempt.identity)) return@withLock false
             applySyncResponse(event.attempt, event.response, event.receivedPhysicalMs, event.receivedElapsedRealtimeMs)

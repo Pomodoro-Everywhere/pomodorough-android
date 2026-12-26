@@ -1044,7 +1044,9 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
             content = TimerDialContent(
                 backdrop = { TimerDialBackdrop(sky) },
                 sky = { TimerDialSky(sky, state.activeCompletionAlertTimerId) },
-                ring = { TimerOrbitCanvas(readout.progressState, readout.animationLabel, sky) },
+                ring = {
+                    TimerOrbitCanvas(readout.progressState, readout.animationLabel, sky, state.longBreakProgress)
+                },
                 countdown = { DepartureBoard(readout, safeOrbitSize, sky, stackedInk) },
                 phase = { TimerDialPhase(readout.dialPhase, safeOrbitSize, sky, stackedInk, readout.status) },
                 statusChip = { TimerDialStatusChip(readout.status, readout.duration, readout.dialPhase, safeOrbitSize, sky, stackedInk) },

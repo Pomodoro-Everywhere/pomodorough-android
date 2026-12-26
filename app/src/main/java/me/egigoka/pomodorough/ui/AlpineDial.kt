@@ -59,7 +59,12 @@ internal fun dialTickColor(phase: String, xFraction: Float, yFraction: Float): C
 internal fun DialTheme.skyBrush(diameter: Float): Brush =
     Brush.verticalGradient(*sky.toTypedArray(), startY = 0f, endY = diameter)
 
-internal fun dialDisc(diameter: Float) = Path().apply { addOval(Rect(0f, 0f, diameter, diameter)) }
+// Clip sky and land to the centerline of the opaque outer ring track so anti-aliased
+// backdrop pixels never fringe outside the ring edge on hardware-accelerated canvases.
+internal fun dialDisc(diameter: Float) = Path().apply {
+    val inset = (DialDiscRadius - DialSpec.ringRadius) * (diameter / DialUnits)
+    addOval(Rect(inset, inset, diameter - inset, diameter - inset))
+}
 
 private fun dialPolygon(points: List<List<Float>>, unit: Float) = Path().apply {
     moveTo(points.first()[0] * unit, points.first()[1] * unit)

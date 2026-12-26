@@ -3,8 +3,12 @@ package me.egigoka.pomodorough.ui
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -147,6 +151,49 @@ class TypedStartTest {
         compose.onNodeWithTag(TypedStartFieldTag).performTextInput("tax")
         compose.onNodeWithText("Taxes").assertIsDisplayed().performClick()
         assertEquals(listOf("Taxes"), submitted)
+    }
+
+    @Test
+    fun typedStartFieldShowsLivePreviewBelowFieldClearsFocusAndHidesKeyboardOnSubmit() {
+        val submitted = mutableListOf<String>()
+        var hideCount = 0
+        val keyboard = object : SoftwareKeyboardController {
+            override fun show() = Unit
+            override fun hide() {
+                hideCount += 1
+            }
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
+                PomodoroughTheme {
+                    TypedStartField(
+                        tasks = listOf(taxes),
+                        enabled = true,
+                        parse = { text ->
+                            dispatcher.parse(
+                                CoreStartParseInput(text, listOf(taxes), emptySet(), null, TimerPhase.ShortBreak, "idle"),
+                            )
+                        },
+                        onSubmit = { submitted += it },
+                    )
+                }
+            }
+        }
+        val field = compose.onNodeWithTag(TypedStartFieldTag)
+        field.performTextInput("50 taxes")
+        val preview = compose.onNodeWithTag(TypedStartPreviewTag).assertIsDisplayed()
+        preview.assertTextEquals("Focus 50 min, Taxes")
+        val fieldBounds = field.fetchSemanticsNode().boundsInRoot
+        val previewBounds = preview.fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Live preview must sit below input field: field=$fieldBounds preview=$previewBounds",
+            previewBounds.top >= fieldBounds.bottom,
+        )
+        field.performImeAction()
+        compose.waitForIdle()
+        assertEquals(listOf("50 taxes"), submitted)
+        field.assertIsNotFocused()
+        assertTrue("Keyboard must hide on submit", hideCount > 0)
     }
 
     @Test

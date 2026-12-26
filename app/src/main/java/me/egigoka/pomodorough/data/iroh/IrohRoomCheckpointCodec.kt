@@ -165,7 +165,7 @@ internal object IrohRoomCheckpointCodec {
                 IrohDomain.duration -> durations += DeviceOperation(record.deviceId, record.decodeOperation())
                 IrohDomain.autoStart -> autoStarts += DeviceOperation(record.deviceId, record.decodeAutoStart())
                 IrohDomain.selectedTask -> selections += DeviceOperation(record.deviceId, record.decodeOperation())
-                IrohDomain.genesis -> Unit
+                IrohDomain.genesis, IrohDomain.taskPlan -> Unit
             }
         }
         return CoreProjectionPending(commands, tasks, durations, autoStarts, selections)

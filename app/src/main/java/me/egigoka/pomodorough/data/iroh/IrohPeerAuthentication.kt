@@ -14,7 +14,7 @@ internal class IrohPeerAuthentication(
     suspend fun authenticateIncoming(
         connection: Connection,
         context: IrohServiceContext,
-    ): Boolean = withTimeout(10_000L) {
+    ): IrohHello? = withTimeout(10_000L) {
         val stream = connection.acceptBi()
         val recv = stream.recv()
         val send = stream.send()
@@ -30,7 +30,7 @@ internal class IrohPeerAuthentication(
         val hello = (message as? IrohRpcMessage.Hello)?.value
         if (hello == null) {
             transport.closeConnection(connection, "hello required")
-            return@withTimeout false
+            return@withTimeout null
         }
         val remoteId = connection.remoteId().use(Any::toString)
         authorization.authorize(hello, context, remoteId)
@@ -41,10 +41,10 @@ internal class IrohPeerAuthentication(
             send.close()
             stream.close()
         }
-        true
+        hello
     }
 
-    suspend fun performHello(connection: Connection, context: IrohServiceContext) {
+    suspend fun performHello(connection: Connection, context: IrohServiceContext): IrohHello {
         val requestId = IrohProtocolV1.requestId()
         val response = transport.request(
             localHello(context, requestId),
@@ -58,6 +58,7 @@ internal class IrohPeerAuthentication(
         val remoteId = connection.remoteId().use(Any::toString)
         authorization.authorize(hello, context, remoteId)
         remember(hello, context, remoteId)
+        return hello
     }
 
     private fun localHello(context: IrohServiceContext, requestId: String): IrohRpcMessage.Hello {

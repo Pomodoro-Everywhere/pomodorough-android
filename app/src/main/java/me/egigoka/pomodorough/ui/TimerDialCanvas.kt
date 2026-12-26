@@ -44,7 +44,11 @@ internal fun TimerDialBackdrop(sky: DialSkyTransition) {
                 val disc = dialDisc(diameter)
                 onDrawBehind {
                     val darkness = sky.darkness.value
-                    drawCircle(sky.haloGlow(diameter), radius = diameter * HaloGlowExtent)
+                    drawCircle(
+                        brush = sky.haloGlow(diameter),
+                        radius = diameter * HaloGlowExtent,
+                        center = haloGlowCenter(diameter),
+                    )
                     if (darkness < 1f) day?.paintSky(this)
                     if (darkness > 0f) night?.paintSky(this, opacity = darkness)
                     val twilight = sky.twilight()
@@ -64,6 +68,7 @@ internal fun TimerDialSky(sky: DialSkyTransition, completionAlertTimerId: String
             .fillMaxSize()
             .drawWithCache {
                 val diameter = size.minDimension
+                val disc = dialDisc(diameter)
                 val day = sky.day?.let { PhaseSky(diameter, it.phase) to AlpineDial(diameter, it.phase) }
                 val night = sky.night?.let { PhaseSky(diameter, it.phase) to AlpineDial(diameter, it.phase) }
                 onDrawBehind {
@@ -78,7 +83,7 @@ internal fun TimerDialSky(sky: DialSkyTransition, completionAlertTimerId: String
                     }
                     if (darkness < 1f) day?.second?.paintLand(this)
                     if (darkness > 0f) night?.second?.paintLand(this, opacity = darkness)
-                    if (light.value > 0f) drawCompletionSunrise(light.value)
+                    if (light.value > 0f) clipPath(disc) { drawCompletionSunrise(light.value) }
                 }
             },
     )
@@ -116,12 +121,13 @@ internal fun orbitRingClearInset(ringDiameter: Float): Float {
 
 internal fun orbitRingClearInset(ringDiameter: Dp): Dp = orbitRingClearInset(ringDiameter.value).dp
 
-// Rim, ticks, ring track and ring, in that order, all in spec units.
+// Rim, ticks, session progress dots, ring track and ring, in that order, all in spec units.
 @Composable
 internal fun TimerOrbitCanvas(
     progressState: State<Float>,
     animationLabel: String,
     sky: DialSkyTransition,
+    longBreakProgress: Int = 0,
 ) {
     val animatedProgress = animateFloatAsState(
         targetValue = progressState.value,
@@ -140,6 +146,7 @@ internal fun TimerOrbitCanvas(
                     drawCircle(sky.rim(), ring.rimRadius, ring.center, style = Stroke(ring.rimWidth))
                     if (time < 1f) drawOrbitTicks(day, ring.tickWidth, sky, 1f - time)
                     if (time > 0f) drawOrbitTicks(night, ring.tickWidth, sky, time)
+                    drawDialProgressDots(ring, longBreakProgress.coerceIn(0, DialSessionDotCount), sky)
                     drawOrbitRing(ring, sky, animatedProgress.value)
                 }
             },
@@ -163,8 +170,8 @@ private class OrbitRingGeometry(size: Size) {
 
 private fun DrawScope.drawOrbitRing(ring: OrbitRingGeometry, sky: DialSkyTransition, progress: Float) {
     drawCircle(sky.track(), ring.radius, ring.center, style = Stroke(ring.stroke.width))
-    drawArc(sky.accent(), -90f, 360f * progress, false, ring.topLeft, ring.arcSize, style = ring.stroke)
     if (progress <= 0f) return
+    drawArc(sky.accent(), -90f, 360f * progress, false, ring.topLeft, ring.arcSize, style = ring.stroke)
     val angle = (360f * progress - 90f) * (PI.toFloat() / 180f)
     drawCircle(
         color = lerp(DialSpec.brandTicket, DialSpec.brandPorcelain, sky.darkness.value),
@@ -172,6 +179,34 @@ private fun DrawScope.drawOrbitRing(ring: OrbitRingGeometry, sky: DialSkyTransit
         center = ring.center + Offset(cos(angle) * ring.radius, sin(angle) * ring.radius),
     )
 }
+
+private fun DrawScope.drawDialProgressDots(
+    ring: OrbitRingGeometry,
+    completedInCycle: Int,
+    sky: DialSkyTransition,
+) {
+    val radius = DialSessionDotRadiusUnits * ring.unit
+    val spacing = DialSessionDotSpacingUnits * ring.unit
+    val centerY = DialSessionDotYUnits * ring.unit
+    val filledColor = lerp(DialSpec.brandPorcelain, DialSpec.brandTicket, sky.darkness.value)
+    val hollowColor = DialSpec.brandPorcelain.copy(alpha = 0.78f)
+    val stroke = Stroke(radius * 0.34f)
+    val direction = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) 1f else -1f
+    for (index in 1..DialSessionDotCount) {
+        val x = ring.center.x + (index - 2.5f) * spacing * direction
+        val dotCenter = Offset(x, centerY)
+        if (index <= completedInCycle) {
+            drawCircle(filledColor, radius, dotCenter)
+        } else {
+            drawCircle(hollowColor, radius * 0.86f, dotCenter, style = stroke)
+        }
+    }
+}
+
+private const val DialSessionDotCount = 4
+private const val DialSessionDotRadiusUnits = 1.35f
+private const val DialSessionDotSpacingUnits = 4.8f
+internal const val DialSessionDotYUnits = 89.6f
 
 private class OrbitTickLine(val start: Offset, val end: Offset, val onLand: Boolean)
 

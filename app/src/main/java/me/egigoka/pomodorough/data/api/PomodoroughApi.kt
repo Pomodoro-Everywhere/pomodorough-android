@@ -46,6 +46,7 @@ private const val RESPONSE_BODY_READ_BYTES = 8L * 1024L
 open class ApiException(
     val statusCode: Int,
     message: String,
+    val serverSupportsOpenEnded: Boolean? = null,
 ) : IOException(message)
 
 enum class BootstrapConflictKind { Revision, RequestId, Unknown }
@@ -128,34 +129,51 @@ class PomodoroughApi private constructor(
 
     override suspend fun me(accessToken: String): MeResponse = get("me", accessToken)
 
-    override suspend fun bootstrap(accessToken: String): SyncResponse = get("bootstrap", accessToken)
+    override suspend fun bootstrap(accessToken: String): SyncResponse {
+        val call = requestBuilder("bootstrap", accessToken).get().build()
+        return execute(call).use(::decodeSyncResponse)
+    }
 
     override suspend fun resolveBootstrap(
         accessToken: String,
         request: BootstrapResolutionRequest,
-    ): SyncResponse = post("bootstrap/resolve", json.encodeToString(request), accessToken)
+    ): SyncResponse {
+        val call = requestBuilder("bootstrap/resolve", accessToken)
+            .post(json.encodeToString(request).toRequestBody(jsonMediaType))
+            .build()
+        return execute(call).use(::decodeSyncResponse)
+    }
 
     override suspend fun sync(accessToken: String, request: SyncRequest): SyncResponse {
         val call = requestBuilder("sync", accessToken)
             .post(json.encodeToString(request).toRequestBody(jsonMediaType))
             .build()
-        return execute(call).use { response ->
-            requireSuccess(response)
-            val body = readBody(response)
-            if (body.isBlank()) throw IOException("Server returned an empty response")
-            val snapshot = json.decodeServerResponse<SyncResponse>(body)
-            val completions = response.header("X-Pomodorough-Task-Completions") == "1"
-            val plans = response.header("X-Pomodorough-Task-Plans") == "1"
-            if (!completions && !plans) return@use snapshot
-            val id = json.parseToJsonElement(body).jsonObject["accountIncarnation"] as? JsonPrimitive
-            val incarnation = id?.takeIf {
-                it.isString && it.content.matches(Regex("[0-9a-f]{64}"))
-            }?.content
-            snapshot.copy(
-                taskCompletionIncarnation = incarnation.takeIf { completions },
-                taskPlanIncarnation = incarnation.takeIf { plans },
-            )
-        }
+        return execute(call).use(::decodeSyncResponse)
+    }
+
+    private fun decodeSyncResponse(response: Response): SyncResponse {
+        requireSuccess(response)
+        val body = readBody(response)
+        if (body.isBlank()) throw IOException("Server returned an empty response")
+        val snapshot = json.decodeServerResponse<SyncResponse>(body)
+        val completions = response.header("X-Pomodorough-Task-Completions") == "1"
+        val plans = response.header("X-Pomodorough-Task-Plans") == "1"
+        val openEnded = hasOpenEndedCapability(response)
+        val incarnation = if (completions || plans) parseAccountIncarnation(body) else null
+        return snapshot.copy(
+            taskCompletionIncarnation = incarnation.takeIf { completions },
+            taskPlanIncarnation = incarnation.takeIf { plans },
+            serverSupportsOpenEnded = openEnded,
+        )
+    }
+
+    private fun hasOpenEndedCapability(response: Response): Boolean =
+        response.header("X-Pomodorough-Open-Ended") == "1" ||
+            response.header("X-Pomodorough-Task-Plans") == "1"
+
+    private fun parseAccountIncarnation(body: String): String? {
+        val id = json.parseToJsonElement(body).jsonObject["accountIncarnation"] as? JsonPrimitive
+        return id?.takeIf { it.isString && it.content.matches(Regex("[0-9a-f]{64}")) }?.content
     }
 
     override suspend fun taskCompletions(
@@ -253,7 +271,7 @@ class PomodoroughApi private constructor(
             }
             throw BootstrapConflictException(kind, error ?: "Bootstrap resolution conflict")
         }
-        throw ApiException(response.code, error ?: "Request failed (${response.code})")
+        throw ApiException(response.code, error ?: "Request failed (${response.code})", hasOpenEndedCapability(response))
     }
 
     private fun readBody(response: Response): String {

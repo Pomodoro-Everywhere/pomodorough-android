@@ -18,6 +18,7 @@ internal class IrohCanonicalRecordPersistence(
     private val projection: IrohRoomProjectionPersistence,
     private val workspaceCoordinator: LocalWorkspaceCoordinator,
     private val currentTimeMillis: () -> Long,
+    private val taskPlanSync: IrohTaskPlanSync? = null,
 ) {
     suspend fun captureLocalOperations(): IrohRoomProjection {
         return workspaceCoordinator.withLock { captureLocalOperationsLocked() }
@@ -28,7 +29,9 @@ internal class IrohCanonicalRecordPersistence(
         require(conflicts.irohConflict(room.roomId) == null) { "Iroh room requires repair" }
         val current = dao.localWorkspaceSnapshot()
         val pendingCommands = projection.eligibleRoomCommands(current)
-        val records = roomRecords(current, pendingCommands)
+        val (planRecords, capturedPlanTaskIds) = taskPlanSync?.pendingRecords(room.roomId, current.local.deviceId)
+            ?: (emptyList<IrohOperationRecord>() to emptyList())
+        val records = roomRecords(current, pendingCommands, planRecords)
         val capturedIds = pendingCommands.mapTo(mutableSetOf()) { it.id }
         val cleared = current.copy(
             commands = current.commands.filterNot { it.id in capturedIds },
@@ -41,6 +44,7 @@ internal class IrohCanonicalRecordPersistence(
         val newEntities = newRoomEntities(room.roomId, records)
         val projected = projection.projectWithPending(room.roomId, newEntities, cleared)
         persistCapturedProjection(room, records.isNotEmpty(), newEntities, projected)
+        taskPlanSync?.clearCapturedPending(room.roomId, capturedPlanTaskIds)
         projection.maybeFoldCheckpoint(room.roomId, projected.snapshot)
         return if (projection.eligibleRoomCommands(projected.snapshot).isNotEmpty()) {
             captureLocalOperationsLocked()
@@ -52,6 +56,7 @@ internal class IrohCanonicalRecordPersistence(
     private fun roomRecords(
         snapshot: LocalWorkspaceSnapshot,
         commands: List<me.egigoka.pomodorough.data.local.PendingCommandEntity>,
+        planRecords: List<IrohOperationRecord>,
     ): List<IrohOperationRecord> = buildList {
         val deviceId = snapshot.local.deviceId
         commands.forEach { add(IrohOperationRecord.timer(deviceId, it.toModel())) }
@@ -61,6 +66,7 @@ internal class IrohCanonicalRecordPersistence(
         snapshot.selectedTaskOperations.forEach {
             add(IrohOperationRecord.selectedTask(deviceId, it.toModel()))
         }
+        addAll(planRecords)
     }.onEach(IrohOperationRecord::validate)
 
     private suspend fun newRoomEntities(
@@ -95,35 +101,12 @@ internal class IrohCanonicalRecordPersistence(
 
     suspend fun insertRemoteRecords(roomId: String, records: List<IrohOperationRecord>) =
         workspaceCoordinator.withLock {
-            require(records.isNotEmpty() && records.size <= IrohProtocolV1.MaxOperationReferences) {
-                "Iroh operation batch is invalid"
-            }
-            require(records.map { it.domain to it.id }.toSet().size == records.size) {
-                "Iroh operation batch contains duplicate references"
-            }
-            records.forEach(IrohOperationRecord::validate)
-            var room = checkNotNull(dao.irohRoom(roomId)) { "Iroh room is missing" }
-            require(conflicts.irohConflict(roomId) == null) { "Iroh room requires repair" }
-            val existing = records.mapNotNull { record ->
-                dao.irohOperation(roomId, record.domain.name, record.id)?.let { entity ->
-                    (record.domain.name to record.id) to entity
-                }
-            }.toMap()
-            for (record in records) {
-                val stored = existing[record.domain.name to record.id] ?: continue
-                if (stored.digest != record.digest()) {
-                    saveConflict(roomId, stored, record.digest())
-                    throw IllegalStateException("Immutable Iroh operation conflict")
-                }
-            }
-            val newEntities = records.filter { (it.domain.name to it.id) !in existing }.map {
-                it.toIrohEntity(roomId)
-            }
+            val newEntities = validateAndFilterRemoteRecords(roomId, records)
             if (newEntities.isEmpty()) return@withLock
             val settings = metadata.replicationSettings()
             val active = settings.mode == ReplicationMode.IROH.name && settings.activeRoomId == roomId
             val base = if (active) captureLocalOperationsLocked().snapshot else null
-            room = checkNotNull(dao.irohRoom(roomId)) { "Iroh room is missing" }
+            val room = checkNotNull(dao.irohRoom(roomId)) { "Iroh room is missing" }
             val projected = projection.projectWithPending(
                 roomId = roomId,
                 pendingEntities = newEntities,
@@ -139,8 +122,37 @@ internal class IrohCanonicalRecordPersistence(
             } catch (error: SQLiteConstraintException) {
                 throw IllegalArgumentException("Iroh device sequence is reused", error)
             }
+            taskPlanSync?.mergeRemoteRecords(roomId, records, projected.snapshot)
             projection.maybeFoldCheckpoint(roomId, projected.snapshot)
         }
+
+    private suspend fun validateAndFilterRemoteRecords(
+        roomId: String,
+        records: List<IrohOperationRecord>,
+    ): List<IrohOperationEntity> {
+        require(records.isNotEmpty() && records.size <= IrohProtocolV1.MaxOperationReferences) {
+            "Iroh operation batch is invalid"
+        }
+        require(records.map { it.domain to it.id }.toSet().size == records.size) {
+            "Iroh operation batch contains duplicate references"
+        }
+        records.forEach(IrohOperationRecord::validate)
+        checkNotNull(dao.irohRoom(roomId)) { "Iroh room is missing" }
+        require(conflicts.irohConflict(roomId) == null) { "Iroh room requires repair" }
+        val existing = records.mapNotNull { record ->
+            dao.irohOperation(roomId, record.domain.name, record.id)?.let { entity ->
+                (record.domain.name to record.id) to entity
+            }
+        }.toMap()
+        for (record in records) {
+            val stored = existing[record.domain.name to record.id] ?: continue
+            if (stored.digest != record.digest()) {
+                saveConflict(roomId, stored, record.digest())
+                throw IllegalStateException("Immutable Iroh operation conflict")
+            }
+        }
+        return records.filter { (it.domain.name to it.id) !in existing }.map { it.toIrohEntity(roomId) }
+    }
 
     suspend fun refreshProjection(roomId: String): IrohRoomProjection =
         workspaceCoordinator.withLock {

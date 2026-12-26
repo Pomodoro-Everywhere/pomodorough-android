@@ -24,7 +24,12 @@ class IrohRetargetTest {
     @Test
     fun retargetAssignAdvertisesCapability() {
         assertEquals("timer-retarget-v1", IrohRetargetCapability.RetargetV1)
-        assertEquals(listOf("timer-retarget-v1"), IrohRetargetCapability.advertised())
+        assertEquals("retarget-v1", IrohRetargetCapability.RetargetAliasV1)
+        assertEquals("task-plans-v1", IrohRetargetCapability.TaskPlansV1)
+        assertEquals(
+            listOf("timer-retarget-v1", "retarget-v1", "task-plans-v1"),
+            IrohRetargetCapability.advertised(),
+        )
     }
 
     @Test
@@ -106,9 +111,12 @@ class IrohRetargetTest {
     }
 
     @Test
-    fun capabilityGatePassesForAdvertisedPeer() {
+    fun capabilityGatePassesForAdvertisedPeerAndDesktopAlias() {
         val authorization = IrohPeerAuthorization { "endpoint-1" }
         authorization.requireRetargetSupport(hello(listOf(IrohRetargetCapability.RetargetV1)))
+        authorization.requireRetargetSupport(hello(listOf(IrohRetargetCapability.RetargetAliasV1)))
+        assertTrue(IrohRetargetCapability.supportsRetarget(hello(listOf("retarget-v1"))))
+        assertTrue(IrohRetargetCapability.supportsTaskPlans(hello(listOf("retarget-v1", "task-plans-v1"))))
     }
 
     @Test
@@ -120,12 +128,42 @@ class IrohRetargetTest {
     }
 
     @Test
-    fun unknownCapabilityIsRejectedFailClosed() {
+    fun crossFamilyAndFutureUnknownCapabilitiesAreAccepted() {
         val roomId = IrohProtocolV1.roomId(ByteArray(32) { it.toByte() })
         val requestId = IrohProtocolV1.requestId(1_000_000)
-        val envelope = """{"protocolVersion":2,"roomId":"$roomId","requestId":"$requestId","kind":"hello","deviceId":"$DeviceId","endpointTicket":"endpoint-ticket","platform":"android","capabilities":["future-unknown-v9"]}"""
-        assertThrows(IllegalArgumentException::class.java) {
-            IrohMessageCodec.decode(envelope.encodeToByteArray())
+        val cases = listOf(
+            listOf("retarget-v1"),
+            listOf("retarget-v1", "task-plans-v1"),
+            listOf("timer-retarget-v1", "retarget-v1", "task-plans-v1"),
+            listOf("retarget-v1", "future-unknown-v9", "cap_2.beta"),
+            (1..16).map { "cap-$it" },
+        )
+        for (caps in cases) {
+            val capsJson = caps.joinToString(",") { "\"$it\"" }
+            val envelope = """{"protocolVersion":2,"roomId":"$roomId","requestId":"$requestId","kind":"hello","deviceId":"$DeviceId","endpointTicket":"endpoint-ticket","platform":"linux","capabilities":[$capsJson]}"""
+            val decoded = IrohMessageCodec.decode(envelope.encodeToByteArray()) as IrohRpcMessage.Hello
+            assertEquals(caps, decoded.value.capabilities)
+        }
+    }
+
+    @Test
+    fun malformedDuplicateOrExcessCapabilitiesAreRejected() {
+        val roomId = IrohProtocolV1.roomId(ByteArray(32) { it.toByte() })
+        val requestId = IrohProtocolV1.requestId(1_000_000)
+        val invalid = listOf(
+            listOf(""),
+            listOf("UPPERCASE"),
+            listOf("bad space"),
+            listOf("a".repeat(65)),
+            listOf("retarget-v1", "retarget-v1"),
+            (1..17).map { "cap-$it" },
+        )
+        for (caps in invalid) {
+            val capsJson = caps.joinToString(",") { "\"$it\"" }
+            val envelope = """{"protocolVersion":2,"roomId":"$roomId","requestId":"$requestId","kind":"hello","deviceId":"$DeviceId","endpointTicket":"endpoint-ticket","platform":"android","capabilities":[$capsJson]}"""
+            assertThrows(IllegalArgumentException::class.java) {
+                IrohMessageCodec.decode(envelope.encodeToByteArray())
+            }
         }
     }
 

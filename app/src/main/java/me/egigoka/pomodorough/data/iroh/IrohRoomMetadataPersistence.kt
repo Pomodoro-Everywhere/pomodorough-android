@@ -22,6 +22,7 @@ internal class IrohRoomMetadataPersistence(
     private val workspaceCoordinator: LocalWorkspaceCoordinator,
     private val random: SecureRandom,
     private val currentTimeMillis: () -> Long,
+    private val taskPlanSync: IrohTaskPlanSync? = null,
 ) {
     suspend fun replicationSettings(): ReplicationSettingsEntity =
         dao.replicationSettings() ?: ReplicationSettingsEntity(mode = ReplicationMode.CENTRALIZED.name)
@@ -182,6 +183,7 @@ internal class IrohRoomMetadataPersistence(
             settings = ReplicationSettingsEntity(mode = ReplicationMode.IROH.name, activeRoomId = roomId),
             snapshot = projected.snapshot,
         )
+        mergeStoredRoomTaskPlans(roomId, projected.snapshot)
         return projected
     }
 
@@ -203,7 +205,15 @@ internal class IrohRoomMetadataPersistence(
             settings = ReplicationSettingsEntity(mode = ReplicationMode.IROH.name, activeRoomId = roomId),
             snapshot = projected.snapshot,
         )
+        mergeStoredRoomTaskPlans(roomId, projected.snapshot)
         return projected
+    }
+
+    private suspend fun mergeStoredRoomTaskPlans(roomId: String, snapshot: LocalWorkspaceSnapshot) {
+        val sync = taskPlanSync ?: return
+        val records = dao.irohOperationsByDomain(roomId, IrohDomain.taskPlan.name)
+            .map { it.toIrohRecord().also(IrohOperationRecord::validate) }
+        if (records.isNotEmpty()) sync.mergeRemoteRecords(roomId, records, snapshot)
     }
 
     suspend fun leaveActiveRoom(): LocalWorkspaceSnapshot = workspaceCoordinator.withLock {

@@ -8,6 +8,7 @@ import me.egigoka.pomodorough.data.local.IrohRoomEntity
 import me.egigoka.pomodorough.data.local.LocalWorkspaceCoordinator
 import me.egigoka.pomodorough.data.local.LocalWorkspaceSnapshot
 import me.egigoka.pomodorough.data.local.ReplicationSettingsEntity
+import me.egigoka.pomodorough.data.local.TaskPlanDao
 
 data class IrohRoomProjection(
     val snapshot: LocalWorkspaceSnapshot,
@@ -29,6 +30,11 @@ class IrohRoomStore(
         currentTimeMillis = currentTimeMillis,
         checkpoints = dao,
     )
+    private val taskPlanSync = IrohTaskPlanSync(
+        dao = dao as? TaskPlanDao,
+        sharedCoreDispatch = sharedCoreDispatch,
+        currentTimeMillis = currentTimeMillis,
+    )
     private val peerRegistry = IrohPeerRegistryPersistence(dao)
     private val metadata = IrohRoomMetadataPersistence(
         dao = dao,
@@ -39,6 +45,7 @@ class IrohRoomStore(
         workspaceCoordinator = workspaceCoordinator,
         random = random,
         currentTimeMillis = currentTimeMillis,
+        taskPlanSync = taskPlanSync,
     )
     private val canonicalRecords = IrohCanonicalRecordPersistence(
         dao = dao,
@@ -47,6 +54,7 @@ class IrohRoomStore(
         projection = projection,
         workspaceCoordinator = workspaceCoordinator,
         currentTimeMillis = currentTimeMillis,
+        taskPlanSync = taskPlanSync,
     )
     private val inventoryReferences = IrohInventoryReferencePersistence(
         inventory = dao,
@@ -104,6 +112,14 @@ class IrohRoomStore(
         after: String?,
         limit: Int,
     ): Pair<List<IrohInventoryEntry>, String?> = inventoryReferences.inventory(roomId, after, limit)
+
+    override suspend fun inventory(
+        roomId: String,
+        after: String?,
+        limit: Int,
+        includeTaskPlans: Boolean,
+    ): Pair<List<IrohInventoryEntry>, String?> =
+        inventoryReferences.inventory(roomId, after, limit, includeTaskPlans)
 
     override suspend fun operations(
         roomId: String,

@@ -322,9 +322,11 @@ private class InventoryPersistenceHarness(currentTimeMillis: () -> Long = { 1L }
             afterDomain: String?,
             afterId: String?,
             limit: Int,
+            includeTaskPlans: Int,
         ): List<IrohOperationEntity> {
             pageQueries += PageQuery(roomId, afterDomain, afterId, limit)
-            return inventoryRows.take(limit)
+            val rows = if (includeTaskPlans == 1) inventoryRows else inventoryRows.filter { it.domain != "taskPlan" }
+            return rows.take(limit)
         }
     }
     private val recordDao = object : IrohRecordsDao {

@@ -2,6 +2,7 @@ package me.egigoka.pomodorough.data.iroh.protocol
 
 import java.security.MessageDigest
 import java.time.Instant
+import java.time.LocalDate
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
@@ -26,6 +27,7 @@ import me.egigoka.pomodorough.data.SelectedTaskOperation
 import me.egigoka.pomodorough.data.SyncWireBounds
 import me.egigoka.pomodorough.data.TaskOperation
 import me.egigoka.pomodorough.data.TaskOperationType
+import me.egigoka.pomodorough.data.TaskPlanRecord
 import me.egigoka.pomodorough.data.TimerCommand
 import me.egigoka.pomodorough.data.TimerPhase
 import me.egigoka.pomodorough.data.TimerStatus
@@ -41,12 +43,21 @@ data class IrohOperationRecord(
             operation["id"]?.jsonString() ?: throw IrohProtocolException("Operation ID is missing")
 
     val hlcWallMs: Long
-        get() = operation["hlcWallMs"]?.jsonLong()
-            ?: throw IrohProtocolException("Operation clock is missing")
+        get() = if (domain == IrohDomain.taskPlan) {
+            operation["updatedAtMs"]?.jsonLong()
+                ?: throw IrohProtocolException("Operation clock is missing")
+        } else {
+            operation["hlcWallMs"]?.jsonLong()
+                ?: throw IrohProtocolException("Operation clock is missing")
+        }
 
     val hlcCounter: Long
-        get() = operation["hlcCounter"]?.jsonLong()
-            ?: throw IrohProtocolException("Operation clock is missing")
+        get() = if (domain == IrohDomain.taskPlan) {
+            0L
+        } else {
+            operation["hlcCounter"]?.jsonLong()
+                ?: throw IrohProtocolException("Operation clock is missing")
+        }
 
     val deviceSequence: Long?
         get() = operation["deviceSequence"]?.jsonLong()
@@ -69,6 +80,7 @@ data class IrohOperationRecord(
             IrohDomain.duration -> validateDuration(decodeOperation())
             IrohDomain.autoStart -> validateAutoStart(decodeAutoStart(), deviceId)
             IrohDomain.selectedTask -> validateSelectedTask(decodeOperation())
+            IrohDomain.taskPlan -> validateTaskPlan(decodeOperation())
         }
     }
 
@@ -93,6 +105,19 @@ data class IrohOperationRecord(
                 occurredAt = value.occurredAt,
                 hlcWallMs = value.hlcWallMs,
                 hlcCounter = value.hlcCounter,
+            )
+        }
+
+    fun decodeTaskPlan(): TaskPlanRecord = IrohJson.strict
+        .decodeFromJsonElement<IrohTaskPlanOperation>(operation)
+        .let { value ->
+            TaskPlanRecord(
+                taskId = value.taskId,
+                day = value.day,
+                rank = value.rank ?: 0L,
+                estimate = value.estimate,
+                editId = value.id,
+                updatedAtMs = value.updatedAtMs,
             )
         }
 
@@ -138,6 +163,21 @@ data class IrohOperationRecord(
         fun selectedTask(deviceId: String, value: SelectedTaskOperation) =
             of(IrohDomain.selectedTask, deviceId, value)
 
+        fun taskPlan(deviceId: String, value: TaskPlanRecord): IrohOperationRecord = IrohOperationRecord(
+            domain = IrohDomain.taskPlan,
+            deviceId = deviceId,
+            operation = JsonObject(
+                linkedMapOf(
+                    "id" to JsonPrimitive(value.editId),
+                    "taskId" to JsonPrimitive(value.taskId),
+                    "day" to (value.day?.let(::JsonPrimitive) ?: JsonNull),
+                    "rank" to JsonPrimitive(value.rank),
+                    "estimate" to (value.estimate?.let(::JsonPrimitive) ?: JsonNull),
+                    "updatedAtMs" to JsonPrimitive(value.updatedAtMs),
+                ),
+            ),
+        )
+
         private inline fun <reified T> of(domain: IrohDomain, deviceId: String, operation: T) =
             IrohOperationRecord(domain, deviceId, IrohJson.strict.encodeToJsonElement(operation).jsonObject)
 
@@ -157,7 +197,7 @@ data class IrohOperationRecord(
             if (domain == IrohDomain.timer && record.operation["type"]?.jsonString() == CommandType.Retarget) {
                 require("taskId" in record.operation) { "Retarget task assignment is missing" }
                 requireOmittedNulls(record.operation, setOf("openEnded"))
-            } else {
+            } else if (domain != IrohDomain.taskPlan) {
                 requireOmittedNulls(
                     record.operation,
                     keys.second - if (domain == IrohDomain.genesis) setOf("selectedTaskId") else emptySet(),
@@ -351,6 +391,19 @@ data class IrohOperationRecord(
             SyncWireBounds.requireOperationClock(value.occurredAt, value.hlcWallMs, value.hlcCounter, false)
         }
 
+        private fun validateTaskPlan(value: IrohTaskPlanOperation) {
+            require(IrohProtocolV2.isIdentifier(value.id) &&
+                IrohProtocolV2.isIdentifier(value.taskId) &&
+                (value.day == null || isValidIsoDay(value.day)) &&
+                (value.rank == null || value.rank in 0L..SyncWireBounds.MaxSafeInteger) &&
+                (value.estimate == null || value.estimate in 1..12) &&
+                value.updatedAtMs in 1L..SyncWireBounds.MaxSafeInteger
+            ) { "Task-plan operation is invalid" }
+        }
+
+        private fun isValidIsoDay(value: String): Boolean =
+            IsoDayPattern.matches(value) && runCatching { LocalDate.parse(value) }.isSuccess
+
         private fun operationKeys(domain: IrohDomain): Pair<Set<String>, Set<String>> = when (domain) {
             IrohDomain.genesis -> setOf(
                 "canonicalTimer", "history", "tasks", "durationsMs", "autoStartBreaks",
@@ -372,6 +425,9 @@ data class IrohOperationRecord(
             IrohDomain.selectedTask -> setOf(
                 "id", "taskId", "occurredAt", "hlcWallMs", "hlcCounter",
             ) to emptySet()
+            IrohDomain.taskPlan -> setOf(
+                "id", "taskId", "updatedAtMs",
+            ) to setOf("day", "rank", "estimate")
         }
 
         private val commandTypes = setOf(
@@ -396,6 +452,7 @@ data class IrohOperationRecord(
             TimerStatus.Superseded,
         )
         private const val MaxTimerDurationMs = 14_400_000L
+        private val IsoDayPattern = Regex("^\\d{4}-\\d{2}-\\d{2}$")
         private fun parseInstant(value: String): Boolean = runCatching { Instant.parse(value) }.isSuccess
     }
 }
@@ -426,4 +483,14 @@ private data class IrohAutoStartOperation(
     val occurredAt: String,
     val hlcWallMs: Long,
     val hlcCounter: Long,
+)
+
+@Serializable
+private data class IrohTaskPlanOperation(
+    val id: String,
+    val taskId: String,
+    val day: String? = null,
+    val rank: Long? = null,
+    val estimate: Int? = null,
+    val updatedAtMs: Long,
 )

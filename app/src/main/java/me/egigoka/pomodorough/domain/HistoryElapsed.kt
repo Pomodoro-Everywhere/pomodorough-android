@@ -16,11 +16,14 @@ internal fun HistoryItem.finishedEarly(): Boolean =
     status == TimerStatus.Completed && elapsedMs != null && elapsedMs < plannedDurationMs
 
 /**
- * The minutes a row ran, or null for a row without `elapsedMs`. Every client uses the same rule:
+ * Shared duration rounding rule across Core, Desktop, Apple, and Android:
  * round half up, and show at least 1 minute for any time above zero, so 29 s shows as 1 min.
- * A row that ran for 0 ms shows 0 min.
+ * A duration of 0 ms shows 0 min.
  */
-internal fun HistoryItem.elapsedMinutes(): Long? = elapsedMs?.let(::elapsedMinutes)
-
 internal fun elapsedMinutes(elapsed: Long): Long =
     if (elapsed > 0L) maxOf(1L, (elapsed + 30_000L) / 60_000L) else 0L
+
+internal fun shownRunMinutes(elapsedMs: Long): Long = elapsedMinutes(elapsedMs)
+
+/** The minutes a row ran, or null for a row without `elapsedMs`. */
+internal fun HistoryItem.elapsedMinutes(): Long? = elapsedMs?.let(::elapsedMinutes)

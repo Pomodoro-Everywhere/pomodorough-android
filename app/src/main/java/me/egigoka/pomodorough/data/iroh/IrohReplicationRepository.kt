@@ -67,6 +67,7 @@ class IrohReplicationRepository(
             replaceEndpointIdentity = service::replaceEndpointIdentity,
             beginIdentityReset = service::beginIdentityReset,
             completeIdentityReset = service::completeIdentityReset,
+            endpointTicket = service.endpointTicket,
         ),
         persistence = IrohRoomPersistencePort(
             localState = workspace::localState,
