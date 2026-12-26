@@ -53,6 +53,7 @@ data class SyncV2Response(
     val snapshot: JsonObject? = null,
     val acks: List<SyncV2Ack> = emptyList(),
     val events: List<SyncV2Event> = emptyList(),
+    val originHead: Long = 0,
 )
 
 @Serializable
@@ -149,9 +150,9 @@ class EventLogSyncEngine(
     fun applySyncResponse(response: SyncV2Response): SyncV2ApplyOutcome {
         val rejected = mutableListOf<SyncV2Ack>()
         val completeReset = response.reset && !response.hasMore
-        val replaced = response.reset && response.logEpoch > logEpoch
+        val replaced = response.reset && response.logEpoch != logEpoch
         val displaced = if (replaced) replaceEpoch(response) else emptyList()
-        if (completeReset || replaced) nextOriginSeq = 1L
+        if (completeReset || replaced) nextOriginSeq = response.originHead + 1
         if (response.reset || response.snapshot != null) {
             snapshot = response.snapshot
             syncedEvents.clear()

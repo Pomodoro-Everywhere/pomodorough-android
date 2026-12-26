@@ -51,8 +51,9 @@ class EventLogSyncTest {
         assertTrue(peer.buildSyncRequest().push.isEmpty())
         peer.applySyncResponse(page.copy(reset = false, hasMore = false, acks = emptyList()))
         assertEquals(1L, peer.recordLocalAction(action, 1_766_728_802_000L).originSeq)
-        val restored = page.copy(logEpoch = 1, acks = emptyList())
+        val restored = page.copy(logEpoch = 1, acks = emptyList(), originHead = 2)
         assertEquals(1, peer.applySyncResponse(restored).displaced.size)
+        assertEquals(3L, peer.recordLocalAction(action, 1_766_728_803_000L).originSeq)
     }
 
     @Test
