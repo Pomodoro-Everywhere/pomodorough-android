@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -164,7 +165,7 @@ class R55AV07AV08TimerControlContrastTest {
         compose.onNode(hasText(label) and hasClickAction()).fetchSemanticsNode()
 
     private fun label(text: String): SemanticsNode =
-        compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+        compose.onNode(hasText(text) and !hasTestTag(TimerDialTaskTag), useUnmergedTree = true).fetchSemanticsNode()
 
     private fun renderedFrame(): Bitmap {
         val view = (compose.onRoot().fetchSemanticsNode().root as ViewRootForTest).view

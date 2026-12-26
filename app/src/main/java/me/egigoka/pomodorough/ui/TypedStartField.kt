@@ -8,21 +8,30 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -39,8 +48,27 @@ import me.egigoka.pomodorough.data.StartParseResult
 
 internal const val TypedStartFieldTag = "typed_start_field"
 internal const val TypedStartPreviewTag = "typed_start_preview"
+internal const val TypedStartTriggerTag = "typed_start_trigger"
+internal const val TypedStartDismissTag = "typed_start_dismiss"
 
 private val TypedStartShape = RoundedCornerShape(24.dp)
+
+@Composable
+internal fun TypedStartTriggerButton(
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = ControlOutlineAlpha))
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = 48.dp).testTag(TypedStartTriggerTag),
+        border = border,
+    ) {
+        Text(stringResource(R.string.typed_start_label), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
 
 /** DESIGN §8: single typed-start bar backed strictly by Core `start.parse.v1`. */
 @Composable
@@ -50,8 +78,14 @@ internal fun TypedStartField(
     parse: (String) -> StartParseResult?,
     onSubmit: (String) -> Unit,
     modifier: Modifier = Modifier,
+    autoFocus: Boolean = false,
+    onDismiss: (() -> Unit)? = null,
 ) {
     var text by remember { mutableStateOf("") }
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(autoFocus) {
+        if (autoFocus) focusRequester.requestFocus()
+    }
     val parsed = remember(text, tasks, enabled) {
         if (!enabled || text.isBlank()) null else parse(text)
     }
@@ -62,15 +96,18 @@ internal fun TypedStartField(
             val submitted = text
             text = ""
             onSubmit(submitted)
+            onDismiss?.invoke()
         }
     }
+    val dismiss = onDismiss?.let { close -> { text = ""; close() } }
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        TypedStartPill(text, preview, fieldLabel, enabled, onValueChange = { text = it }, onDone = submit)
+        TypedStartPill(text, preview, fieldLabel, enabled, focusRequester, { text = it }, submit, dismiss)
         val matched = parsed?.matches.orEmpty().mapNotNull { id -> tasks.firstOrNull { it.id == id } }
         if (matched.isNotEmpty() && text.isNotBlank()) {
             TypedStartMatches(matched) { task ->
                 text = ""
                 onSubmit(task.title)
+                onDismiss?.invoke()
             }
         }
     }
@@ -82,8 +119,10 @@ private fun TypedStartPill(
     preview: String,
     fieldLabel: String,
     enabled: Boolean,
+    focusRequester: FocusRequester,
     onValueChange: (String) -> Unit,
     onDone: () -> Unit,
+    onDismiss: (() -> Unit)?,
 ) {
     val textColor = MaterialTheme.colorScheme.onSurface
     val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -95,19 +134,17 @@ private fun TypedStartPill(
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 4.dp, end = if (onDismiss != null) 4.dp else 16.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             TypedStartInput(
-                text = text,
-                fieldLabel = fieldLabel,
-                enabled = enabled,
-                textColor = textColor,
-                mutedColor = mutedColor,
-                onValueChange = onValueChange,
-                onDone = onDone,
-                modifier = Modifier.weight(1f),
+                text = text, fieldLabel = fieldLabel, enabled = enabled,
+                textColor = textColor, mutedColor = mutedColor, focusRequester = focusRequester,
+                onValueChange = onValueChange, onDone = onDone,
+                modifier = Modifier.weight(1f).padding(vertical = 8.dp),
             )
             if (preview.isNotEmpty()) {
                 Text(
@@ -118,6 +155,14 @@ private fun TypedStartPill(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (onDismiss != null) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag(TypedStartDismissTag),
+                ) {
+                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.dismiss))
+                }
             }
         }
     }
@@ -130,6 +175,7 @@ private fun TypedStartInput(
     enabled: Boolean,
     textColor: androidx.compose.ui.graphics.Color,
     mutedColor: androidx.compose.ui.graphics.Color,
+    focusRequester: FocusRequester,
     onValueChange: (String) -> Unit,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
@@ -143,7 +189,10 @@ private fun TypedStartInput(
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { onDone() }),
-        modifier = modifier.testTag(TypedStartFieldTag).semantics { contentDescription = fieldLabel },
+        modifier = modifier
+            .focusRequester(focusRequester)
+            .testTag(TypedStartFieldTag)
+            .semantics { contentDescription = fieldLabel },
         decorationBox = { inner ->
             if (text.isEmpty()) {
                 Text(

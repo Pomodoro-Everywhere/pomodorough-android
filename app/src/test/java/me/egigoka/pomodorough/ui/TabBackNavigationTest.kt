@@ -37,15 +37,19 @@ class TabBackNavigationTest {
     @Test
     fun backFromMountainsAndSettingsReturnsToToday() {
         render()
-        compose.onNodeWithTag(TodayMountainsStripTag).performClick()
+        compose.onNodeWithTag(PrimaryBottomBarTag).assertExists()
+        compose.onNodeWithTag(MountainsTabTag).performClick()
         compose.onNodeWithTag(MountainsScreenTag).assertExists()
+        compose.onNodeWithTag(PrimaryBottomBarTag).assertExists()
         pressBack()
         compose.onNodeWithTag(TodayPhoneLayoutTag).assertExists()
 
         compose.onNodeWithTag(SettingsButtonTag).performClick()
         compose.onNodeWithTag(SettingsScreenTag).assertExists()
+        compose.onNodeWithTag(PrimaryBottomBarTag).assertDoesNotExist()
         pressBack()
         compose.onNodeWithTag(TodayPhoneLayoutTag).assertExists()
+        compose.onNodeWithTag(PrimaryBottomBarTag).assertExists()
     }
 
     @Test

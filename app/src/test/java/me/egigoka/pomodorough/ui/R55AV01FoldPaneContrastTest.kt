@@ -123,7 +123,11 @@ class R55AV01FoldPaneContrastTest {
     @Test
     @Config(qualifiers = PhoneLandscape)
     fun lightPhoneLandscapeHeroReads() {
-        show(darkTheme = false) { case -> StaticPomodoroughScreen(appState(case)) }
+        show(darkTheme = false) { case ->
+            androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
+                LandscapeTimerScreen(appState(case), mutationsEnabled = true, actions = NoActions)
+            }
+        }
         assertEveryTimerCaseReads { case ->
             assertEquals("$case half-open layout", 0, tagCount("timer_half_open"))
         }
@@ -139,7 +143,11 @@ class R55AV01FoldPaneContrastTest {
     @Test
     @Config(qualifiers = PhoneLandscape)
     fun lightPhoneLandscapeSurfaceHoldsTheTimerParts() {
-        show(darkTheme = false) { case -> StaticPomodoroughScreen(appState(case)) }
+        show(darkTheme = false) { case ->
+            androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
+                LandscapeTimerScreen(appState(case), mutationsEnabled = true, actions = NoActions)
+            }
+        }
         assertPartsInsetOnSurface(renderedFrame())
     }
 
