@@ -35,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -166,11 +165,11 @@ internal fun TodayScreen(
                 )
                 wide -> TodayWideContent(
                     state, heroState, data, actions, contentActions, listActions, ui,
-                    interactive, mutationsEnabled, maxWidth, maxHeight, onOpenMountains, onOpenSettings,
+                    interactive, mutationsEnabled, onOpenMountains, onOpenSettings,
                 )
                 else -> TodayPhoneContent(
                     state, heroState, data, actions, contentActions, listActions, ui,
-                    interactive, mutationsEnabled, maxWidth, maxHeight, onOpenMountains, onOpenSettings,
+                    interactive, mutationsEnabled, maxHeight, onOpenMountains, onOpenSettings,
                 )
             }
         }
@@ -272,15 +271,11 @@ private fun TodayPhoneContent(
     state: AppState, heroState: TimerHeroState, data: TodayScreenData,
     actions: TimerScreenActions, contentActions: TimerContentActions, listActions: TodayListActions,
     ui: TimerScreenUiState, interactive: TodayInteractiveState, mutationsEnabled: Boolean,
-    viewportWidth: Dp, viewportHeight: Dp, onOpenMountains: () -> Unit, onOpenSettings: () -> Unit,
+    viewportHeight: Dp, onOpenMountains: () -> Unit, onOpenSettings: () -> Unit,
 ) {
-    val fontScale = LocalConfiguration.current.fontScale
     var messagesHeightPx by remember { mutableIntStateOf(0) }
     val messagesHeight = with(LocalDensity.current) { messagesHeightPx.toDp() }
     val messagesBelowDial = messagesHeight > viewportHeight * 0.32f
-    val dialSize = todayPhoneDialDiameter(
-        viewportWidth, viewportHeight, fontScale, if (messagesBelowDial) 0.dp else messagesHeight,
-    )
     val hushAlpha = breakHushAlpha()
     val pad = Modifier.padding(horizontal = 16.dp)
     val dayLandscape = rememberTodayLandscape(data.dayKey, state.history, actions.onComputeLandscape)
@@ -303,7 +298,7 @@ private fun TodayPhoneContent(
             interactive.showEarlier, interactive.onToggleEarlier, pad.alpha(hushAlpha),
         )
         item(key = "dial_section") {
-            TodayDialSection(state, heroState, contentActions.hero, dialSize, pad.padding(vertical = 2.dp))
+            TodayDialSection(state, heroState, contentActions.hero, modifier = pad.padding(vertical = 2.dp))
         }
         if (messagesBelowDial) {
             item(key = "today_messages_box") {
@@ -345,9 +340,8 @@ private fun TodayWideContent(
     state: AppState, heroState: TimerHeroState, data: TodayScreenData,
     actions: TimerScreenActions, contentActions: TimerContentActions, listActions: TodayListActions,
     ui: TimerScreenUiState, interactive: TodayInteractiveState, mutationsEnabled: Boolean,
-    viewportWidth: Dp, viewportHeight: Dp, onOpenMountains: () -> Unit, onOpenSettings: () -> Unit,
+    onOpenMountains: () -> Unit, onOpenSettings: () -> Unit,
 ) {
-    val dialSize = todayWideDialDiameter(viewportWidth * 0.45f, viewportHeight)
     val hushAlpha = breakHushAlpha()
     val dayLandscape = remember(data.dayKey, state.history) {
         val spans = me.egigoka.pomodorough.data.buildLandscapeSpans(
@@ -367,7 +361,7 @@ private fun TodayWideContent(
             modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            TodayWideLeftPane(state, heroState, actions, contentActions, mutationsEnabled, dialSize, hushAlpha, Modifier.weight(0.45f))
+            TodayWideLeftPane(state, heroState, actions, contentActions, mutationsEnabled, hushAlpha, Modifier.weight(0.45f))
             TodayWideRightPane(state, data, contentActions, listActions, ui, interactive, actions.taskEditing.editingTaskId, mutationsEnabled, hushAlpha, Modifier.weight(0.55f))
         }
     }
@@ -377,14 +371,14 @@ private fun TodayWideContent(
 private fun TodayWideLeftPane(
     state: AppState, heroState: TimerHeroState, actions: TimerScreenActions,
     contentActions: TimerContentActions, mutationsEnabled: Boolean,
-    dialSize: Dp, hushAlpha: Float, modifier: Modifier,
+    hushAlpha: Float, modifier: Modifier,
 ) {
     Column(
         modifier = modifier.fillMaxHeight().verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        TodayDialSection(state, heroState, contentActions.hero, dialSize, Modifier.padding(top = 8.dp))
+        TodayDialSection(state, heroState, contentActions.hero, modifier = Modifier.padding(top = 8.dp))
         TodayTypedStart(state, mutationsEnabled, actions, Modifier.padding(bottom = 16.dp).alpha(hushAlpha))
     }
 }
@@ -469,30 +463,12 @@ private fun LazyListScope.todayMessages(state: AppState, actions: TimerContentAc
     }
 }
 
-/**
- * Proportional dial sizing derived strictly from measured container bounds (no fixed layout sizes).
- * Keeps BOTH the dial AND the first planned task visible above the fold on 390x844 dp phones.
- */
-internal fun todayPhoneDialDiameter(
-    viewportWidth: Dp,
-    viewportHeight: Dp,
-    fontScale: Float = 1f,
-    messagesHeight: Dp = 0.dp,
-): Dp {
-    val scaleTrim = viewportHeight * ((fontScale - 1f).coerceAtLeast(0f) * 0.08f)
-    val heightBudget = viewportHeight * 0.36f - messagesHeight - scaleTrim
-    return minOf(viewportWidth * 0.66f, heightBudget.coerceAtLeast(viewportWidth * 0.32f))
-}
-
-internal fun todayWideDialDiameter(paneWidth: Dp, viewportHeight: Dp): Dp =
-    minOf(paneWidth * 0.68f, viewportHeight * 0.42f)
-
 @Composable
 internal fun TodayDialSection(
     state: AppState,
     heroState: TimerHeroState,
     actions: TimerHeroActions,
-    dialSize: Dp,
+    dialSize: Dp = Dp.Infinity,
     modifier: Modifier = Modifier,
 ) {
     val palette = phasePalette(displayPhase(state.timer, state.settings))

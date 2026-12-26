@@ -34,14 +34,6 @@ class WindowPaneLayoutTest {
 
     @Test fun expandedBreakpointIsTheMaterialExpandedWidth() = assertEquals(840.dp, ExpandedWindowWidthBreakpoint)
 
-    @Test fun phoneDialScalesProportionallyFromViewport() {
-        val standard = todayPhoneDialDiameter(390.dp, 844.dp)
-        val narrow = todayPhoneDialDiameter(320.dp, 844.dp)
-        val short = todayPhoneDialDiameter(390.dp, 600.dp)
-        assertTrue(narrow < standard)
-        assertTrue(short < standard)
-    }
-
     @Test fun dialDigitsGrowWithADialLargerThanThePhoneMaximum() {
         assertEquals(orbitTimeFontSize(318.dp, 1f), orbitTimeFontSize(300.dp, 1f))
         assertTrue(orbitTimeFontSize(440.dp, 1f) > orbitTimeFontSize(318.dp, 1f))
