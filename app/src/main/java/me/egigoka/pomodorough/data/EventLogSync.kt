@@ -91,6 +91,7 @@ data class SyncV2ApplyOutcome(
     val rejected: List<SyncV2Ack>,
     val hasMore: Boolean,
     val headSeq: Long,
+    val displaced: List<SyncV2Event> = emptyList(),
 )
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -148,7 +149,9 @@ class EventLogSyncEngine(
     fun applySyncResponse(response: SyncV2Response): SyncV2ApplyOutcome {
         val rejected = mutableListOf<SyncV2Ack>()
         val completeReset = response.reset && !response.hasMore
-        if (completeReset) nextOriginSeq = 1L
+        val replaced = response.reset && response.logEpoch > logEpoch
+        val displaced = if (replaced) replaceEpoch(response) else emptyList()
+        if (completeReset || replaced) nextOriginSeq = 1L
         if (response.reset || response.snapshot != null) {
             snapshot = response.snapshot
             syncedEvents.clear()
@@ -176,7 +179,19 @@ class EventLogSyncEngine(
             pendingEvents.remove(ack.id)
         }
         advanceNextOriginSeq()
-        return SyncV2ApplyOutcome(rejected, response.hasMore, response.headSeq)
+        val reported = rejected.mapTo(mutableSetOf()) { it.id }
+        for (event in displaced) {
+            if (reported.add(event.id)) rejected.add(SyncV2Ack(event.id, "rejected", reason = "log epoch mismatch"))
+        }
+        return SyncV2ApplyOutcome(rejected, response.hasMore, response.headSeq, displaced)
+    }
+
+    private fun replaceEpoch(response: SyncV2Response): List<SyncV2Event> {
+        val accepted = response.acks.filter { it.status == "accepted" }.mapTo(mutableSetOf()) { it.id }
+        val displaced = pendingEvents.values.filter { it.id !in accepted }
+        for (event in displaced) pendingEvents.remove(event.id)
+        peerCursors.clear()
+        return displaced
     }
 
     fun reduce(nowMs: Long): JsonObject {
