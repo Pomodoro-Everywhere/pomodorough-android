@@ -20,6 +20,7 @@ internal fun HistoryItem.finishedEarly(): Boolean =
  * round half up, and show at least 1 minute for any time above zero, so 29 s shows as 1 min.
  * A row that ran for 0 ms shows 0 min.
  */
-internal fun HistoryItem.elapsedMinutes(): Long? = elapsedMs?.let { elapsed ->
+internal fun HistoryItem.elapsedMinutes(): Long? = elapsedMs?.let(::elapsedMinutes)
+
+internal fun elapsedMinutes(elapsed: Long): Long =
     if (elapsed > 0L) maxOf(1L, (elapsed + 30_000L) / 60_000L) else 0L
-}

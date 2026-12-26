@@ -1,6 +1,7 @@
 package me.egigoka.pomodorough.ui
 
 import android.app.Application
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -25,6 +26,8 @@ import me.egigoka.pomodorough.data.CanonicalTimer
 import me.egigoka.pomodorough.data.FocusTask
 import me.egigoka.pomodorough.data.HistoryItem
 import me.egigoka.pomodorough.data.LaterPlannedTask
+import me.egigoka.pomodorough.data.NoticeAction
+import me.egigoka.pomodorough.domain.elapsedMinutes
 import me.egigoka.pomodorough.data.TimerPhase
 import me.egigoka.pomodorough.data.TimerStatus
 import me.egigoka.pomodorough.data.TodayPlannedTask
@@ -42,6 +45,29 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TodayScreenTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun settingsRevealsSignInFailureEvenAfterScrollingBackToRetry() {
+        val state = mutableStateOf(AppState(ready = true, authStatus = AuthStatus.SignedOut))
+        compose.setContent {
+            PomodoroughTheme(darkTheme = false) { StaticPomodoroughScreen(state.value) }
+        }
+        compose.onNodeWithTag(SettingsButtonTag).performClick()
+        repeat(2) {
+            val signIn = hasText("Sign in") and hasClickAction()
+            compose.onNodeWithTag(SettingsScreenTag).performScrollToNode(signIn)
+            compose.onNode(signIn).performClick()
+            compose.runOnIdle {
+                state.value = state.value.copy(notice = "No Google account", noticeAction = NoticeAction.RetrySignIn)
+            }
+            compose.onNodeWithContentDescription("Heads up. No Google account").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun mountainMinutesUseTheHistoryMinimumAndHalfUpRounding() {
+        assertEquals(listOf(0L, 1L, 1L, 2L), listOf(0L, 29_000L, 89_999L, 90_000L).map(::elapsedMinutes))
+    }
 
     @Test
     fun aboveTheFoldShowsBothDialAndFirstPlannedTaskWithoutScrollingAt390x844() {

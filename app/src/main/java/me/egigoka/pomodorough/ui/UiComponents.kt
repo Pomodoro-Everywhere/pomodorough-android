@@ -540,8 +540,10 @@ internal fun historyEpoch(item: HistoryItem): Long {
 }
 
 @Composable
-internal fun formatTaskDuration(milliseconds: Long): String {
-    val minutes = milliseconds / 60_000
+internal fun formatTaskDuration(milliseconds: Long): String = formatMinutes(milliseconds / 60_000)
+
+@Composable
+internal fun formatMinutes(minutes: Long): String {
     if (minutes == 0L) return catalogPluralStringResource(R.plurals.minutes_short, 0, 0)
     val hours = minutes / 60
     val remainingMinutes = minutes % 60
