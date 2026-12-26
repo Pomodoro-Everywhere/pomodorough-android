@@ -150,6 +150,23 @@ class EventLogSyncTest {
     }
 
     @Test
+    fun peerCheckpointDoesNotConfirmServerUpload() {
+        val engine = EventLogSyncEngine("android", ::coreCall)
+        engine.recordLocalAction(buildJsonObject { put("type", "pref.autoStart"); put("enabled", true) }, 1000L)
+        val clock = mapOf("android" to 1L)
+        val snap = buildJsonObject {
+            put("version", 1)
+            put("compactedAtMs", 1000L)
+            put("vectorClock", buildJsonObject { put("android", 1L) })
+        }
+        engine.applyIrohDelta(IrohEventLogDelta(
+            roomId = "r", deviceId = "peer", snapshot = snap, events = emptyList(),
+            vectorClock = clock, compactedClock = clock,
+        ), 2000L)
+        assertEquals(1, engine.pendingEventCount())
+    }
+
+    @Test
     fun irohDeltaAndSyncResetKeepOriginSeqAndLogicalClockMonotonic() {
         val baseMs = 1_766_728_800_000L
         val engine = EventLogSyncEngine("and-rehyd", ::coreCall)
