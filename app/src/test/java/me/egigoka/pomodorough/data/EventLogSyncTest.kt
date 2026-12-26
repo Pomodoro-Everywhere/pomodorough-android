@@ -14,6 +14,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EventLogSyncTest {
+    @Test
+    fun acknowledgementBeforeDeltaKeepsPendingAction() {
+        val peer = EventLogSyncEngine("android", ::coreCall, json)
+        val event = peer.recordLocalAction(buildJsonObject {
+            put("type", "pref.autoStart"); put("enabled", true)
+        }, 1_766_728_800_000L)
+        val page = SyncV2Response(
+            event.atMs, 1, headSeq = 2, hasMore = true,
+            events = listOf(event.copy(id = "remote", deviceId = "other", seq = 1)),
+            acks = listOf(SyncV2Ack(event.id, "accepted", 2)),
+        )
+        peer.applySyncResponse(page)
+        assertEquals(listOf(event), peer.buildSyncRequest().push)
+        peer.applySyncResponse(page.copy(
+            hasMore = false, events = listOf(event.copy(seq = 2)),
+            acks = listOf(SyncV2Ack(event.id, "duplicate", 2)),
+        ))
+        assertEquals(0, peer.pendingEventCount())
+    }
+
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val core by lazy {
         val candidates = listOf(
