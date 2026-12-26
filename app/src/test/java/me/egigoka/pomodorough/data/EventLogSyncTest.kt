@@ -1,0 +1,98 @@
+package me.egigoka.pomodorough.data
+
+import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import me.egigoka.pomodorough.core.SharedCore
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EventLogSyncTest {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val core by lazy {
+        val candidates = listOf(
+            File("src/main/assets/pomodorough_core.wasm"),
+            File("app/src/main/assets/pomodorough_core.wasm"),
+        )
+        val wasmFile = candidates.firstOrNull { it.exists() }
+            ?: error("pomodorough_core.wasm not found in assets")
+        SharedCore.load(wasmFile.inputStream())
+    }
+
+    private fun coreCall(operation: String, inputJson: String): String =
+        core.dispatch(operation, inputJson).toString()
+
+    @Test
+    fun syncV2AndIrohV3CompactionConvergeAcrossLongOfflinePeer() {
+        val baseMs = 1_766_728_800_000L
+        val alphaId = json.parseToJsonElement(
+            coreCall("task.identity.v1", """{"title":"Alpha"}""")
+        ).jsonObject["id"]!!.jsonPrimitive.content
+        val betaId = json.parseToJsonElement(
+            coreCall("task.identity.v1", """{"title":"Beta"}""")
+        ).jsonObject["id"]!!.jsonPrimitive.content
+
+        val peerA = EventLogSyncEngine("android-peer-a", ::coreCall, json)
+        val peerB = EventLogSyncEngine("android-peer-b", ::coreCall, json)
+        val peerOffline = EventLogSyncEngine("android-peer-off", ::coreCall, json)
+
+        peerA.recordLocalAction(buildJsonObject {
+            put("type", "task.upsert"); put("taskId", alphaId); put("title", "Alpha")
+        }, baseMs + 1_000L)
+        peerA.recordLocalAction(buildJsonObject {
+            put("type", "pref.autoStart"); put("enabled", true)
+        }, baseMs + 2_000L)
+
+        for (peer in listOf(peerB, peerOffline)) {
+            val delta = peerA.buildIrohDelta("room-1", peer.buildIrohHello("room-1"))
+            peer.applyIrohDelta(delta, baseMs + 3_000L)
+            val back = peer.buildIrohDelta("room-1", peerA.buildIrohHello("room-1"))
+            peerA.applyIrohDelta(back, baseMs + 3_000L)
+        }
+
+        val laterMs = baseMs + 45L * 24L * 60L * 60L * 1000L
+        peerA.recordLocalAction(buildJsonObject { put("type", "task.delete"); put("taskId", alphaId) }, laterMs)
+        peerA.recordLocalAction(buildJsonObject { put("type", "task.upsert"); put("taskId", betaId); put("title", "Beta") }, laterMs + 1_000L)
+        peerA.recordLocalAction(buildJsonObject {
+            put("type", "timer.start"); put("timerId", "tm-a"); put("phase", "focus"); put("plannedDurationMs", 60_000L); put("taskId", betaId)
+        }, laterMs + 2_000L)
+        peerA.recordLocalAction(buildJsonObject { put("type", "timer.finish"); put("timerId", "tm-a") }, laterMs + 50_000L)
+
+        peerB.applyIrohDelta(peerA.buildIrohDelta("room-1", peerB.buildIrohHello("room-1")), laterMs + 60_000L)
+        peerA.applyIrohDelta(peerB.buildIrohDelta("room-1", peerA.buildIrohHello("room-1")), laterMs + 60_000L)
+
+        val compacted = peerB.maybeCompactLocal(
+            laterMs + 65_000L,
+            EventLogCompactionPolicy(triggerRowCount = 4, minTailEvents = 1, maxUncompactedRows = 100),
+        )
+        assertTrue(compacted)
+        assertEquals(1, peerB.syncedEventCount())
+
+        val day10Ms = baseMs + 10L * 24L * 60L * 60L * 1000L
+        peerOffline.recordLocalAction(buildJsonObject { put("type", "task.upsert"); put("taskId", alphaId); put("title", "Alpha") }, day10Ms)
+        peerOffline.recordLocalAction(buildJsonObject {
+            put("type", "timer.start"); put("timerId", "tm-off"); put("phase", "focus"); put("plannedDurationMs", 60_000L)
+        }, day10Ms + 1_000L)
+        peerOffline.recordLocalAction(buildJsonObject { put("type", "timer.finish"); put("timerId", "tm-off") }, day10Ms + 40_000L)
+
+        val deltaToOffline = peerB.buildIrohDelta("room-1", peerOffline.buildIrohHello("room-1"))
+        assertNotNull(deltaToOffline.snapshot)
+        peerOffline.applyIrohDelta(deltaToOffline, laterMs + 70_000L)
+        peerB.applyIrohDelta(peerOffline.buildIrohDelta("room-1", peerB.buildIrohHello("room-1")), laterMs + 70_000L)
+
+        val finalNow = laterMs + 80_000L
+        val stateB = peerB.reduce(finalNow)
+        val stateOff = peerOffline.reduce(finalNow)
+        assertEquals(stateB["tasks"], stateOff["tasks"])
+        assertEquals(stateB["history"], stateOff["history"])
+        assertEquals(1, stateB["tasks"]!!.jsonArray.size)
+        assertEquals(betaId, stateB["tasks"]!!.jsonArray[0].jsonObject["id"]!!.jsonPrimitive.content)
+        assertEquals(2, stateB["history"]!!.jsonArray.size)
+    }
+}
