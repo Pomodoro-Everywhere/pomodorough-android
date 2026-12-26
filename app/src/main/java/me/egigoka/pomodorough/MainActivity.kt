@@ -23,6 +23,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -38,13 +40,25 @@ import me.egigoka.pomodorough.ui.PomodoroughScreen
 import me.egigoka.pomodorough.ui.PomodoroughTheme
 import me.egigoka.pomodorough.ui.PomodoroughViewModel
 import me.egigoka.pomodorough.ui.TaskEditingActions
+import me.egigoka.pomodorough.ui.TimerFlowHooks
+import me.egigoka.pomodorough.ui.TimerPreferences
 
 class MainActivity : ComponentActivity() {
     private lateinit var pendingTimerAction: PendingTimerActionCoordinator
     private val pendingLaunchers = mutableMapOf<String, ActivityResultLauncher<*>>()
+    internal var pendingLaunchDestination by mutableStateOf<AppDestinationRoute?>(null)
+        private set
     private val viewModel by viewModels<PomodoroughViewModel> {
         PomodoroughViewModel.Factory(
             (application as PomodoroughApplication).timerRepository,
+            flowHooks = TimerFlowHooks(
+                flowZeroAlert = { timerId ->
+                    SystemTimerCompletionNotifier(applicationContext, timerId) {
+                        CompletionNextPhases.from((application as PomodoroughApplication).timerRepository.state.value)
+                    }.showFlowPlannedEndReached()
+                },
+                openEndedFocusEnabled = { TimerPreferences.isFlowModeEnabled(applicationContext) },
+            ),
             // R48-A01: the foreground ticker posts its completion alert
             // through the shared coordinator instead of going silent.
             completionAlert = { timerId ->
@@ -61,7 +75,29 @@ class MainActivity : ComponentActivity() {
         rebindPendingTimerAction()
         enableEdgeToEdge()
         observeAppLifecycle()
+        onCreateLaunchIntent(savedInstanceState, intent)
         setContent { PomodoroughContent() }
+    }
+
+    internal fun onCreateLaunchIntent(savedInstanceState: Bundle?, intent: Intent?) {
+        if (savedInstanceState == null) handleLaunchIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleLaunchIntent(intent)
+    }
+
+    private fun handleLaunchIntent(intent: Intent?) {
+        when (val action = AppLaunchIntent.parse(intent)) {
+            is AppLaunchAction.TypedStart -> {
+                pendingLaunchDestination = AppDestinationRoute.Today
+                if (action.autoSubmit) viewModel.submitStartText(action.text)
+            }
+            is AppLaunchAction.OpenDestination -> pendingLaunchDestination = action.route
+            null -> Unit
+        }
     }
 
     override fun onDestroy() {
@@ -90,43 +126,35 @@ class MainActivity : ComponentActivity() {
         PomodoroughTheme(breakTimer = state.timer) {
             PomodoroughScreen(
                 state = state,
-                onSignIn = ::signIn,
-                onLogout = viewModel::logout,
-                onResetLocalAccount = viewModel::resetLocalAccount,
-                onRefresh = viewModel::refresh,
-                onToggleTimer = ::startOrToggleTimer,
-                onFinishTimer = viewModel::finishTimer,
-                onCancelTimer = viewModel::cancelTimer,
-                onClearTimer = viewModel::clearTimer,
-                onSelectPhase = viewModel::selectPhase,
-                onChangeDuration = viewModel::changeDuration,
-                onApplyPreset = viewModel::applyPreset,
-                onSetAutoStart = viewModel::setAutoStart,
-                onSelectTask = viewModel::selectTask,
-                onAddTask = viewModel::addTask,
+                onSignIn = ::signIn, onLogout = viewModel::logout,
+                onResetLocalAccount = viewModel::resetLocalAccount, onRefresh = viewModel::refresh,
+                onToggleTimer = ::startOrToggleTimer, onFinishTimer = viewModel::finishTimer,
+                onCancelTimer = viewModel::cancelTimer, onClearTimer = viewModel::clearTimer,
+                onSelectPhase = viewModel::selectPhase, onChangeDuration = viewModel::changeDuration,
+                onApplyPreset = viewModel::applyPreset, onSetAutoStart = viewModel::setAutoStart,
+                onSelectTask = viewModel::selectTask, onAddTask = viewModel::addTask,
                 onDeleteTask = viewModel::requestTaskDeletion,
                 onResolveHistory = viewModel::resolveHistory,
                 onRecoverHistoryResolution = viewModel::recoverHistoryResolution,
                 onConfirmAccountSwitch = viewModel::confirmAccountSwitch,
                 onCancelAccountSwitch = viewModel::cancelAccountSwitch,
-                onDismissConflict = viewModel::dismissConflict,
-                onDismissNotice = viewModel::dismissNotice,
+                onDismissConflict = viewModel::dismissConflict, onDismissNotice = viewModel::dismissNotice,
                 onSetReplicationMode = viewModel::setReplicationMode,
-                onCreateIrohRoom = viewModel::createIrohRoom,
-                onJoinIrohRoom = viewModel::joinIrohRoom,
-                onLeaveIrohRoom = viewModel::leaveIrohRoom,
-                onRefreshIrohInvite = viewModel::refreshIrohInvite,
+                onCreateIrohRoom = viewModel::createIrohRoom, onJoinIrohRoom = viewModel::joinIrohRoom,
+                onLeaveIrohRoom = viewModel::leaveIrohRoom, onRefreshIrohInvite = viewModel::refreshIrohInvite,
                 onSyncIrohNow = viewModel::syncIrohNow,
                 onConfirmIrohIdentityRecovery = viewModel::confirmIrohIdentityRecovery,
-                onShareIrohInvite = ::shareIrohInvite,
-                onDeleteAccount = viewModel::deleteAccount,
-                onOpenPrivacy = ::openPrivacyPolicy,
-                onStopSound = ::stopSound,
+                onShareIrohInvite = ::shareIrohInvite, onDeleteAccount = viewModel::deleteAccount,
+                onOpenPrivacy = ::openPrivacyPolicy, onStopSound = ::stopSound,
                 joinInviteDraft = viewModel.joinInviteDraft,
                 onJoinInviteChange = viewModel::updateJoinInviteDraft,
                 joinInviteFailed = viewModel.joinInviteFailed,
-                taskEditing = taskEditingActions(),
-                onRetryStartup = viewModel::retryStartup,
+                taskEditing = taskEditingActions(), onRetryStartup = viewModel::retryStartup,
+                onParseStartText = viewModel::parseStartText, onSubmitStartText = viewModel::submitStartText,
+                onPlanTaskForToday = viewModel::planTaskForToday, onUnplanTask = viewModel::unplanTask,
+                onSetTaskEstimate = viewModel::setTaskEstimate, onComputeLandscape = viewModel::computeLandscape,
+                launchDestination = pendingLaunchDestination,
+                onConsumeLaunchDestination = { pendingLaunchDestination = null },
             )
             PermissionDialogs()
         }

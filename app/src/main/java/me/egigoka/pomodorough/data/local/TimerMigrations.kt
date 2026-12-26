@@ -331,4 +331,47 @@ internal object TimerMigrations {
             )
         }
     }
+
+    val Migration19To20 = object : Migration(19, 20) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE pending_commands ADD COLUMN openEnded INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
+    val Migration20To21 = object : Migration(20, 21) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """CREATE TABLE IF NOT EXISTS `task_plans` (
+                    `scope` TEXT NOT NULL,
+                    `taskId` TEXT NOT NULL,
+                    `day` TEXT,
+                    `rank` INTEGER NOT NULL,
+                    `estimate` INTEGER,
+                    `editId` TEXT NOT NULL,
+                    `updatedAtMs` INTEGER NOT NULL,
+                    PRIMARY KEY(`scope`, `taskId`)
+                )""",
+            )
+            db.execSQL(
+                """CREATE TABLE IF NOT EXISTS `pending_task_plans` (
+                    `scope` TEXT NOT NULL,
+                    `taskId` TEXT NOT NULL,
+                    `day` TEXT,
+                    `rank` INTEGER NOT NULL,
+                    `estimate` INTEGER,
+                    `editId` TEXT NOT NULL,
+                    `updatedAtMs` INTEGER NOT NULL,
+                    PRIMARY KEY(`scope`, `taskId`)
+                )""",
+            )
+            db.execSQL(
+                """CREATE TABLE IF NOT EXISTS `task_plan_meta` (
+                    `scope` TEXT NOT NULL,
+                    `incarnation` TEXT,
+                    `adopted` INTEGER NOT NULL,
+                    PRIMARY KEY(`scope`)
+                )""",
+            )
+        }
+    }
 }

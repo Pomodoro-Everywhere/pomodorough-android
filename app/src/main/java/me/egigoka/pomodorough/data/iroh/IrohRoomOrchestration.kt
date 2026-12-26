@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import me.egigoka.pomodorough.crash.CrashReporter
 import me.egigoka.pomodorough.data.CorruptStateCategory
 import me.egigoka.pomodorough.data.CorruptStateReporter
+import me.egigoka.pomodorough.data.iroh.protocol.OutdatedIrohInviteException
 import me.egigoka.pomodorough.data.local.IrohRoomEntity
 import me.egigoka.pomodorough.data.local.LocalStateEntity
 import me.egigoka.pomodorough.data.local.ReplicationSettingsEntity
@@ -163,6 +164,10 @@ internal class IrohRoomOrchestration(
         } catch (error: CancellationException) {
             if (preparation != null) stopCancelledJoin(preparation)
             throw error
+        } catch (error: OutdatedIrohInviteException) {
+            rollbackJoinedRoom(preparation)
+            preparation?.let(::publishKnownJoinRoute)
+            recoverPersistedRoute(error, IrohRouteFailure.OUTDATED_INVITE)
         } catch (error: Exception) {
             rollbackJoinedRoom(preparation)
             if (error !is IrohSecretVaultException) CrashReporter.report(error)

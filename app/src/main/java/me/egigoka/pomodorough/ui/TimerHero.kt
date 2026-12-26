@@ -218,6 +218,7 @@ internal data class TimerHeroState(
     val mutationsEnabled: Boolean,
     val skipDestinationPhase: String? = null,
     val firework: State<Float>? = null,
+    val nextBreakDurationMs: Long? = null,
 ) {
     val taskSelectorState get() = TaskSelectorState(tasks, selectedTaskId, mutationsEnabled)
 }
@@ -274,7 +275,12 @@ private fun PortraitTimerHero(
         if (breakJustEnded(state.timer)) {
             BackToItQuestion(state, actions, palette.onContainer)
         } else {
-            PrimaryTimerButton(state, actions.onToggleTimer)
+            val flowing = rememberIsFlowPastPlan(state.timer)
+            PrimaryTimerButton(
+                state = state,
+                onClick = if (flowing) actions.onFinishTimer else actions.onToggleTimer,
+                flowing = flowing,
+            )
         }
         Spacer(Modifier.height(6.dp))
         PortraitTimerActions(state, actions, palette)
@@ -295,7 +301,11 @@ private fun PortraitTimerHero(
 internal val PortraitHeroPadding = 14.dp
 
 @Composable
-internal fun PrimaryTimerButton(state: TimerHeroState, onClick: () -> Unit) {
+internal fun PrimaryTimerButton(
+    state: TimerHeroState,
+    onClick: () -> Unit,
+    flowing: Boolean = false,
+) {
     // R51-A04: minimum touch target only. The outer portrait column
     // scrolls, so the button grows with wrapped labels instead of
     // clipping them inside a fixed height.
@@ -305,7 +315,11 @@ internal fun PrimaryTimerButton(state: TimerHeroState, onClick: () -> Unit) {
         modifier = Modifier.marksPrimaryTimerControlBottom().fillMaxWidth().heightIn(min = 48.dp),
         colors = primaryTimerButtonColors(),
     ) {
-        val label = timerToggleLabel(state.timer?.status ?: "idle", state.settings.selectedPhase)
+        val label = if (flowing) {
+            stringResource(R.string.finish)
+        } else {
+            timerToggleLabel(state.timer?.status ?: "idle", state.settings.selectedPhase)
+        }
         Text(label, Modifier.fadeOnChange(label))
     }
 }
@@ -341,7 +355,8 @@ internal fun PortraitTimerActions(state: TimerHeroState, actions: TimerHeroActio
     if (controls.active && LocalTimerImmersive.current) {
         RevealControls(palette.onContainer)
     } else if (controls.active) {
-        if (state.timer?.phase == TimerPhase.Focus) FinishExplanation(palette.onContainer)
+        val flowing = rememberIsFlowPastPlan(state.timer)
+        if (!flowing && state.timer?.phase == TimerPhase.Focus) FinishExplanation(palette.onContainer)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val gap = maxWidth * PortraitActionsGapShare
             FlowRow(
@@ -349,7 +364,11 @@ internal fun PortraitTimerActions(state: TimerHeroState, actions: TimerHeroActio
                 horizontalArrangement = Arrangement.spacedBy(gap),
                 verticalArrangement = Arrangement.spacedBy(gap),
             ) {
-                PortraitFinishAction(actions.onFinishTimer, state.ready)
+                if (flowing) {
+                    PortraitPauseResumeAction(controls.status, actions.onToggleTimer, state.ready)
+                } else {
+                    PortraitFinishAction(actions.onFinishTimer, state.ready)
+                }
                 PortraitCancelAction(actions.onCancelTimer, state.ready, palette)
             }
         }
@@ -404,6 +423,16 @@ private fun PortraitFinishAction(onClick: () -> Unit, enabled: Boolean) {
         modifier = Modifier.heightIn(min = 48.dp),
         colors = finishTimerButtonColors(),
     ) { Text(stringResource(R.string.finish)) }
+}
+
+@Composable
+private fun PortraitPauseResumeAction(status: String, onClick: () -> Unit, enabled: Boolean) {
+    FilledTonalButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.heightIn(min = 48.dp),
+        colors = finishTimerButtonColors(),
+    ) { Text(stringResource(if (status == TimerStatus.Paused) R.string.resume else R.string.pause)) }
 }
 
 @Composable
@@ -524,17 +553,27 @@ internal fun LandscapeTimerActions(state: TimerHeroState, actions: TimerHeroActi
         horizontalArrangement = Arrangement.spacedBy(spacing.gap),
         verticalArrangement = Arrangement.spacedBy(spacing.gap),
     ) {
+        val flowing = rememberIsFlowPastPlan(state.timer)
         if (breakJustEnded(state.timer)) {
             BackToItQuestion(state, actions, panelInk(Cloud), BackToItSurface.InkPanel)
         } else {
-            LandscapePrimaryTimerAction(state, actions.onToggleTimer, controls.status)
+            LandscapePrimaryTimerAction(
+                state = state,
+                onClick = if (flowing) actions.onFinishTimer else actions.onToggleTimer,
+                status = controls.status,
+                flowing = flowing,
+            )
         }
         if (controls.active && LocalTimerImmersive.current) {
             RevealControls(panelInk(Cloud))
         } else if (controls.active) {
-            LandscapeFinishAction(actions.onFinishTimer, state.ready)
+            if (flowing) {
+                PortraitPauseResumeAction(controls.status, actions.onToggleTimer, state.ready)
+            } else {
+                LandscapeFinishAction(actions.onFinishTimer, state.ready)
+            }
             LandscapeCancelAction(actions.onCancelTimer, state.ready)
-            if (state.timer?.phase == TimerPhase.Focus) FinishExplanation(panelInk(Cloud))
+            if (!flowing && state.timer?.phase == TimerPhase.Focus) FinishExplanation(panelInk(Cloud))
         } else if (controls.hasActiveCompletionAlert) {
             LandscapeStopSoundAction(actions.onStopSound, state.ready)
         } else if (!breakJustEnded(state.timer)) {
@@ -558,14 +597,23 @@ private fun LandscapeSkipAction(state: TimerHeroState, onSelectPhase: (String) -
 internal fun landscapePrimaryTimerButtonColors(): ButtonColors = primaryTimerButtonColors()
 
 @Composable
-private fun LandscapePrimaryTimerAction(state: TimerHeroState, onClick: () -> Unit, status: String) {
+private fun LandscapePrimaryTimerAction(
+    state: TimerHeroState,
+    onClick: () -> Unit,
+    status: String,
+    flowing: Boolean = false,
+) {
     Button(
         onClick = onClick,
         enabled = state.ready,
         modifier = Modifier.marksPrimaryTimerControlBottom().heightIn(min = 48.dp),
         colors = landscapePrimaryTimerButtonColors(),
     ) {
-        val label = timerToggleLabel(status, state.settings.selectedPhase)
+        val label = if (flowing) {
+            stringResource(R.string.finish)
+        } else {
+            timerToggleLabel(status, state.settings.selectedPhase)
+        }
         Text(label, Modifier.fadeOnChange(label))
     }
 }
@@ -666,7 +714,7 @@ private fun LandscapeReadoutCard(
             .padding(horizontal = spacing.readoutHorizontalPadding, vertical = spacing.readoutVerticalPadding),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(spacing.unit), verticalAlignment = Alignment.CenterVertically) {
-            LandscapeReadoutHeader(readout.phase, textColor, Modifier.weight(1f, fill = false))
+            LandscapeReadoutHeader(readout.dialPhase, textColor, Modifier.weight(1f, fill = false))
             TimerStatusSymbol(readout.status, textColor)
         }
         // Measured after the header and the bar, so it gets the height they leave.
@@ -677,6 +725,7 @@ private fun LandscapeReadoutCard(
             textColor,
             fontSize,
             Modifier.weight(1f, fill = false),
+            prefix = if (readout.flowing) "+" else "",
         )
         TimerProgressBar(readout.progressState, readout.animationLabel)
     }
@@ -693,10 +742,11 @@ private fun LandscapeReadoutTime(
     textColor: Color,
     fontSize: androidx.compose.ui.unit.TextUnit,
     modifier: Modifier,
+    prefix: String = "",
 ) {
     val captionSize = MaterialTheme.typography.labelMedium.fontSize
     Text(
-        text = timerTimeText(minutes, seconds, paused, textColor),
+        text = timerTimeText(minutes, seconds, paused, textColor, prefix = prefix),
         modifier = modifier.fillMaxWidth().digitTransition(seconds, paused)
             .shrinkIntoHeight(minScale = captionSize.value / fontSize.value),
         color = textColor,
@@ -724,6 +774,8 @@ private fun Modifier.digitTransition(seconds: Long, paused: Boolean): Modifier {
 
 private data class TimerReadoutState(
     val phase: String,
+    val dialPhase: String,
+    val flowing: Boolean,
     val status: String,
     val duration: Long,
     val minutes: Long,
@@ -738,14 +790,18 @@ private data class TimerReadoutState(
 private fun timerReadout(state: TimerHeroState, animationLabel: String): TimerReadoutState {
     val timer = state.timer
     val phase = displayPhase(timer, state.settings)
-    val duration = displayPlannedDurationMs(timer, state.settings)
+    val duration = displayPlannedDurationMs(timer, state.settings, state.nextBreakDurationMs)
     val clock = rememberTimerClock(timer, duration)
+    val flowing = clock.flowingState.value
+    val dialPhase = if (flowing) FlowDuskPhase else phase
     val totalSeconds = clock.totalSecondsState.value
     val minutes = totalSeconds / 60
     val seconds = totalSeconds % 60
     val status = timer?.status ?: "idle"
     return TimerReadoutState(
         phase = phase,
+        dialPhase = dialPhase,
+        flowing = flowing,
         status = status,
         duration = duration,
         minutes = minutes,
@@ -754,14 +810,21 @@ private fun timerReadout(state: TimerHeroState, animationLabel: String): TimerRe
         progressState = clock.progressState,
         animationLabel = animationLabel,
         // An ended timer has no time left; the readout shows the next session.
-        description = timerReadoutDescription(status, phase, duration, minutes, seconds),
+        description = timerReadoutDescription(status, dialPhase, flowing, duration, minutes, seconds),
     )
 }
 
 internal class TimerClockState(
     val totalSecondsState: State<Long>,
     val progressState: State<Float>,
+    val flowingState: State<Boolean>,
 )
+
+@Composable
+internal fun rememberIsFlowPastPlan(timer: CanonicalTimer?): Boolean {
+    if (timer == null || !timer.isOpenEndedFocus) return false
+    return rememberTimerClock(timer, timer.plannedDurationMs).flowingState.value
+}
 
 @Composable
 internal fun rememberTimerClock(timer: CanonicalTimer?, duration: Long): TimerClockState {
@@ -772,22 +835,40 @@ internal fun rememberTimerClock(timer: CanonicalTimer?, duration: Long): TimerCl
             delay(250)
         }
     }
-    val anchorMs = remember(timer?.anchorAt) {
-        timer?.let(::timerAnchor)?.toEpochMilli()
+    val anchorMs = remember(timer?.anchorAt) { timer?.let(::timerAnchor)?.toEpochMilli() }
+    val flowingState = remember(timer, duration, anchorMs) {
+        derivedStateOf { isFlowingAt(timer, duration, anchorMs, nowState.longValue) }
     }
     val totalSecondsState = remember(timer, duration, anchorMs) {
         derivedStateOf {
             val elapsed = elapsedAtAnchor(timer, anchorMs, nowState.longValue)
-            ceil((duration - elapsed).coerceAtLeast(0) / 1000.0).toLong()
+            displayedSeconds(elapsed, duration, flowingState.value)
         }
     }
     val progressState = remember(timer, duration, anchorMs) {
         derivedStateOf {
             val elapsed = elapsedAtAnchor(timer, anchorMs, nowState.longValue)
-            (if (duration > 0) elapsed.toFloat() / duration else 0f).coerceIn(0f, 1f)
+            displayedProgress(elapsed, duration, flowingState.value)
         }
     }
-    return remember(totalSecondsState, progressState) { TimerClockState(totalSecondsState, progressState) }
+    return remember(totalSecondsState, progressState, flowingState) {
+        TimerClockState(totalSecondsState, progressState, flowingState)
+    }
+}
+
+private fun isFlowingAt(timer: CanonicalTimer?, duration: Long, anchorMs: Long?, nowMs: Long): Boolean =
+    timer != null && timer.isOpenEndedFocus &&
+        (timer.status == TimerStatus.Running || timer.status == TimerStatus.Paused) &&
+        elapsedAtAnchor(timer, anchorMs, nowMs) >= duration
+
+internal fun displayedSeconds(elapsedMs: Long, durationMs: Long, flowing: Boolean): Long =
+    if (flowing) (elapsedMs - durationMs).coerceAtLeast(0L) / 1000L
+    else ceil((durationMs - elapsedMs).coerceAtLeast(0) / 1000.0).toLong()
+
+internal fun displayedProgress(elapsedMs: Long, durationMs: Long, flowing: Boolean): Float = when {
+    durationMs <= 0L -> 0f
+    flowing -> (((elapsedMs - durationMs).coerceAtLeast(0L) % durationMs).toFloat() / durationMs).coerceIn(0f, 1f)
+    else -> (elapsedMs.toFloat() / durationMs).coerceIn(0f, 1f)
 }
 
 internal fun timerAnchor(timer: CanonicalTimer): Instant? =
@@ -795,24 +876,32 @@ internal fun timerAnchor(timer: CanonicalTimer): Instant? =
 
 private fun elapsedAtAnchor(timer: CanonicalTimer?, anchorMs: Long?, nowMs: Long): Long {
     if (timer == null || timer.status == TimerStatus.Completed) return 0
-    var elapsed = timer.elapsedAtAnchorMs.coerceIn(0, timer.plannedDurationMs)
+    val limit = timer.elapsedLimitMs
+    var elapsed = timer.elapsedAtAnchorMs.coerceIn(0, limit)
     if (timer.status == TimerStatus.Running && anchorMs != null) {
         elapsed += (nowMs - anchorMs).coerceAtLeast(0)
     }
-    return elapsed.coerceIn(0, timer.plannedDurationMs)
+    return elapsed.coerceIn(0, limit)
 }
 
 @Composable
 private fun timerReadoutDescription(
     status: String,
     phase: String,
+    flowing: Boolean,
     duration: Long,
     minutes: Long,
     seconds: Long,
-): String = if (status == TimerStatus.Completed) {
-    stringResource(R.string.timer_next_session, phaseLabel(phase), formatTaskDuration(duration))
-} else {
-    stringResource(
+): String = when {
+    status == TimerStatus.Completed ->
+        stringResource(R.string.timer_next_session, phaseLabel(phase), formatTaskDuration(duration))
+    flowing -> stringResource(
+        R.string.timer_flowing_description,
+        spokenRemainingTime(minutes, seconds),
+        phaseLabel(phase),
+        statusLabel(status),
+    )
+    else -> stringResource(
         R.string.timer_remaining_description,
         spokenRemainingTime(minutes, seconds),
         phaseLabel(phase),
@@ -941,7 +1030,7 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
     val safeOrbitSize = orbitSize.coerceAtLeast(0.dp)
     val readout = timerReadout(state, "Timer progress")
     val sky = rememberDialSky(
-        SkyPosition(readout.phase, readout.status, readout.progressState, displayedTickCount(readout.duration)),
+        SkyPosition(readout.dialPhase, readout.status, readout.progressState, displayedTickCount(readout.duration)),
     )
     var stacked by remember { mutableStateOf(false) }
     val stackedInk = if (stacked) palette.onContainer else null
@@ -953,8 +1042,8 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
             sky = { TimerDialSky(sky, state.activeCompletionAlertTimerId) },
             ring = { TimerOrbitCanvas(readout.progressState, readout.animationLabel, sky) },
             countdown = { DepartureBoard(readout, safeOrbitSize, sky, stackedInk) },
-            phase = { TimerDialPhase(readout.phase, safeOrbitSize, sky, stackedInk, readout.status) },
-            statusChip = { TimerDialStatusChip(readout.status, readout.duration, readout.phase, safeOrbitSize, sky, stackedInk) },
+            phase = { TimerDialPhase(readout.dialPhase, safeOrbitSize, sky, stackedInk, readout.status) },
+            statusChip = { TimerDialStatusChip(readout.status, readout.duration, readout.dialPhase, safeOrbitSize, sky, stackedInk) },
             progressBar = { StackedDialProgress(readout.progressState, readout.animationLabel, palette) },
         ),
         modifier = Modifier.testTag(TimerDialTag).clearAndSetSemantics {
@@ -1022,14 +1111,21 @@ private fun DepartureBoard(
     sky: DialSkyTransition,
     stackedInk: Color? = null,
 ) {
-    val phase = readout.phase
+    val phase = readout.dialPhase
     val safeOrbitSize = orbitSize.coerceAtLeast(0.dp)
     val digits = stackedInk ?: dialTheme(phase).digits
+    val nightDigits = if (phase == FlowDuskPhase) DialSpec.dusk.digits else DialSpec.shortBreak.digits
     val fontScale = LocalConfiguration.current.fontScale
     Text(
-        text = timerTimeText(readout.minutes, readout.seconds, readout.paused, digits),
+        text = timerTimeText(
+            readout.minutes,
+            readout.seconds,
+            readout.paused,
+            digits,
+            prefix = if (readout.flowing) "+" else "",
+        ),
         modifier = Modifier
-            .then(if (stackedInk == null) Modifier.dialHalo(phase, sky, safeOrbitSize, DialSpec.focus.digits, DialSpec.shortBreak.digits) else Modifier)
+            .then(if (stackedInk == null) Modifier.dialHalo(phase, sky, safeOrbitSize, DialSpec.focus.digits, nightDigits) else Modifier)
             .digitTransition(readout.seconds, readout.paused)
             .padding(horizontal = safeOrbitSize * 0.035f, vertical = safeOrbitSize * 0.01f),
         color = digits,

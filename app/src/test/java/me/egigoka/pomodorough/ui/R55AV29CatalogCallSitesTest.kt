@@ -47,15 +47,6 @@ class R55AV29CatalogCallSitesTest {
     }
 
     @Test
-    fun completedFocusCountUsesLatinDigits() {
-        val history = listOf(completedFocus("one"), completedFocus("two"))
-        compose.setContent {
-            PomodoroughTheme(darkTheme = false) { CompletedFocusBreakdown(history, tasks = emptyList()) }
-        }
-        compose.onNodeWithText("2 · 50 min", useUnmergedTree = true).assertExists()
-    }
-
-    @Test
     fun roomCountsUseLatinDigits() {
         val room = IrohNetworkState(
             mode = ReplicationMode.IROH,
@@ -79,25 +70,9 @@ class R55AV29CatalogCallSitesTest {
     }
 
     @Test
-    fun taskBoardTotalUsesLatinDigits() {
-        val summary = TaskDailySummary(FocusTask("task-1", "Write report"), 3, 75 * 60_000L)
-        compose.setContent {
-            PomodoroughTheme(darkTheme = false) {
-                TaskBoardHeader(
-                    summaries = listOf(summary),
-                    mutationsEnabled = true,
-                    onAddTask = { _, done -> done(true) },
-                    draftState = TaskDraftUiState(),
-                )
-            }
-        }
-        compose.onNodeWithText("3 pomodoros · 1 hr 15 min today", useUnmergedTree = true).assertExists()
-    }
-
-    @Test
     fun signOutWarningCountUsesLatinDigits() {
         renderSignedInScreen(AppState(ready = true, authStatus = AuthStatus.SignedIn, user = rider, pendingCount = 3))
-        compose.onNodeWithText("Account").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Sign out").performClick()
         compose.onNodeWithText("3 actions are still waiting to sync. Signing out discards them.", useUnmergedTree = true)
             .assertExists()

@@ -141,6 +141,8 @@ internal class StartupWithoutWorkspaceHarness {
     /** Starts a healthy repository on the seeded workspace. */
     suspend fun startHealthy(): TimerRepository = repository(database.timerDao()).also { it.initialize() }
 
+    fun timerDao(): TimerDao = database.timerDao()
+
     /** The HLC wall times of every queued row in Room. */
     suspend fun queuedWallTimes(): List<Long> {
         val dao = database.timerDao()

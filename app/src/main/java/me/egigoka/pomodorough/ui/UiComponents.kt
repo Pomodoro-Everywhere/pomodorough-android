@@ -402,10 +402,18 @@ internal fun displayPhase(timer: CanonicalTimer?, settings: TimerSettings): Stri
         timer?.phase ?: settings.selectedPhase
     }
 
-internal fun displayPlannedDurationMs(timer: CanonicalTimer?, settings: TimerSettings): Long {
+internal fun displayPlannedDurationMs(
+    timer: CanonicalTimer?,
+    settings: TimerSettings,
+    nextBreakDurationMs: Long? = null,
+): Long {
     val phase = displayPhase(timer, settings)
     return if (timer == null || timer.status == TimerStatus.Completed) {
-        settings.durationMsFor(phase)
+        if (phase != TimerPhase.Focus && nextBreakDurationMs != null) {
+            nextBreakDurationMs
+        } else {
+            settings.durationMsFor(phase)
+        }
     } else {
         timer.plannedDurationMs
     }
@@ -468,7 +476,13 @@ internal fun TimerOutcome(status: String?, color: Color) {
 }
 
 @Composable
-internal fun timerTimeText(minutes: Long, seconds: Long, paused: Boolean, color: Color): AnnotatedString {
+internal fun timerTimeText(
+    minutes: Long,
+    seconds: Long,
+    paused: Boolean,
+    color: Color,
+    prefix: String = "",
+): AnnotatedString {
     val blinkingAlpha = if (paused && ValueAnimator.areAnimatorsEnabled()) {
         val transition = rememberInfiniteTransition(label = "Paused timer separator")
         val alpha by transition.animateFloat(
@@ -487,6 +501,7 @@ internal fun timerTimeText(minutes: Long, seconds: Long, paused: Boolean, color:
     // R55-AV29: the readout digits match the catalog language of the text around them.
     val locale = CatalogLocale.of(LocalContext.current)
     return buildAnnotatedString {
+        if (prefix.isNotEmpty()) append(prefix)
         append(String.format(locale, "%02d", minutes))
         withStyle(SpanStyle(color = color.copy(alpha = blinkingAlpha))) {
             append(":")
@@ -499,6 +514,7 @@ internal fun timerTimeText(minutes: Long, seconds: Long, paused: Boolean, color:
 internal fun phaseLabel(phase: String): String = when (phase) {
     TimerPhase.ShortBreak -> stringResource(R.string.short_break)
     TimerPhase.LongBreak -> stringResource(R.string.long_break)
+    FlowDuskPhase -> stringResource(R.string.phase_flow)
     else -> stringResource(R.string.focus)
 }
 

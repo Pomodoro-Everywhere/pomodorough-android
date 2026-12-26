@@ -113,6 +113,11 @@ data class AppState(
     val completionSyncError: Boolean = false,
     /** Wall time of the oldest change still waiting to sync, or null with an empty queue. */
     val oldestPendingAtMs: Long? = null,
+    /** Core-computed break length for the selected break phase (may scale after flow focus). */
+    val nextBreakDurationMs: Long? = null,
+    val todayPlan: List<TodayPlannedTask> = emptyList(),
+    val laterPlan: List<LaterPlannedTask> = emptyList(),
+    val planSyncError: Boolean = false,
 ) {
     /** Named reset state; Boolean remains a constructor component for source compatibility. */
     val accountStatus: AccountStatus
@@ -192,10 +197,20 @@ class TimerRepository(
     private val taskCompletions by lazy {
         TaskCompletionStore(appContext.getSharedPreferences("task-board", Context.MODE_PRIVATE))
     }
+    private val coreTaskPlans by lazy { CoreTaskPlanDispatcher(coreDispatch) }
+    private val taskPlans by lazy {
+        TaskPlanStore(
+            dao = dao,
+            legacyPreferences = appContext.getSharedPreferences("task-board", Context.MODE_PRIVATE),
+            core = coreTaskPlans,
+        )
+    }
     private var taskScope = ""
     private var lastSyncAtMs: Long? = null
     private var completionSyncError = false
     private var completionSupported = false
+    private var planSyncError = false
+    private var planSupported = false
     private val centralizedAccountSync = CentralizedAccountSyncAggregate(
         eventSink = AccountWorkspaceEventSink {},
     )
@@ -222,6 +237,10 @@ class TimerRepository(
                 completionAlertPreferences,
                 EndAnnouncementTimerId,
             ),
+            flowZeroAnnouncementStore = SharedPreferencesCompletionAlertStore(
+                completionAlertPreferences,
+                FlowZeroAnnouncementTimerId,
+            ),
         )
     }
     private val sharedCore by lazy { SharedCore.fromAssets(appContext.assets) }
@@ -238,9 +257,17 @@ class TimerRepository(
         ProjectionCheckpointFolder(dao, { coreProjection }, actionMutex)
     }
     private val coreSkipDestination by lazy { CoreSkipDestinationDispatcher(coreDispatch) }
+    private val coreBreakLength by lazy { CoreBreakLengthDispatcher(coreDispatch) }
+    private val coreStartParse by lazy { CoreStartParseDispatcher(coreDispatch) }
+    private val coreLandscape by lazy { CoreLandscapeDispatcher(coreDispatch) }
     private val coreHlc by lazy { CoreHlcDispatcher(coreDispatch) }
     private val mutationCoordinator by lazy {
-        TimerMutationCoordinator(json, coreProjection, coreCompletion)
+        TimerMutationCoordinator(
+            json = json,
+            projectionDispatcher = coreProjection,
+            completionDispatcher = coreCompletion,
+            breakLengthDispatcher = coreBreakLength,
+        )
     }
     private val centralizedSyncCoordinator by lazy {
         CentralizedSyncCoordinator(
@@ -338,6 +365,7 @@ class TimerRepository(
     private var selectedPhaseGeneration = 0L
     private var networkState = IrohNetworkState()
     private var skipDestinationMemo: SkipDestinationMemo? = null
+    private var breakLengthMemo: BreakLengthMemo? = null
 
     private val centralizedSyncRuntime = CentralizedSyncRuntime(
         initialized = initialized,
@@ -568,6 +596,7 @@ class TimerRepository(
             return@withLock false
         }
         installStoredWorkspace(stored)
+        openTaskPlans()
         true
     }
 
@@ -646,6 +675,7 @@ class TimerRepository(
         persistLocalInitializationRepair(repair)
         installCoreProjection(initialProjection)
         openTaskCompletions()
+        openTaskPlans()
         finishLocalInitialization()
     }
 
@@ -1434,11 +1464,18 @@ class TimerRepository(
         } catch (error: IOException) {
             CrashReporter.report(error)
         }
+        try {
+            taskPlans.clear()
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            CrashReporter.report(error)
+        }
         installClearedCanonical(nextLocal, clearedSettings)
         installClearedPending()
         projectionCheckpoints.install(null, CoreProjectionPending())
         installClearedSession(clearCorruption, resetSequence, reason)
         openTaskCompletions(reset = true)
+        openTaskPlans(reset = true)
         accountWorkspaceController.setDeletionAdmissionQuarantined(false)
         replication?.releaseAccountQuarantine()
         accountPublication.transition(quarantined = false)
@@ -1755,20 +1792,170 @@ class TimerRepository(
         closeRevisionStream()
     }
 
-    override suspend fun toggleTimer() {
+    override suspend fun toggleTimer() = toggleTimer(openEndedFocus = false)
+
+    override suspend fun toggleTimer(openEndedFocus: Boolean) {
         initialize()
         // R55-AV13: the command is chosen inside the lock that commits it. Workspace actions
         // run off the caller's thread, so a status read before the lock could still show the
         // state from before an earlier tap's command, and two quick taps would both Start.
         val saved = mutationLock.withLock {
-            finishPendingTaskDeletionThen { commitTimerCommand(toggleCommandType(), startingPhase = null) }
+            finishPendingTaskDeletionThen {
+                val type = toggleCommandType()
+                commitTimerCommand(
+                    type = type,
+                    startingPhase = null,
+                    openEnded = openEndedFocus && type == CommandType.Start,
+                )
+            }
         }
         if (saved) afterLocalMutation()
     }
 
-    override suspend fun startFocusTask(taskId: String) = repeatFocus(taskId)
+    override suspend fun startSession(
+        phase: String?,
+        plannedDurationMs: Long?,
+        openEnded: Boolean,
+    ) {
+        initialize()
+        val saved = mutationLock.withLock {
+            finishPendingTaskDeletionThen {
+                commitTimerCommand(
+                    type = CommandType.Start,
+                    startingPhase = phase,
+                    plannedDurationMsOverride = plannedDurationMs,
+                    openEnded = openEnded,
+                )
+            }
+        }
+        if (saved) afterLocalMutation()
+    }
 
-    override suspend fun repeatFocus(taskId: String?) {
+    override fun computeLandscape(
+        spans: List<LandscapeSpan>,
+        history: List<HistoryItem>,
+    ): LandscapeResult? {
+        if (!initialized.isCompleted || !::local.isInitialized || mutationFailure != null) return null
+        return coreLandscape.landscape(spans, history)
+    }
+
+    override fun parseStartText(text: String): StartParseResult? {
+        if (!initialized.isCompleted || !::local.isInitialized || mutationFailure != null) return null
+        val snapshot = state.value
+        val nextBreak = when {
+            snapshot.settings.selectedPhase == TimerPhase.LongBreak -> TimerPhase.LongBreak
+            snapshot.skipDestinationPhase == TimerPhase.LongBreak -> TimerPhase.LongBreak
+            else -> TimerPhase.ShortBreak
+        }
+        return try {
+            coreStartParse.parse(
+                CoreStartParseInput(
+                    text = text,
+                    tasks = snapshot.tasks,
+                    completedTaskIds = snapshot.completedTaskIds,
+                    selectedTaskId = snapshot.selectedTaskId,
+                    nextBreakPhase = nextBreak,
+                    timerStatus = snapshot.timer?.status ?: "idle",
+                ),
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            CrashReporter.report(error)
+            null
+        }
+    }
+
+    override suspend fun submitStartText(text: String, openEndedDefault: Boolean): StartParseResult? {
+        initialize()
+        val parsed = parseStartText(text) ?: return null
+        when (parsed.action) {
+            StartParseAction.StartFocus -> executeStartFocus(parsed, openEndedDefault)
+            StartParseAction.StartBreak -> startSession(
+                phase = parsed.phase ?: TimerPhase.ShortBreak,
+                plannedDurationMs = parsed.plannedDurationMs,
+                openEnded = false,
+            )
+            StartParseAction.Plan -> executePlanFromStart(parsed)
+            StartParseAction.Pause -> if (state.value.timer?.status == TimerStatus.Running) toggleTimer()
+            StartParseAction.Resume -> if (state.value.timer?.status == TimerStatus.Paused) toggleTimer()
+            StartParseAction.Finish -> finishTimer()
+            StartParseAction.Cancel -> cancelAndClearTimer()
+            StartParseAction.Skip -> executeStartSkip()
+            StartParseAction.None -> Unit
+        }
+        return parsed
+    }
+
+    private suspend fun executeStartFocus(parsed: StartParseResult, openEndedDefault: Boolean) {
+        val taskId = ensureTaskForStart(parsed.task)
+        if (taskId != null && state.value.selectedTaskId != taskId) selectTask(taskId)
+        startSession(
+            phase = TimerPhase.Focus,
+            plannedDurationMs = parsed.plannedDurationMs,
+            openEnded = parsed.openEnded || openEndedDefault,
+        )
+    }
+
+    private suspend fun executePlanFromStart(parsed: StartParseResult) {
+        val taskId = ensureTaskForStart(parsed.task) ?: return
+        onPlanFromStart(taskId, parsed.position ?: "last")
+    }
+
+    private suspend fun onPlanFromStart(taskId: String, position: String) {
+        planTaskForToday(taskId, position)
+        if (position == "first" && state.value.timer?.status in activeStatuses) {
+            selectNextTask(taskId)
+        }
+    }
+
+    private suspend fun ensureTaskForStart(task: StartParseTask?): String? {
+        if (task == null) return null
+        if (task.isNew) {
+            if (!ensureTaskCreated(task.title)) return null
+        } else if (task.taskId in state.value.completedTaskIds) {
+            setTaskDone(task.taskId, done = false)
+        }
+        return task.taskId
+    }
+
+    private suspend fun ensureTaskCreated(title: String): Boolean {
+        if (!::local.isInitialized) return false
+        var accepted = false
+        val saved = mutationLock.withLock {
+            finishPendingTaskDeletionThen {
+                val task = taskFromSharedCore(title) ?: return@finishPendingTaskDeletionThen false
+                if (tasks.any { it.id == task.id }) {
+                    accepted = true
+                    return@finishPendingTaskDeletionThen false
+                }
+                val committed = !mutationsBlocked() && commitTaskOperationLocked(
+                    TaskOperationType.Upsert,
+                    task,
+                    select = false,
+                    identityValidated = true,
+                )
+                accepted = committed
+                committed
+            }
+        }
+        if (saved) afterLocalMutation()
+        return accepted
+    }
+
+    private suspend fun executeStartSkip() {
+        if (state.value.timer?.status in activeStatuses) cancelAndClearTimer()
+        val destination = state.value.skipDestinationPhase ?: skipDestinationPhase()
+        if (destination != null && destination != state.value.settings.selectedPhase) {
+            selectPhase(destination)
+        }
+    }
+
+    override suspend fun startFocusTask(taskId: String) = repeatFocus(taskId, openEnded = false)
+
+    override suspend fun repeatFocus(taskId: String?) = repeatFocus(taskId, openEnded = false)
+
+    override suspend fun repeatFocus(taskId: String?, openEnded: Boolean) {
         initialize()
         val saved = mutationLock.withLock {
             finishPendingTaskDeletionThen {
@@ -1778,7 +1965,11 @@ class TimerRepository(
                 val changed = selectedTaskId != taskId
                 if (changed && !selectTaskLocked(taskId)) return@finishPendingTaskDeletionThen false
                 if (selectedTaskId != taskId) return@finishPendingTaskDeletionThen changed
-                commitTimerCommand(CommandType.Start, startingPhase = TimerPhase.Focus) || changed
+                commitTimerCommand(
+                    type = CommandType.Start,
+                    startingPhase = TimerPhase.Focus,
+                    openEnded = openEnded,
+                ) || changed
             }
         }
         if (saved) afterLocalMutation()
@@ -1884,6 +2075,29 @@ class TimerRepository(
         timerId: String,
         notify: suspend (timerId: String) -> Boolean,
     ): Boolean = showCompletionAlert(timerId) { notify(timerId) }
+
+    /**
+     * DESIGN §7: fires once when an open-ended focus crosses its planned duration
+     * without auto-finishing. Reschedules the alarm for the 4-hour hard limit.
+     */
+    override suspend fun consumeFlowZeroAlert(
+        timerId: String,
+        notify: suspend (timerId: String) -> Boolean,
+    ): Boolean {
+        ensureLocalInitialized()
+        return actionMutex.withLock {
+            if (localWorkspaceAdmissionBlocked()) return@withLock false
+            val current = expirableTimer()?.takeIf { it.id == timerId } ?: return@withLock false
+            if (!current.isOpenEndedFocus || current.status != TimerStatus.Running) return@withLock false
+            val elapsed = TimerPresentation.elapsedAt(current, currentTimeMillis())
+            if (elapsed < current.plannedDurationMs || elapsed >= current.elapsedLimitMs) {
+                return@withLock false
+            }
+            if (!alarmCoordinator.markFlowZeroAnnouncement(timerId)) return@withLock false
+            scheduleAlarm()
+            notify(timerId)
+        }
+    }
 
     // R55-A02: after an offline reboot the stored server clock sample
     // belongs to another boot, so Core cannot judge expiry and the automatic
@@ -2031,6 +2245,8 @@ class TimerRepository(
             lastSyncAtMs = null
             completionSyncError = false
             completionSupported = false
+            planSyncError = false
+            planSupported = false
         }
         taskScope = ""
         try {
@@ -2044,6 +2260,80 @@ class TimerRepository(
         }
     }
 
+    private fun currentLocalDay(): String =
+        Instant.ofEpochMilli(currentTimeMillis()).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+
+    private suspend fun openTaskPlans(adoptLocal: Boolean = false, reset: Boolean = false) {
+        if (taskScope.isEmpty()) return
+        try {
+            taskPlans.open(
+                nextScope = taskScope,
+                today = currentLocalDay(),
+                tasks = tasks,
+                completedTaskIds = taskCompletions.journal.completed,
+                nowMs = currentTimeMillis(),
+                adoptLocal = adoptLocal,
+                reset = reset,
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            CrashReporter.report(error)
+            planSyncError = true
+        }
+    }
+
+    private fun refreshDayPlanListsLocked() {
+        if (taskScope.isEmpty()) return
+        try {
+            taskPlans.refreshLists(currentLocalDay(), tasks, taskCompletions.journal.completed)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            CrashReporter.report(error)
+        }
+    }
+
+    override suspend fun planTaskForToday(taskId: String, position: String, anchorTaskId: String?) {
+        applyDayPlanMutation(DayPlanAction.Plan(taskId, position, anchorTaskId))
+    }
+
+    override suspend fun unplanTask(taskId: String) {
+        applyDayPlanMutation(DayPlanAction.Unplan(taskId))
+    }
+
+    override suspend fun setTaskEstimate(taskId: String, estimate: Int?) {
+        applyDayPlanMutation(DayPlanAction.Estimate(taskId, estimate))
+    }
+
+    private suspend fun applyDayPlanMutation(action: DayPlanAction) {
+        initialize()
+        actionMutex.withLock {
+            if (mutationsBlocked() || taskScope.isEmpty()) return@withLock
+            if (applyDayPlanLocked(action)) {
+                publish()
+                if (authStatus == AuthStatus.SignedIn && replicationMode() == ReplicationMode.CENTRALIZED) {
+                    requestSync(force = true)
+                }
+            }
+        }
+    }
+
+    private suspend fun applyDayPlanLocked(action: DayPlanAction): Boolean = try {
+        taskPlans.applyAction(
+            today = currentLocalDay(),
+            tasks = tasks,
+            completedTaskIds = taskCompletions.journal.completed,
+            action = action,
+            nowMs = currentTimeMillis(),
+        )
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        CrashReporter.report(error)
+        false
+    }
+
     override suspend fun setTaskDone(taskId: String, done: Boolean) {
         initialize()
         actionMutex.withLock {
@@ -2051,6 +2341,7 @@ class TimerRepository(
             val journal = taskCompletions.journal
             try {
                 taskCompletions.save(journal.edit(taskId, done, currentTimeMillis()))
+                refreshDayPlanListsLocked()
                 publish()
                 if (authStatus == AuthStatus.SignedIn && replicationMode() == ReplicationMode.CENTRALIZED) {
                     requestSync(force = true)
@@ -2542,7 +2833,16 @@ class TimerRepository(
             if (selectedTaskId != renamed.id) return saved
         }
         if (mutationsBlocked()) return saved
-        return commitTaskOperationLocked(TaskOperationType.Rename, current, renamedTitle = renamed.title) || saved
+        val renamedCommitted = commitTaskOperationLocked(
+            TaskOperationType.Rename,
+            current,
+            renamedTitle = renamed.title,
+        )
+        if (renamedCommitted && taskScope.isNotEmpty()) {
+            applyDayPlanLocked(DayPlanAction.Rename(current.id, renamed.id))
+            publish()
+        }
+        return renamedCommitted || saved
     }
 
     override suspend fun finishExpiredTimer(): Boolean = finishExpiredTimer(expectedTimerId = null)
@@ -2554,7 +2854,7 @@ class TimerRepository(
             expirableTimer()?.takeIf { expectedTimerId == null || it.id == expectedTimerId }
         } ?: return false
         if (timer.status != TimerStatus.Running ||
-            TimerPresentation.elapsedAt(timer) < timer.plannedDurationMs
+            TimerPresentation.elapsedAt(timer) < timer.elapsedLimitMs
         ) return false
         if (!initializeReplication()) return false
         if (replicationMode() != ReplicationMode.CENTRALIZED) reloadWorkspace(replicationMode())
@@ -3527,6 +3827,7 @@ class TimerRepository(
             event.clearLocal,
             event.clockSample,
         )
+        openTaskPlans(adoptLocal = !event.clearLocal, reset = event.clearLocal)
     }
 
     private fun installBootstrapState(
@@ -3612,7 +3913,7 @@ class TimerRepository(
         if (!onlyIfExpired) return true
         return current.id == local.ownedTimerId &&
             current.status == TimerStatus.Running &&
-            TimerPresentation.elapsedAt(current) >= current.plannedDurationMs
+            TimerPresentation.elapsedAt(current) >= current.elapsedLimitMs
     }
 
     // R54-A17: rebuilds project at the deterministic horizon, the newest
@@ -3663,7 +3964,12 @@ class TimerRepository(
         return saved
     }
 
-    private suspend fun commitTimerCommand(type: String, startingPhase: String?): Boolean {
+    private suspend fun commitTimerCommand(
+        type: String,
+        startingPhase: String?,
+        plannedDurationMsOverride: Long? = null,
+        openEnded: Boolean = false,
+    ): Boolean {
         if (mutationsBlocked()) return false
         val state = timerMutationState()
         if (!mutationCoordinator.acceptsCommand(state, type)) return false
@@ -3676,6 +3982,8 @@ class TimerRepository(
                     startingPhase = startingPhase,
                     reservation = reservation,
                     physicalNowMs = currentTimeMillis(),
+                    plannedDurationMsOverride = plannedDurationMsOverride,
+                    openEnded = openEnded,
                 ),
             )
         } ?: return false
@@ -4007,6 +4315,8 @@ class TimerRepository(
         actionMutex.withLock {
             if (!workspaceReloadAdmitted(mode)) return@withLock
             installStoredWorkspace(timerStore.loadWorkspace())
+            openTaskPlans()
+            publish()
             adoptReloadedLegacyDependencies()
         }
         if (mode == ReplicationMode.CENTRALIZED && foreground) {
@@ -4112,17 +4422,64 @@ class TimerRepository(
 
     private suspend fun acceptSyncSnapshot(event: CentralizedSyncRuntimeEvent.SyncResponseReady) {
         val incarnation = event.response.taskCompletionIncarnation
+        val planIncarnation = event.response.taskPlanIncarnation
         val accepted = actionMutex.withLock {
             if (!currentSyncAttempt(event.attempt.identity)) return@withLock false
             applySyncResponse(event.attempt, event.response, event.receivedPhysicalMs, event.receivedElapsedRealtimeMs)
             lastSyncAtMs = currentTimeMillis()
             completionSupported = incarnation != null
             if (!completionSupported) completionSyncError = false
+            planSupported = planIncarnation != null
+            if (!planSupported) planSyncError = false
             publish()
             true
         }
+        val serverTaskIds = event.response.tasks.map { it.id }.toSet()
         if (accepted && incarnation != null) {
-            syncTaskCompletions(event.attempt.accountGeneration, incarnation, event.response.tasks.map { it.id }.toSet())
+            syncTaskCompletions(event.attempt.accountGeneration, incarnation, serverTaskIds)
+        }
+        if (accepted && planIncarnation != null) {
+            syncTaskPlans(event.attempt.accountGeneration, planIncarnation, serverTaskIds)
+        }
+    }
+
+    private suspend fun syncTaskPlans(generation: Long, incarnation: String, serverTaskIds: Set<String>) {
+        try {
+            val sent = actionMutex.withLock {
+                if (!acceptsCompletions(generation)) return@withLock null
+                taskPlans.bindIncarnation(incarnation)
+                taskPlans.uploadRequest(serverTaskIds)
+            } ?: return
+            val response = auth.authorized { token ->
+                if (!actionMutex.withLock { acceptsCompletions(generation) }) return@authorized null
+                api.taskPlans(token, incarnation, sent)
+            } ?: return
+            actionMutex.withLock {
+                if (!acceptsCompletions(generation) || taskPlans.incarnation != incarnation) return@withLock
+                val hasMore = taskPlans.receiveSync(
+                    sent = sent,
+                    response = response,
+                    activeTaskIds = tasks.map { it.id }.toSet(),
+                    serverTaskIds = serverTaskIds,
+                    today = currentLocalDay(),
+                    tasks = tasks,
+                    completedTaskIds = taskCompletions.journal.completed,
+                    nowMs = currentTimeMillis(),
+                )
+                planSyncError = false
+                publish()
+                if (hasMore) requestSync(force = true)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            // expected-silent: network or server rejection surfaces in Settings and Today via planSyncError.
+            actionMutex.withLock {
+                if (!acceptsCompletions(generation)) return@withLock
+                planSupported = error !is ApiException || error.statusCode != 404
+                planSyncError = planSupported
+                publish()
+            }
         }
     }
 
@@ -4472,12 +4829,14 @@ class TimerRepository(
         )
         alarmCoordinator.reconcileCompletionAlert(projection.timer)
         alarmCoordinator.reconcileEndAnnouncement(projection.timer)
+        alarmCoordinator.reconcileFlowZeroAnnouncement(projection.timer)
         tasks = result.tasks
         selectedTaskId = result.selectedTaskId
         settings = settings.withDurations(result.durationsMs).copy(
             autoStartBreaks = result.autoStartBreaks,
         )
         knownTasks = (knownTasks.values + canonicalTasks + result.tasks).associateBy(FocusTask::id)
+        refreshDayPlanListsLocked()
     }
 
     private fun awaitingDurableLocalCompletion(): Boolean {
@@ -4598,6 +4957,11 @@ class TimerRepository(
             ),
         )
         installResolvedBootstrap(event.application, event.response, event.clockSample, request.strategy)
+        openTaskPlans(
+            adoptLocal = request.strategy != BootstrapStrategy.KeepRemote,
+            reset = request.strategy == BootstrapStrategy.KeepRemote,
+        )
+        publish()
     }
 
     private fun installResolvedBootstrap(
@@ -5314,8 +5678,18 @@ class TimerRepository(
         accountPublication.publish(::publishSnapshot)
     }
 
+    private fun uploadablePendingTaskPlans(): List<TaskPlanRecord> {
+        if ((!planSupported && taskPlans.incarnation == null) || taskScope.isEmpty()) return emptyList()
+        if (taskPlans.pending.isEmpty()) return emptyList()
+        val liveIds = buildSet(tasks.size + canonicalTasks.size) {
+            tasks.forEach { add(it.id) }
+            canonicalTasks.forEach { add(it.id) }
+        }
+        return taskPlans.pending.values.filter { it.taskId in liveIds }
+    }
+
     private fun publishedPendingCounts(accountQuarantined: Boolean): List<Int> {
-        if (accountQuarantined) return List(6) { 0 }
+        if (accountQuarantined) return List(7) { 0 }
         return listOf(
             pending.size,
             pendingTaskOperations.size,
@@ -5323,6 +5697,7 @@ class TimerRepository(
             pendingAutoStartOperations.size,
             pendingSelectedTaskOperations.size,
             if (completionSupported && taskScope.isNotEmpty()) tasks.count { it.id in taskCompletions.journal.waiting } else 0,
+            uploadablePendingTaskPlans().size,
         )
     }
 
@@ -5332,6 +5707,7 @@ class TimerRepository(
         pendingDurationOperations.minOfOrNull { it.hlcWallMs },
         pendingAutoStartOperations.minOfOrNull { it.hlcWallMs },
         pendingSelectedTaskOperations.minOfOrNull { it.hlcWallMs },
+        uploadablePendingTaskPlans().minOfOrNull { it.updatedAtMs },
     ).minOrNull()
 
     private fun publishSnapshot(accountQuarantined: Boolean) {
@@ -5366,7 +5742,30 @@ class TimerRepository(
             deviceId = if (::local.isInitialized && !accountQuarantined) local.deviceId else "",
             network = if (accountQuarantined) IrohNetworkState() else networkState,
             skipDestinationPhase = if (accountQuarantined) null else skipDestinationPhase(),
+            nextBreakDurationMs = if (accountQuarantined) null else nextBreakDurationMs(),
+            todayPlan = if (accountQuarantined || taskScope.isEmpty()) emptyList() else taskPlans.todayList,
+            laterPlan = if (accountQuarantined || taskScope.isEmpty()) emptyList() else taskPlans.laterList,
+            planSyncError = planSyncError && !accountQuarantined,
         ))
+    }
+
+    private fun nextBreakDurationMs(): Long? {
+        if (!initialized.isCompleted || !::local.isInitialized || mutationFailure != null) return null
+        val phase = settings.selectedPhase
+        if (phase != TimerPhase.ShortBreak && phase != TimerPhase.LongBreak) return null
+        val durations = settings.effectiveDurationsMs()
+        val memo = breakLengthMemo
+        if (memo != null && memo.matches(phase, durations, projection.history)) return memo.durationMs
+        val computed = try {
+            coreBreakLength.durationMs(phase, durations, projection.history)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            CrashReporter.report(error)
+            null
+        }
+        breakLengthMemo = BreakLengthMemo(phase, durations, projection.history, computed)
+        return computed
     }
 
     // Idle skip and the running focus preview share a destination. Core owns it
@@ -5411,6 +5810,7 @@ class TimerRepository(
         const val CompletionAlertPreferences = "completion-alert"
         const val CompletionAlertTimerId = "timer-id"
         const val EndAnnouncementTimerId = "end-announced-timer-id"
+        const val FlowZeroAnnouncementTimerId = "flow-zero-announced-timer-id"
         const val MaxBootstrapOperations = 4096
         const val MaxTimerDurationMs = 14_400_000L
         const val AccountDeletionPrepared = "prepared"
@@ -5455,6 +5855,18 @@ class TimerRepository(
             File("/proc/sys/kernel/random/boot_id").readText().trim().ifBlank { null }
         }.getOrNull()
     }
+}
+
+private data class BreakLengthMemo(
+    val breakPhase: String,
+    val durationsMs: DurationsMs,
+    val history: List<HistoryItem>,
+    val durationMs: Long?,
+) {
+    fun matches(breakPhase: String, durationsMs: DurationsMs, history: List<HistoryItem>): Boolean =
+        this.breakPhase == breakPhase &&
+            this.durationsMs == durationsMs &&
+            (this.history === history || this.history == history)
 }
 
 private data class SkipDestinationMemo(

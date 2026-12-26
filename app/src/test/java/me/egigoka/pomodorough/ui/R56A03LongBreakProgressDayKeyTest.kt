@@ -216,7 +216,7 @@ class R56A03LongBreakProgressDayKeyTest {
         compose.setContent {
             context = LocalContext.current
             PomodoroughTheme(darkTheme = false) {
-                PortraitTimerScreen(state, mutationsEnabled = true, actions = noOpTimerContentActions())
+                TimerHero(rememberTimerHeroState(state, mutationsEnabled = true), noOpTimerContentActions().hero)
             }
         }
         compose.onNodeWithContentDescription("Pomodoro progress: 2 of 4 today").assertIsDisplayed()

@@ -118,7 +118,9 @@ class PomodoroughWidget internal constructor(
 /** Start, pause, or resume from the widget button; the core decides which command applies. */
 class ToggleTimerAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        PomodoroughWidget.timerRepository(context).toggleTimer()
+        PomodoroughWidget.timerRepository(context).toggleTimer(
+            openEndedFocus = me.egigoka.pomodorough.ui.TimerPreferences.isFlowModeEnabled(context),
+        )
         PomodoroughWidget().update(context, glanceId)
     }
 }
@@ -343,12 +345,17 @@ private fun WidgetToggle(label: String, layout: WidgetLayout, timing: TimerSurfa
  */
 internal fun widgetButtonAction(timing: TimerSurfaceTiming): Action = when (timing) {
     is TimerSurfaceTiming.PlannedEndPassed -> actionStartActivity<MainActivity>()
-    is TimerSurfaceTiming.Running, is TimerSurfaceTiming.Paused, TimerSurfaceTiming.Idle ->
-        actionRunCallback<ToggleTimerAction>()
+    is TimerSurfaceTiming.Running,
+    is TimerSurfaceTiming.Flowing,
+    is TimerSurfaceTiming.Paused,
+    is TimerSurfaceTiming.PausedFlow,
+    TimerSurfaceTiming.Idle,
+    -> actionRunCallback<ToggleTimerAction>()
 }
 
 private fun toggleIcon(timing: TimerSurfaceTiming): Int = when (timing) {
-    is TimerSurfaceTiming.Running -> android.R.drawable.ic_media_pause
+    is TimerSurfaceTiming.Running, is TimerSurfaceTiming.Flowing -> android.R.drawable.ic_media_pause
     is TimerSurfaceTiming.PlannedEndPassed -> android.R.drawable.ic_menu_view
-    is TimerSurfaceTiming.Paused, TimerSurfaceTiming.Idle -> android.R.drawable.ic_media_play
+    is TimerSurfaceTiming.Paused, is TimerSurfaceTiming.PausedFlow, TimerSurfaceTiming.Idle ->
+        android.R.drawable.ic_media_play
 }

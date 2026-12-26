@@ -31,9 +31,11 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
@@ -102,10 +104,10 @@ class P24SignedOutNetworkNavigationTest {
     private fun assertSignedOutCreateRoom(fontScale: Float) {
         openSignedOutNetwork(fontScale)
         val roomName = "Independent focus room"
-        composeRule.onNodeWithContentDescription(label(R.string.room_name_optional))
-            .performScrollTo().assertIsDisplayed().performTextInput(roomName)
+        scrollSettingsTo(hasContentDescription(label(R.string.room_name_optional)))
+            .assertIsDisplayed().performTextInput(roomName)
         closeIme()
-        action(R.string.create_iroh_room).performScrollTo()
+        scrollSettingsTo(actionMatcher(R.string.create_iroh_room))
             .assertIsDisplayed().assertIsEnabled().performClick()
         assertSignedOutAccountRestrictions()
         composeRule.runOnIdle {
@@ -118,16 +120,16 @@ class P24SignedOutNetworkNavigationTest {
 
     private fun assertSignedOutJoinRoom(fontScale: Float) {
         openSignedOutNetwork(fontScale)
-        action(R.string.join_room).performScrollTo().assertIsNotEnabled().performClick()
-        val inviteField = composeRule.onNodeWithContentDescription(label(R.string.room_invite))
-        inviteField.performScrollTo().assertIsDisplayed().performTextInput("   ")
+        scrollSettingsTo(actionMatcher(R.string.join_room)).assertIsNotEnabled().performClick()
+        val inviteMatcher = hasContentDescription(label(R.string.room_invite))
+        scrollSettingsTo(inviteMatcher).assertIsDisplayed().performTextInput("   ")
         closeIme()
-        action(R.string.join_room).performScrollTo().assertIsNotEnabled().performClick()
+        scrollSettingsTo(actionMatcher(R.string.join_room)).assertIsNotEnabled().performClick()
         composeRule.runOnIdle { assertEquals(emptyList<String>(), joinedInvites) }
         val invite = "pomodorough1:p24-signed-out-callback-witness"
-        inviteField.performScrollTo().performTextReplacement(invite)
+        scrollSettingsTo(inviteMatcher).performTextReplacement(invite)
         closeIme()
-        action(R.string.join_room).performScrollTo()
+        scrollSettingsTo(actionMatcher(R.string.join_room))
             .assertIsDisplayed().assertIsEnabled().performClick()
         assertSignedOutAccountRestrictions()
         composeRule.runOnIdle {
@@ -141,31 +143,15 @@ class P24SignedOutNetworkNavigationTest {
     private fun assertTabsAndAccountRestrictions(fontScale: Float) {
         openSignedOutNetwork(fontScale)
         composeRule.runOnIdle { state = state.copy(pendingCount = 2) }
-        navigation(MainTab.Network).assertIsSelected()
-        val joinBounds = action(R.string.join_room).performScrollTo()
-            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        listOf(MainTab.Timer, MainTab.Tasks, MainTab.Pattern, MainTab.Arrivals).forEach { tab ->
-            navigation(tab).performClick().assertIsSelected()
-            navigation(MainTab.Network).assertIsNotSelected().performClick().assertIsSelected()
-            navigation(tab).assertIsNotSelected()
-            assertEquals(joinBounds, action(R.string.join_room).assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
-        }
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        composeRule.onNodeWithTag(SettingsScreenTag).performScrollToIndex(0)
         assertSignedOutAccountRestrictions()
         composeRule.runOnIdle { state = state.copy(authStatus = AuthStatus.SignedIn) }
-        action(R.string.account).performClick()
-        action(R.string.open_network_routes).performScrollTo().performClick()
-        navigation(MainTab.Network).assertIsSelected()
-        action(R.string.account).performClick()
-        action(R.string.sign_out).performScrollTo().assertIsEnabled()
-        action(R.string.delete_account).performScrollTo().assertIsEnabled()
+        scrollSettingsTo(actionMatcher(R.string.sign_out)).assertIsEnabled()
+        scrollSettingsTo(actionMatcher(R.string.delete_account)).assertIsEnabled()
         composeRule.runOnIdle { state = state.copy(authStatus = AuthStatus.SignedOut) }
-        navigation(MainTab.Network).assertIsSelected()
         assertSignedOutAccountRestrictions()
-        // The Cloud route also offers sign-in. Exercise the persistent header here.
-        val headerSignIn = hasText(label(R.string.sign_in)) and hasClickAction() and
-            hasText(label(R.string.cloud)).not()
-        composeRule.onNode(headerSignIn).assertIsDisplayed().performClick()
+        val accountSignIn = actionMatcher(R.string.sign_in) and !hasText(label(R.string.cloud))
+        scrollSettingsTo(accountSignIn).assertIsDisplayed().performClick()
         composeRule.runOnIdle {
             assertEquals(1, signInCalls)
             assertEquals(emptyList<String>(), accountCalls)
@@ -174,10 +160,6 @@ class P24SignedOutNetworkNavigationTest {
         }
     }
 
-    // Text input opens the IME, and its inset can land after the last Compose sync. The test host pans
-    // its window for the IME, so a node scrolled into view before the inset can leave the visible area
-    // (R54-A21). Close the IME and wait for its inset to clear so the next scroll sees settled layout.
-    // An emulator without a soft keyboard never shows the IME, so that first wait may time out.
     private fun closeIme() {
         composeRule.waitForIdle()
         runCatching { composeRule.waitUntil(timeoutMillis = 300) { imeVisible() } }
@@ -193,39 +175,30 @@ class P24SignedOutNetworkNavigationTest {
 
     private fun openSignedOutNetwork(fontScale: Float) {
         setScreen(fontScale)
-        navigation(MainTab.Timer).assertIsSelected()
-        MainTab.entries.forEach { tab ->
-            val visibleLabel = hasText(label(tab.labelRes))
-            navigation(tab).assert(visibleLabel)
-        }
         assertSignedOutAccountRestrictions()
-        navigation(MainTab.Network).assertIsNotSelected().performClick().assertIsSelected()
-        navigation(MainTab.Timer).assertIsNotSelected()
-        composeRule.onNode(hasText(label(R.string.choose_where_time_travels))).assertIsDisplayed()
+        composeRule.onNodeWithTag(SettingsButtonTag).performClick()
+        scrollSettingsTo(hasText(label(R.string.choose_where_time_travels))).assertIsDisplayed()
+    }
+
+    private fun scrollSettingsTo(matcher: SemanticsMatcher): SemanticsNodeInteraction {
+        composeRule.onNodeWithTag(SettingsScreenTag).performScrollToNode(matcher)
+        return composeRule.onNode(matcher)
     }
 
     private fun assertSignedOutAccountRestrictions() {
         listOf(
-            R.string.account, R.string.account_sync, R.string.sign_out,
-            R.string.delete_account, R.string.reset_local_account, R.string.open_network_routes,
+            R.string.sign_out,
+            R.string.delete_account,
+            R.string.reset_local_account,
+            R.string.open_network_routes,
         ).forEach { labelRes ->
             composeRule.onNode(hasText(label(labelRes)) or hasContentDescription(label(labelRes)))
                 .assertDoesNotExist()
         }
     }
 
-    private fun navigation(tab: MainTab): SemanticsNodeInteraction {
-        val accessibleName = hasText(label(tab.labelRes)) or hasContentDescription(label(tab.labelRes))
-        val matcher = accessibleName and hasClickAction() and
-            SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
-        composeRule.onAllNodes(matcher).assertCountEquals(1)
-        return composeRule.onNode(matcher).assertIsDisplayed().assertIsEnabled()
-            .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
-    }
-
-    private fun action(labelRes: Int): SemanticsNodeInteraction = composeRule.onNode(
-        (hasText(label(labelRes)) or hasContentDescription(label(labelRes))) and hasClickAction(),
-    )
+    private fun actionMatcher(labelRes: Int): SemanticsMatcher =
+        (hasText(label(labelRes)) or hasContentDescription(label(labelRes))) and hasClickAction()
 
     private fun label(labelRes: Int): String =
         InstrumentationRegistry.getInstrumentation().targetContext.getString(labelRes)

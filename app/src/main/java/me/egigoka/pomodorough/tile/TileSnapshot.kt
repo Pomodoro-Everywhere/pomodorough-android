@@ -14,7 +14,9 @@ internal sealed interface TileLabel {
 /** AND-33: a paused tile keeps the time left, as the widget does. */
 internal sealed interface TileSubtitle {
     data class TimeLeft(val remainingMs: Long) : TileSubtitle
+    data class Flowing(val overtimeMs: Long) : TileSubtitle
     data class Paused(val remainingMs: Long) : TileSubtitle
+    data class PausedFlow(val overtimeMs: Long) : TileSubtitle
     data object Ready : TileSubtitle
 }
 
@@ -32,11 +34,18 @@ internal data class TileSnapshot(
                     label = label,
                     subtitle = TileSubtitle.TimeLeft((timing.endsAtMs - nowMs).coerceAtLeast(0)),
                 )
+                is TimerSurfaceTiming.Flowing -> TileSnapshot(
+                    activation = TileActivation.Active,
+                    label = label,
+                    subtitle = TileSubtitle.Flowing(timing.overtimeMs),
+                )
                 // The tile keeps its zero countdown; the Core completes the timer.
                 is TimerSurfaceTiming.PlannedEndPassed ->
                     TileSnapshot(TileActivation.Active, label, TileSubtitle.TimeLeft(0))
                 is TimerSurfaceTiming.Paused ->
                     TileSnapshot(TileActivation.Inactive, label, TileSubtitle.Paused(timing.remainingMs))
+                is TimerSurfaceTiming.PausedFlow ->
+                    TileSnapshot(TileActivation.Inactive, label, TileSubtitle.PausedFlow(timing.overtimeMs))
                 TimerSurfaceTiming.Idle -> TileSnapshot(TileActivation.Inactive, TileLabel.AppName, TileSubtitle.Ready)
             }
         }

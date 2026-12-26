@@ -33,8 +33,13 @@ internal class DialSkyTransition(
     val settingSun: Boolean,
 ) {
     val longBreak get() = night?.phase == TimerPhase.LongBreak
+    val dusk get() = night?.phase == FlowDuskPhase
     val dayTheme: DialTheme get() = DialSpec.focus
-    val nightTheme: DialTheme get() = if (longBreak) DialSpec.longBreak else DialSpec.shortBreak
+    val nightTheme: DialTheme get() = when {
+        dusk -> DialSpec.dusk
+        longBreak -> DialSpec.longBreak
+        else -> DialSpec.shortBreak
+    }
 }
 
 internal data class SkyLight(val center: Offset, val opacity: Float)

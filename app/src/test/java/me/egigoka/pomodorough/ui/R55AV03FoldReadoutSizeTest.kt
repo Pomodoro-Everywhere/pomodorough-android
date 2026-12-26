@@ -204,7 +204,7 @@ class R55AV03FoldReadoutSizeTest {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val bounds = hinge.bounds(constraints.maxWidth, constraints.maxHeight)
             val fold = FoldWindowState(FoldPosture.HalfOpen, hinge.orientation, bounds)
-            HalfOpenTimerScreen(appState(case), true, NoActions, fold, MainTab.Timer, {})
+            HalfOpenTimerScreen(appState(case), true, NoActions, fold)
         }
     }
 

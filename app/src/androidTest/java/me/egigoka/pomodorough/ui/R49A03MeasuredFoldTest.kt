@@ -56,10 +56,14 @@ class R49A03MeasuredFoldTest(
     @Test
     fun originalPhysicalHingeExcludesMeasuredPanesAndControlsAfterInsetsMove() {
         showFold()
-        assertPhysicalPanes()
+        val initialContent = assertPhysicalPanes()
         composeRule.runOnIdle { shifted = true }
         composeRule.waitForIdle()
-        assertPhysicalPanes()
+        val shiftedContent = assertPhysicalPanes()
+        assertTrue(
+            "inset move must shift measured content bounds ($initialContent -> $shiftedContent)",
+            shiftedContent != initialContent,
+        )
         composeRule.onNodeWithText("Start focus").assertIsDisplayed().performTouchInput { click() }
         composeRule.runOnIdle { assertEquals(1, toggles) }
     }
@@ -81,7 +85,6 @@ class R49A03MeasuredFoldTest(
                                 HalfOpenTimerScreen(
                                     AppState(ready = true, authStatus = AuthStatus.SignedOut), true, actions(),
                                     FoldWindowState(FoldPosture.HalfOpen, orientation, originalHinge),
-                                    MainTab.Timer, {},
                                 )
                             }
                         }
@@ -104,18 +107,17 @@ class R49A03MeasuredFoldTest(
         }
     }
 
-    private fun assertPhysicalPanes() {
+    private fun assertPhysicalPanes(): Rect {
         val original = requireNotNull(originalHinge)
+        val window = requireNotNull(windowBounds)
         val content = windowBounds("timer_fold_content")
         val readout = windowBounds("timer_fold_readout")
         val controls = windowBounds("timer_fold_controls")
-        val navigation = windowBounds("timer_fold_navigation")
         composeRule.onAllNodesWithTag("timer_fold_readout").assertCountEquals(1)
         composeRule.onAllNodesWithTag("timer_fold_controls").assertCountEquals(1)
-        assertTrue("content origin must include asymmetric insets", content.left > 0 && content.top > 0)
-        assertEquals("bottom navigation is excluded from content", navigation.top, content.bottom, 0f)
-        assertTrue("bottom navigation has measured height", navigation.height > 0)
-        assertTrue("bottom inset differs from top inset", requireNotNull(windowBounds).bottom - navigation.bottom > 0)
+        assertTrue("content origin must include asymmetric insets", content.left > window.left && content.top > window.top)
+        assertTrue("right inset must remain asymmetric", window.right - content.right > 0f)
+        assertTrue("bottom inset must remain positive", window.bottom - content.bottom > 0f)
         assertPaneEdges(content, readout, controls, original)
         val controlNodes = composeRule.onAllNodes(
             hasClickAction() and hasAnyAncestor(hasTestTag("timer_fold_controls")), useUnmergedTree = true,
@@ -128,6 +130,7 @@ class R49A03MeasuredFoldTest(
             assertFalse("control $bounds crosses original $original", crossesOriginal(bounds, original))
             assertEquals(direction, node.layoutInfo.layoutDirection)
         }
+        return content
     }
 
     private fun assertPaneEdges(content: Rect, readout: Rect, controls: Rect, original: HingeBoundsPx) {

@@ -170,7 +170,6 @@ class R43A06HingeGeometryTest {
         val scaffold = productionText("me/egigoka/pomodorough/ui/TimerScreenScaffold.kt")
         val foldSection = scaffold.substringAfter("internal fun HalfOpenTimerScreen")
             .substringBefore("private fun FoldPhysicalPanes")
-        assertTrue(foldSection.contains("MainNavigationBar("))
         assertTrue(foldSection.contains("systemBarsPadding()"))
         assertTrue(foldSection.contains(".padding(padding)"))
         assertTrue(foldSection.contains("positionInWindow()"))

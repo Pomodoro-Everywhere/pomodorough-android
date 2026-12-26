@@ -56,8 +56,8 @@ env:
   # component of SDK/emulator cache keys; bump it when GitHub refreshes the
   # ubuntu-24.04 image so stale SDK/system-image bytes cannot be reused.
   ANDROID_CACHE_REVISION: "1"
-  CORE_COMMIT: "756b476ee02d0514c36ccdd9a891f036467b88b8"
-  CORE_SHA256: "4335c5002e2371e6ce7ccd459dc64382240a95157cf69a08fbe7bf9aa55cdf2a"
+  CORE_COMMIT: "b9bef793c3828012b4b8a6483278f8d1dc64d53f"
+  CORE_SHA256: "45f27ee0f7aa2a150f933528a078e463a1ded707efc66329871d99b14ea7df65"
   TZ: Etc/UTC
 
 jobs:
@@ -965,7 +965,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
 
-          expected_total = 466
+          expected_total = 446
           expected_shards = set(range(4))
           root = Path("connected-shards")
           for api in ("35", "36"):

@@ -12,24 +12,28 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.accessibility.disableAccessibilityChecks
 import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.tryPerformAccessibilityChecks
@@ -72,9 +76,7 @@ class PomodoroughRtlAccessibilityTest {
 
         assertTimerNameAndValue(context)
         navigatePrimaryRoutes(context)
-        assertAccountValues(context)
-        openNetworkRoutes(context)
-        composeRule.onNodeWithText(context.getString(R.string.choose_where_time_travels)).assertIsDisplayed()
+        assertAccountAndSyncValues(context)
         assertPlatformAccessibility()
     }
 
@@ -89,6 +91,7 @@ class PomodoroughRtlAccessibilityTest {
             onDeleteAccount = { deletedConfirmation = it },
         )
 
+        openSettings(context)
         assertLogoutDialog(context)
         composeRule.runOnIdle { assertEquals(0, logoutCalls) }
         assertDeleteDialog(context)
@@ -103,8 +106,7 @@ class PomodoroughRtlAccessibilityTest {
         composeRule.setContent {
             ScreenUnderTest(state, {}, {}, onLeaveIrohRoom = { leaveCalls += 1 })
         }
-        openAccount(context)
-        openNetworkRoutes(context)
+        openSettings(context)
 
         assertEveryIrohState(context) { status ->
             state = state.copy(network = state.network.copy(status = status))
@@ -209,130 +211,118 @@ class PomodoroughRtlAccessibilityTest {
     }
 
     private fun navigatePrimaryRoutes(context: Context) {
-        listOf(
-            R.string.timer to R.string.resume,
-            R.string.tasks to R.string.task_board_2,
-            R.string.pattern to R.string.service_pattern,
-            R.string.arrivals to R.string.recent_arrivals,
-        ).forEach { (navigationLabel, routeHeading) ->
-            val label = context.getString(navigationLabel)
-            val navigationNode = composeRule.onNode(hasText(label) or hasContentDescription(label))
-            navigationNode.assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
-            navigationNode.assertIsSelected()
-            composeRule.onNodeWithText(context.getString(routeHeading)).assertIsDisplayed()
-            assertPlatformAccessibility()
-        }
-    }
+        val mountainsStrip = composeRule.onNodeWithContentDescription(context.getString(R.string.open_mountains))
+        mountainsStrip.assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+        composeRule.onNodeWithText(context.getString(R.string.mountains)).assertIsDisplayed()
+        assertPlatformAccessibility()
+        val backFromMountains = composeRule.onNodeWithContentDescription(context.getString(R.string.navigate_back))
+        backFromMountains.assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+        composeRule.onNodeWithText(context.getString(R.string.resume)).assertIsDisplayed()
 
-    private fun assertAccountValues(context: Context) {
-        openAccount(context)
-        composeRule.onNodeWithText(context.getString(R.string.account_sync)).assertIsDisplayed()
-        composeRule.onNodeWithText(
-            context.getString(R.string.cloud_sync_value, context.getString(R.string.checking_sync)),
-        ).assertIsDisplayed()
-        composeRule.onNodeWithText(
-            context.getString(R.string.peer_route_value, context.getString(R.string.route_stopped)),
-        ).assertIsDisplayed()
-        assertActionTarget(context.getString(R.string.done))
+        openSettings(context)
+        composeRule.onNodeWithText(context.getString(R.string.settings)).assertIsDisplayed()
+        scrollSettingsTo(hasText(context.getString(R.string.service_pattern))).assertIsDisplayed()
         assertPlatformAccessibility()
     }
 
+    private fun assertAccountAndSyncValues(context: Context) {
+        scrollSettingsTo(hasText(context.getString(R.string.account_sync))).assertIsDisplayed()
+        assertPlatformAccessibility()
+        scrollSettingsTo(hasText(context.getString(R.string.choose_where_time_travels))).assertIsDisplayed()
+    }
+
     private fun assertLogoutDialog(context: Context) {
-        openAccount(context)
-        composeRule.onNodeWithText(context.getString(R.string.sign_out)).performScrollTo().performClick()
+        scrollSettingsAction(context.getString(R.string.sign_out)).performClick()
         composeRule.onNodeWithText(context.getString(R.string.sign_out_of_pomodorough)).assertIsDisplayed()
-        assertActionTarget(context.getString(R.string.sign_out))
-        val staySignedIn = assertActionTarget(context.getString(R.string.stay_signed_in))
+        assertDialogActionTarget(context.getString(R.string.sign_out))
+        val staySignedIn = assertDialogActionTarget(context.getString(R.string.stay_signed_in))
         assertPlatformAccessibility()
         staySignedIn.performClick()
         composeRule.onNodeWithText(context.getString(R.string.sign_out_of_pomodorough)).assertDoesNotExist()
     }
 
     private fun assertDeleteDialog(context: Context) {
-        openAccount(context)
-        composeRule.onNodeWithText(context.getString(R.string.delete_account)).performScrollTo().performClick()
+        scrollSettingsAction(context.getString(R.string.delete_account)).performClick()
         composeRule.onNodeWithText(context.getString(R.string.permanently_delete_account)).assertIsDisplayed()
-        assertActionTarget(context.getString(R.string.delete_forever)).assertIsNotEnabled()
-        assertActionTarget(context.getString(R.string.cancel))
+        assertDialogActionTarget(context.getString(R.string.delete_forever)).assertIsNotEnabled()
+        assertDialogActionTarget(context.getString(R.string.cancel))
         assertPlatformAccessibility()
         composeRule.onNodeWithText(context.getString(R.string.confirmation))
-            .performClick().assertIsFocused().performTextInput("DELETE")
-        assertActionTarget(context.getString(R.string.delete_forever)).performClick()
+            .performScrollTo().performClick().assertIsFocused().performTextInput("DELETE")
+        assertDialogActionTarget(context.getString(R.string.delete_forever)).performClick()
         composeRule.onNodeWithText(context.getString(R.string.permanently_delete_account)).assertDoesNotExist()
     }
 
     private fun assertEveryIrohState(context: Context, setStatus: (IrohConnectionStatus) -> Unit) {
         irohLabels().forEach { (status, resources) ->
             composeRule.runOnIdle { setStatus(status) }
+            scrollSettingsTo(hasText(context.getString(resources.second))).assertIsDisplayed()
             assertTrue(
                 composeRule.onAllNodesWithText(context.getString(resources.first))
                     .fetchSemanticsNodes().isNotEmpty(),
             )
-            composeRule.onNodeWithText(context.getString(resources.second))
-                .performScrollTo()
-                .assertIsDisplayed()
             assertPlatformAccessibility()
         }
     }
 
     private fun assertIrohActionTargets(context: Context) {
         listOf(R.string.sync_now, R.string.leave_room, R.string.share, R.string.refresh)
-            .forEach { label -> assertActionTarget(context.getString(label), scroll = true) }
+            .forEach { label -> scrollSettingsAction(context.getString(label)) }
     }
 
     private fun assertLeaveRoomDialog(context: Context, leaveCalls: () -> Int) {
-        assertActionTarget(context.getString(R.string.leave_room), scroll = true).performClick()
+        scrollSettingsAction(context.getString(R.string.leave_room)).performClick()
         composeRule.onNodeWithText(context.getString(R.string.leave_iroh_room)).assertIsDisplayed()
-        assertActionTarget(context.getString(R.string.stay_in_room)).performClick()
+        assertDialogActionTarget(context.getString(R.string.stay_in_room)).performClick()
         composeRule.runOnIdle { assertEquals(0, leaveCalls()) }
         composeRule.onNodeWithText(context.getString(R.string.leave_iroh_room)).assertDoesNotExist()
-        assertActionTarget(context.getString(R.string.leave_room), scroll = true).performClick()
+        scrollSettingsAction(context.getString(R.string.leave_room)).performClick()
         assertPlatformAccessibility()
-        assertActionTarget(context.getString(R.string.leave_and_restore)).performClick()
+        assertDialogActionTarget(context.getString(R.string.leave_and_restore)).performClick()
         composeRule.runOnIdle { assertEquals(1, leaveCalls()) }
     }
 
     private fun assertAccountSwitchDialog(context: Context) {
         composeRule.onNodeWithText(context.getString(R.string.different_account_detected)).assertIsDisplayed()
-        assertActionTarget(context.getString(R.string.switch_and_remove_local_data))
-        assertActionTarget(context.getString(R.string.keep_local_data))
+        assertDialogActionTarget(context.getString(R.string.switch_and_remove_local_data))
+        assertDialogActionTarget(context.getString(R.string.keep_local_data))
         assertPlatformAccessibility()
-        assertActionTarget(context.getString(R.string.keep_local_data)).performClick()
+        assertDialogActionTarget(context.getString(R.string.keep_local_data)).performClick()
         composeRule.onNodeWithText(context.getString(R.string.different_account_detected)).assertDoesNotExist()
     }
 
     private fun assertLocalResetDialog(context: Context, resetCalls: () -> Int) {
-        assertActionTarget(context.getString(R.string.reset_local_account)).performClick()
+        openSettings(context)
+        scrollSettingsAction(context.getString(R.string.reset_local_account)).performClick()
         composeRule.onNodeWithText(context.getString(R.string.reset_local_account_title)).assertIsDisplayed()
-        assertActionTarget(context.getString(R.string.cancel)).performClick()
+        assertDialogActionTarget(context.getString(R.string.cancel)).performClick()
         composeRule.runOnIdle { assertEquals(0, resetCalls()) }
         composeRule.onNodeWithText(context.getString(R.string.reset_local_account_title)).assertDoesNotExist()
-        assertActionTarget(context.getString(R.string.reset_local_account)).performClick()
+        scrollSettingsAction(context.getString(R.string.reset_local_account)).performClick()
         assertPlatformAccessibility()
-        assertActionTarget(context.getString(R.string.reset_and_sign_out)).performClick()
+        assertDialogActionTarget(context.getString(R.string.reset_and_sign_out)).performClick()
         composeRule.runOnIdle { assertEquals(1, resetCalls()) }
     }
 
     private fun assertOfflineRoute(context: Context) {
-        openAccount(context)
-        openNetworkRoutes(context)
-        val offline = composeRule.onNode(
-            hasText(context.getString(R.string.on_device)) and hasClickAction(),
-        ).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        openSettings(context)
+        val offlineMatcher = hasText(context.getString(R.string.on_device)) and hasClickAction()
+        val offline = scrollSettingsTo(offlineMatcher)
+            .assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         assertEquals(
             context.getString(R.string.selected),
             offline.fetchSemanticsNode().config[SemanticsProperties.StateDescription],
         )
         composeRule.onNodeWithText(context.getString(R.string.sync_now)).assertDoesNotExist()
         composeRule.onNodeWithText(context.getString(R.string.leave_room)).assertDoesNotExist()
-        composeRule.onNodeWithText(context.getString(R.string.iroh_room)).assertIsNotEnabled()
+        scrollSettingsTo(hasText(context.getString(R.string.iroh_room))).assertIsNotEnabled()
         assertPlatformAccessibility()
     }
 
     private fun assertConflictCanBeDismissed(context: Context) {
         val title = context.getString(R.string.changes_resolved_on_another_device)
-        composeRule.onNodeWithText(title).assertIsDisplayed()
-        val dismiss = assertActionTarget(context.getString(R.string.dismiss), scroll = true)
+        scrollSettingsTo(hasText(title)).assertIsDisplayed()
+        val dismiss = scrollSettingsAction(context.getString(R.string.dismiss))
         assertPlatformAccessibility()
         dismiss.performClick()
         composeRule.onNodeWithText(title).assertDoesNotExist()
@@ -340,7 +330,7 @@ class PomodoroughRtlAccessibilityTest {
 
     private fun assertNoticeCanBeDismissed(context: Context) {
         val description = context.getString(R.string.heads_up_message, "RTL notice witness")
-        val notice = composeRule.onNodeWithContentDescription(description)
+        val notice = scrollSettingsTo(hasContentDescription(description))
             .assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         assertPlatformAccessibility()
         notice.performSemanticsAction(SemanticsActions.OnClick)
@@ -350,14 +340,14 @@ class PomodoroughRtlAccessibilityTest {
     private fun assertHistoryChoice(context: Context) {
         composeRule.onNodeWithText(context.getString(R.string.choose_synchronized_state)).assertIsDisplayed()
         listOf(R.string.keep_local, R.string.keep_remote, R.string.keep_both).forEach { label ->
-            assertActionTarget(context.getString(label))
+            assertDialogActionTarget(context.getString(label))
         }
         assertPlatformAccessibility()
-        assertActionTarget(context.getString(R.string.keep_both)).performClick()
+        assertDialogActionTarget(context.getString(R.string.keep_both)).performClick()
         val cancel = composeRule.onNodeWithContentDescription(context.getString(R.string.cancel_history_choice))
         cancel.assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).assertIsDisplayed()
         assertPlatformAccessibility()
-        assertActionTarget(
+        assertDialogActionTarget(
             context.getString(R.string.confirm_merge),
         ).performClick()
         composeRule.onNodeWithText(context.getString(R.string.choose_synchronized_state)).assertDoesNotExist()
@@ -368,20 +358,33 @@ class PomodoroughRtlAccessibilityTest {
             if (scroll) node.performScrollTo() else node
         }.assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
 
+    private fun assertDialogActionTarget(label: String) =
+        composeRule.onNode(hasText(label) and hasClickAction() and hasAnyAncestor(isDialog()))
+            .assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+
+    private fun scrollSettingsTo(matcher: SemanticsMatcher) =
+        composeRule.onNodeWithTag(SettingsScreenTag).performScrollToNode(matcher).let {
+            composeRule.onNode(matcher)
+        }
+
+    private fun scrollSettingsAction(label: String) =
+        scrollSettingsTo(hasText(label) and hasClickAction())
+            .assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+
     private fun assertRoomFieldsRemainLabeledAndEditable(context: Context) {
         listOf(
             R.string.room_name_optional to "Accessible room",
             R.string.room_invite to "pomodorough1:editable-invite-witness",
         ).forEach { (label, value) ->
-            val field = composeRule.onNodeWithContentDescription(context.getString(label))
-                .performScrollTo().assertIsDisplayed()
+            val matcher = hasContentDescription(context.getString(label))
+            val field = scrollSettingsTo(matcher).assertIsDisplayed()
             field.performTextInput(value)
             val semantics = field.fetchSemanticsNode().config
             assertEquals(value, semantics[SemanticsProperties.EditableText].text)
             assertTrue(semantics.contains(SemanticsActions.SetText))
             // Dismiss the IME before inspecting the platform tree so adjustPan does not clip lower cards.
             Espresso.closeSoftKeyboard()
-            field.performScrollTo().assertIsDisplayed()
+            scrollSettingsTo(matcher).assertIsDisplayed()
             assertPlatformAccessibility()
             assertAccessibleEditableValue(composeRule, context.getString(label), value)
         }
@@ -407,13 +410,9 @@ class PomodoroughRtlAccessibilityTest {
         }
     }
 
-    private fun openAccount(context: Context) {
-        val account = context.getString(R.string.account)
-        assertActionTarget(account).performClick()
-    }
-
-    private fun openNetworkRoutes(context: Context) {
-        assertActionTarget(context.getString(R.string.open_network_routes), scroll = true).performClick()
+    private fun openSettings(context: Context) {
+        val settings = composeRule.onNodeWithContentDescription(context.getString(R.string.settings))
+        settings.assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
     }
 
     private fun setScreen(

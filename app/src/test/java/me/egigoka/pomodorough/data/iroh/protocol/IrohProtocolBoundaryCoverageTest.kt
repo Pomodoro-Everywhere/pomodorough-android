@@ -62,14 +62,14 @@ class IrohProtocolBoundaryCoverageTest {
     fun codecRoundTripsEverySimpleRpcMessageKind() {
         val messages = listOf(
             IrohRpcMessage.Hello(
-                IrohHello(1, roomId, requestId, "hello", "device-test0001", "ticket", "android", "Desk"),
+                IrohHello(2, roomId, requestId, "hello", "device-test0001", "ticket", "android", "Desk"),
             ),
             IrohRpcMessage.InventoryResult(
-                IrohInventoryResult(1, roomId, requestId, "inventoryResult", emptyList(), null),
+                IrohInventoryResult(2, roomId, requestId, "inventoryResult", emptyList(), null),
             ),
             IrohRpcMessage.Operations(
                 IrohOperationsRequest(
-                    1,
+                    2,
                     roomId,
                     requestId,
                     "operations",
@@ -77,7 +77,7 @@ class IrohProtocolBoundaryCoverageTest {
                 ),
             ),
             IrohRpcMessage.Error(
-                IrohErrorResponse(1, roomId, requestId, "error", "not_found", "missing", false),
+                IrohErrorResponse(2, roomId, requestId, "error", "not_found", "missing", false),
             ),
         )
 
@@ -137,5 +137,5 @@ class IrohProtocolBoundaryCoverageTest {
     }
 
     private fun message(kind: String, fields: String): String =
-        """{"protocolVersion":1,"roomId":"$roomId","requestId":"$requestId","kind":"$kind",$fields}"""
+        """{"protocolVersion":2,"roomId":"$roomId","requestId":"$requestId","kind":"$kind",$fields}"""
 }

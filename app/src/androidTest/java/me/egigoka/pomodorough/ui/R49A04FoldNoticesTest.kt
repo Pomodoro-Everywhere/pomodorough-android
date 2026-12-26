@@ -176,7 +176,6 @@ class R49A04FoldNoticesTest {
                             HalfOpenTimerScreen(
                                 appState, true, testActions(),
                                 FoldWindowState(FoldPosture.HalfOpen, orientation, hinge),
-                                MainTab.Timer, {},
                             )
                         }
                     }

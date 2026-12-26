@@ -15,7 +15,6 @@ class TimerDialogStateTest {
     fun saverRoundTripPreservesEveryDialogFlag() {
         val dialogs = TimerDialogState().apply {
             showLogout = true
-            showAccount = true
             showLocalReset = true
             showDelete = true
             deleteConfirmation = "DELETE"
@@ -24,7 +23,6 @@ class TimerDialogStateTest {
         val restored = restore(save(dialogs))
 
         assertEquals(true, restored.showLogout)
-        assertEquals(true, restored.showAccount)
         assertEquals(true, restored.showLocalReset)
         assertEquals(true, restored.showDelete)
         assertEquals("DELETE", restored.deleteConfirmation)
@@ -49,7 +47,6 @@ class TimerDialogStateTest {
         val dialogs = TimerDialogState()
 
         assertFalse(dialogs.showLogout)
-        assertFalse(dialogs.showAccount)
         assertFalse(dialogs.showLocalReset)
         assertFalse(dialogs.showDelete)
         assertEquals("", dialogs.deleteConfirmation)

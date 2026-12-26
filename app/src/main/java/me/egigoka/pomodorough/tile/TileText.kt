@@ -15,8 +15,12 @@ internal object TileText {
     fun subtitle(context: Context, subtitle: TileSubtitle): String = when (subtitle) {
         is TileSubtitle.TimeLeft ->
             context.getString(R.string.tile_subtitle_left, TimerSurfaceTiming.formatClock(subtitle.remainingMs))
+        is TileSubtitle.Flowing ->
+            context.getString(R.string.widget_status_flow, TimerSurfaceTiming.formatOvertimeClock(subtitle.overtimeMs))
         is TileSubtitle.Paused ->
             context.getString(R.string.widget_status_paused, TimerSurfaceTiming.formatClock(subtitle.remainingMs))
+        is TileSubtitle.PausedFlow ->
+            context.getString(R.string.widget_status_paused, TimerSurfaceTiming.formatOvertimeClock(subtitle.overtimeMs))
         TileSubtitle.Ready -> context.getString(R.string.widget_status_ready)
     }
 }

@@ -1,5 +1,7 @@
 package me.egigoka.pomodorough.data
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Required
@@ -15,6 +17,7 @@ import kotlinx.serialization.json.JsonEncoder
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -96,6 +99,7 @@ data class TimerIntent(
     val deviceId: String? = null,
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class CanonicalTimer(
     val id: String,
@@ -107,7 +111,15 @@ data class CanonicalTimer(
     val taskId: String? = null,
     val startedByDeviceId: String? = null,
     val lastIntent: TimerIntent? = null,
-)
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val startedAt: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val openEnded: Boolean? = null,
+) {
+    val isOpenEndedFocus: Boolean
+        get() = openEnded == true && phase == TimerPhase.Focus
+
+    val elapsedLimitMs: Long
+        get() = if (isOpenEndedFocus) DurationLimits.OpenEndedMaxMs else plannedDurationMs
+}
 
 @Serializable(with = TimerCommandSerializer::class)
 data class TimerCommand(
@@ -123,6 +135,7 @@ data class TimerCommand(
     val observedElapsedMs: Long,
     val taskId: String? = null,
     @Transient val physicalOccurredAt: String? = null,
+    val openEnded: Boolean? = null,
 )
 
 object TimerCommandSerializer : KSerializer<TimerCommand> {
@@ -138,13 +151,14 @@ object TimerCommandSerializer : KSerializer<TimerCommand> {
         element<Long>("hlcCounter")
         element<Long>("observedElapsedMs")
         element<String?>("taskId")
+        element<Boolean?>("openEnded", isOptional = true)
     }
 
     override fun serialize(encoder: Encoder, value: TimerCommand) {
         require(encoder is JsonEncoder)
         // Retarget requires explicit taskId (string or null); other types omit null.
         val includeTaskId = value.type == CommandType.Retarget || value.taskId != null
-        encoder.encodeJsonElement(JsonObject(linkedMapOf(
+        val fields = linkedMapOf<String, kotlinx.serialization.json.JsonElement>(
             "id" to JsonPrimitive(value.id),
             "deviceSequence" to JsonPrimitive(value.deviceSequence),
             "timerId" to JsonPrimitive(value.timerId),
@@ -155,43 +169,51 @@ object TimerCommandSerializer : KSerializer<TimerCommand> {
             "hlcWallMs" to JsonPrimitive(value.hlcWallMs),
             "hlcCounter" to JsonPrimitive(value.hlcCounter),
             "observedElapsedMs" to JsonPrimitive(value.observedElapsedMs),
-        ) + if (includeTaskId) {
-            mapOf("taskId" to (value.taskId?.let(::JsonPrimitive) ?: JsonNull))
-        } else {
-            emptyMap()
-        }))
+        )
+        if (includeTaskId) fields["taskId"] = value.taskId?.let(::JsonPrimitive) ?: JsonNull
+        // OPEN_ENDED_FOCUS.md: written only as true, never false or null.
+        if (value.openEnded == true) fields["openEnded"] = JsonPrimitive(true)
+        encoder.encodeJsonElement(JsonObject(fields))
     }
 
     override fun deserialize(decoder: Decoder): TimerCommand {
         require(decoder is JsonDecoder)
         val value = decoder.decodeJsonElement().jsonObject
-        fun string(name: String): String = value.getValue(name).jsonPrimitive.let { primitive ->
-            require(primitive.isString)
-            primitive.content
-        }
-        fun long(name: String): Long = value.getValue(name).jsonPrimitive.let { primitive ->
-            require(!primitive.isString)
-            primitive.long
-        }
+        val openEnded = decodeOpenEnded(value["openEnded"])
         return TimerCommand(
-            id = string("id"),
-            deviceSequence = long("deviceSequence"),
-            timerId = string("timerId"),
-            type = string("type"),
-            phase = string("phase"),
-            plannedDurationMs = long("plannedDurationMs"),
-            occurredAt = string("occurredAt"),
-            hlcWallMs = long("hlcWallMs"),
-            hlcCounter = long("hlcCounter"),
-            observedElapsedMs = long("observedElapsedMs"),
+            id = requireString(value, "id"),
+            deviceSequence = requireLong(value, "deviceSequence"),
+            timerId = requireString(value, "timerId"),
+            type = requireString(value, "type"),
+            phase = requireString(value, "phase"),
+            plannedDurationMs = requireLong(value, "plannedDurationMs"),
+            occurredAt = requireString(value, "occurredAt"),
+            hlcWallMs = requireLong(value, "hlcWallMs"),
+            hlcCounter = requireLong(value, "hlcCounter"),
+            observedElapsedMs = requireLong(value, "observedElapsedMs"),
             taskId = value["taskId"]?.takeUnless { it is JsonNull }?.let {
                 require(it.jsonPrimitive.isString)
                 it.jsonPrimitive.content
             },
+            openEnded = openEnded,
         )
+    }
+
+    private fun requireString(obj: JsonObject, name: String): String =
+        obj.getValue(name).jsonPrimitive.let { require(it.isString); it.content }
+
+    private fun requireLong(obj: JsonObject, name: String): Long =
+        obj.getValue(name).jsonPrimitive.let { require(!it.isString); it.long }
+
+    private fun decodeOpenEnded(element: kotlinx.serialization.json.JsonElement?): Boolean? {
+        if (element == null) return null
+        val primitive = element as? JsonPrimitive ?: throw IllegalArgumentException("openEnded must be true")
+        require(!primitive.isString && primitive.booleanOrNull == true) { "openEnded must be true when present" }
+        return true
     }
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class HistoryItem(
     val id: String,
@@ -204,11 +226,27 @@ data class HistoryItem(
     val endedAt: String? = null,
     val pending: Boolean = false,
     val taskId: String? = null,
-    // The time the session really ran, pauses excluded, in 0..plannedDurationMs.
+    // The time the session really ran, pauses excluded, in 0..elapsedLimitMs.
     // Core 0.55.0 records it on every row it writes. A row stored before then
     // has no value; it stays null and is never written back with a default.
     val elapsedMs: Long? = null,
-)
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val startedAt: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val openEnded: Boolean? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val startEstimated: Boolean? = null,
+) {
+    val elapsedLimitMs: Long
+        get() = if (openEnded == true && phase == TimerPhase.Focus) {
+            DurationLimits.OpenEndedMaxMs
+        } else {
+            plannedDurationMs
+        }
+
+    fun forCoreHistory(): HistoryItem = copy(
+        pending = false,
+        startedAt = if (startEstimated == true) null else startedAt,
+        startEstimated = null,
+    )
+}
 
 @Serializable
 data class Acknowledgement(
@@ -221,6 +259,7 @@ object DurationLimits {
     const val MinuteMs = 60_000L
     const val MinMs = 60_000L
     const val MaxMs = 10_800_000L
+    const val OpenEndedMaxMs = 14_400_000L
 
     fun isValid(durationMs: Long): Boolean =
         durationMs in MinMs..MaxMs && durationMs % MinuteMs == 0L
@@ -476,6 +515,7 @@ data class SyncResponse(
     @Serializable(with = CanonicalHlcFieldSerializer::class) val canonicalHlcWallMs: Long? = null,
     @Serializable(with = CanonicalHlcFieldSerializer::class) val canonicalHlcCounter: Long? = null,
     @Transient val taskCompletionIncarnation: String? = null,
+    @Transient val taskPlanIncarnation: String? = null,
 ) {
     /**
      * Receiver rule: the canonical pair when both fields are present, else the

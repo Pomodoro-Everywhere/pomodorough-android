@@ -32,6 +32,7 @@ class R55AV06RouteFailureCopyTest {
             IrohRouteFailure.ROUTE_CHANGE to "The route could not be changed. Try again.",
             IrohRouteFailure.ROOM_CREATE to "The room could not be created. Try again.",
             IrohRouteFailure.ROOM_JOIN to "The room could not be joined. Try again.",
+            IrohRouteFailure.OUTDATED_INVITE to "This invite came from an older version of Pomodorough. Update the other device and create a new invite.",
             IrohRouteFailure.ROOM_LEAVE to "The room could not be left. Try again.",
             IrohRouteFailure.INVITE_REFRESH to "The room invite could not be refreshed. Try again.",
             IrohRouteFailure.SAVED_OPERATIONS_RECOVERY to "Saved room changes could not be recovered.",

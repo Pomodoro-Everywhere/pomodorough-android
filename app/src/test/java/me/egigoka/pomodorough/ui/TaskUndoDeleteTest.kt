@@ -14,6 +14,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.hasAnyAncestor
@@ -223,11 +225,24 @@ class TaskUndoDeleteTest {
                     )
                     Column(Modifier.padding(padding)) {
                         visibleTaskSummaries(state.taskSummaries, viewModel.pendingTaskDeletion).forEach { summary ->
-                            TaskSummaryRow(
-                                summary,
-                                mutationsEnabled = true,
-                                actions = TaskRowActions(onDelete = { viewModel.requestTaskDeletion(summary.task.id) }),
-                            )
+                            val expanded = remember(summary.task.id) { mutableStateOf(false) }
+                            androidx.compose.material3.TextButton(
+                                onClick = { expanded.value = true },
+                                modifier = Modifier.semantics {
+                                    contentDescription = "More actions for ${summary.task.title}"
+                                },
+                            ) { androidx.compose.material3.Text(summary.task.title) }
+                            if (expanded.value) {
+                                androidx.compose.material3.TextButton(
+                                    onClick = {
+                                        expanded.value = false
+                                        viewModel.requestTaskDeletion(summary.task.id)
+                                    },
+                                    modifier = Modifier.semantics {
+                                        contentDescription = "Delete ${summary.task.title}"
+                                    },
+                                ) { androidx.compose.material3.Text("Delete") }
+                            }
                         }
                     }
                 }

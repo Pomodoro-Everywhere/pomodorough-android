@@ -22,9 +22,12 @@ internal val Midnight = DialSpec.brandPlatformDeep
 internal val MoonMint = DialSpec.brandMint
 internal val SunIvory = DialSpec.lightSunTop
 
+internal const val FlowDuskPhase = "dusk"
+
 internal fun dialTheme(phase: String): DialTheme = when (phase) {
     TimerPhase.ShortBreak -> DialSpec.shortBreak
     TimerPhase.LongBreak -> DialSpec.longBreak
+    FlowDuskPhase -> DialSpec.dusk
     else -> DialSpec.focus
 }
 
@@ -121,7 +124,7 @@ internal class PhaseSky(diameter: Float, private val phase: String) {
     private val moon = dialPath(DialSpec.lightMoon, unit)
 
     fun paint(scope: DrawScope, progress: Float, visibility: Float = 1f, setting: Boolean = false) = with(scope) {
-        if (visibility <= 0f) return@with
+        if (visibility <= 0f || phase == FlowDuskPhase) return@with
         val symbol = skyLight(progress, visibility, setting)
         val position = 2f * progress - 1f
         val night = if (focus) 0f else 1f - DialSpec.lightNightFade * position * position

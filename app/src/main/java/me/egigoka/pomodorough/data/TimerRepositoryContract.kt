@@ -19,6 +19,15 @@ interface TimerRepositoryContract {
     suspend fun deleteAccount(confirmation: String)
     fun refresh()
     suspend fun toggleTimer()
+    suspend fun toggleTimer(openEndedFocus: Boolean) = toggleTimer()
+    suspend fun startSession(
+        phase: String? = null,
+        plannedDurationMs: Long? = null,
+        openEnded: Boolean = false,
+    ) = toggleTimer(openEnded)
+    fun parseStartText(text: String): StartParseResult? = null
+    suspend fun submitStartText(text: String, openEndedDefault: Boolean = false): StartParseResult? = null
+    fun computeLandscape(spans: List<LandscapeSpan>, history: List<HistoryItem>): LandscapeResult? = null
     suspend fun finishTimer()
     suspend fun cancelAndClearTimer()
     suspend fun clearTimer()
@@ -28,7 +37,11 @@ interface TimerRepositoryContract {
     suspend fun selectTask(taskId: String?)
     suspend fun selectNextTask(taskId: String?) = selectTask(taskId)
     suspend fun setTaskDone(taskId: String, done: Boolean) = Unit
+    suspend fun planTaskForToday(taskId: String, position: String = "last", anchorTaskId: String? = null) = Unit
+    suspend fun unplanTask(taskId: String) = Unit
+    suspend fun setTaskEstimate(taskId: String, estimate: Int?) = Unit
     suspend fun repeatFocus(taskId: String?) = Unit
+    suspend fun repeatFocus(taskId: String?, openEnded: Boolean) = repeatFocus(taskId)
     suspend fun addDuringFocus(title: String, useNext: Boolean): Boolean = addTask(title)
     suspend fun addTask(title: String): Boolean
     suspend fun deleteTask(taskId: String)
@@ -50,6 +63,10 @@ interface TimerRepositoryContract {
     // foreground ticker and the alarm receiver. Default rejects so
     // legacy implementations keep their behavior until they override.
     suspend fun consumeCompletionAlert(
+        timerId: String,
+        notify: suspend (timerId: String) -> Boolean,
+    ): Boolean = false
+    suspend fun consumeFlowZeroAlert(
         timerId: String,
         notify: suspend (timerId: String) -> Boolean,
     ): Boolean = false

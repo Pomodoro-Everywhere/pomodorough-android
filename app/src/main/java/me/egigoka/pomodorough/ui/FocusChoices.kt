@@ -97,10 +97,10 @@ internal fun ContinueWorkOffer(
     }
     val message = catalogStringResource(R.string.continue_work, task?.title.orEmpty())
     val label = stringResource(R.string.select)
-    LaunchedEffect(state.ready, enabled, ui.navigation.activeTab, task, state.taskWorkspace) {
+    LaunchedEffect(state.ready, enabled, ui.activeRoute, task, state.taskWorkspace) {
         if (considered || !state.ready || !enabled) return@LaunchedEffect
         considered = true
-        if (ui.navigation.activeTab != MainTab.Timer || task == null) return@LaunchedEffect
+        if (ui.activeRoute != AppRoute.Today || task == null) return@LaunchedEffect
         val result = ui.snackbarHost.showSnackbar(message, label, duration = SnackbarDuration.Long)
         if (result == SnackbarResult.ActionPerformed) actions.taskEditing.onSelectNextTask(task.id)
     }

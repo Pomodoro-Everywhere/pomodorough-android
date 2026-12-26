@@ -71,6 +71,12 @@ class CrashReportingSilenceTest {
         "me/egigoka/pomodorough/ui/UiComponents.kt",
         "me/egigoka/pomodorough/ui/PomodoroughViewModel.kt",
         "me/egigoka/pomodorough/NotificationSettingsIntents.kt",
+        "me/egigoka/pomodorough/ui/TodayTaskSections.kt",
+        "me/egigoka/pomodorough/ui/MountainsScreen.kt",
+        "me/egigoka/pomodorough/data/TaskPlans.kt",
+        "me/egigoka/pomodorough/data/CoreLandscapeDispatcher.kt",
+        "me/egigoka/pomodorough/data/CoreStartParseDispatcher.kt",
+        "me/egigoka/pomodorough/data/CoreBreakLengthDispatcher.kt",
     )
 
     private val cancellationGuardSites = listOf(

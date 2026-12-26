@@ -23,7 +23,14 @@ class TimerAlarmScheduler(context: Context) {
             cancel()
             return
         }
-        val remainingAtAnchor = (timer.plannedDurationMs - timer.elapsedAtAnchorMs).coerceAtLeast(0)
+        val nowMs = System.currentTimeMillis()
+        val targetElapsed = if (timer.isOpenEndedFocus) {
+            val currentElapsed = timer.elapsedAtAnchorMs + (nowMs - anchor).coerceAtLeast(0L)
+            if (currentElapsed < timer.plannedDurationMs) timer.plannedDurationMs else timer.elapsedLimitMs
+        } else {
+            timer.plannedDurationMs
+        }
+        val remainingAtAnchor = (targetElapsed - timer.elapsedAtAnchorMs).coerceAtLeast(0)
         val triggerAt = anchor + remainingAtAnchor
         if (Build.VERSION.SDK_INT < 31 || alarmManager.canScheduleExactAlarms()) {
             alarmManager.setExactAndAllowWhileIdle(

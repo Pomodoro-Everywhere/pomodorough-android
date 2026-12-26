@@ -180,7 +180,12 @@ class R56A07DisabledTimerButtonContrastTest {
         compose.setContent {
             PomodoroughTheme(darkTheme = darkTheme) {
                 Box(Modifier.size(PortraitWidth, PaneHeight)) {
-                    TimerPaneHero(state, NoActions, viewportHeight = PaneHeight)
+                    TodayDialSection(
+                        me.egigoka.pomodorough.data.AppState(ready = false, timer = state.timer),
+                        state,
+                        NoActions,
+                        dialSize = 220.dp,
+                    )
                 }
             }
         }

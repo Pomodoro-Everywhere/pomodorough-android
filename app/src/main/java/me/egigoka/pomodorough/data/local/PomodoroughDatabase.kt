@@ -21,8 +21,11 @@ import androidx.room.RoomDatabase
         IrohConflictEntity::class,
         ProjectionCheckpointEntity::class,
         IrohRoomCheckpointEntity::class,
+        TaskPlanEntity::class,
+        PendingTaskPlanEntity::class,
+        TaskPlanMetaEntity::class,
     ],
-    version = 19,
+    version = 21,
     exportSchema = true,
 )
 abstract class PomodoroughDatabase : RoomDatabase() {
@@ -35,26 +38,7 @@ abstract class PomodoroughDatabase : RoomDatabase() {
                 context.applicationContext,
                 PomodoroughDatabase::class.java,
                 "pomodorough.db",
-            ).addMigrations(
-                Migration1To2,
-                Migration2To3,
-                Migration3To4,
-                Migration4To5,
-                Migration5To6,
-                Migration6To7,
-                Migration7To8,
-                Migration8To9,
-                Migration9To10,
-                Migration10To11,
-                Migration11To12,
-                Migration12To13,
-                Migration13To14,
-                Migration14To15,
-                Migration15To16,
-                Migration16To17,
-                Migration17To18,
-                Migration18To19,
-            ).build()
+            ).addMigrations(*AllMigrations).build()
 
         val Migration1To2 = TimerMigrations.Migration1To2
         val Migration2To3 = TimerMigrations.Migration2To3
@@ -74,5 +58,30 @@ abstract class PomodoroughDatabase : RoomDatabase() {
         val Migration16To17 = TimerMigrations.Migration16To17
         val Migration17To18 = TimerMigrations.Migration17To18
         val Migration18To19 = TimerMigrations.Migration18To19
+        val Migration19To20 = TimerMigrations.Migration19To20
+        val Migration20To21 = TimerMigrations.Migration20To21
+
+        val AllMigrations = arrayOf(
+            Migration1To2,
+            Migration2To3,
+            Migration3To4,
+            Migration4To5,
+            Migration5To6,
+            Migration6To7,
+            Migration7To8,
+            Migration8To9,
+            Migration9To10,
+            Migration10To11,
+            Migration11To12,
+            Migration12To13,
+            Migration13To14,
+            Migration14To15,
+            Migration15To16,
+            Migration16To17,
+            Migration17To18,
+            Migration18To19,
+            Migration19To20,
+            Migration20To21,
+        )
     }
 }

@@ -101,6 +101,7 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 import kotlinx.coroutines.delay
+import me.egigoka.pomodorough.AppDestinationRoute
 import me.egigoka.pomodorough.R
 import me.egigoka.pomodorough.data.AppState
 import me.egigoka.pomodorough.data.DurationsMs
@@ -109,7 +110,10 @@ import me.egigoka.pomodorough.data.BootstrapStrategy
 import me.egigoka.pomodorough.data.CanonicalTimer
 import me.egigoka.pomodorough.data.FocusTask
 import me.egigoka.pomodorough.data.HistoryItem
+import me.egigoka.pomodorough.data.LandscapeResult
+import me.egigoka.pomodorough.data.LandscapeSpan
 import me.egigoka.pomodorough.data.ResolutionRecovery
+import me.egigoka.pomodorough.data.StartParseResult
 import me.egigoka.pomodorough.data.TaskDailySummary
 import me.egigoka.pomodorough.data.SyncStatus
 import me.egigoka.pomodorough.data.TimerPhase
@@ -136,15 +140,16 @@ fun PomodoroughScreen(
     onConfirmIrohIdentityRecovery: () -> Unit = {},
     onShareIrohInvite: (String) -> Unit,
     onRetryStartup: () -> Unit,
-    onDeleteAccount: (String) -> Unit = {},
-    onOpenPrivacy: () -> Unit = {},
-    onStopSound: () -> Unit = {},
-    joinInviteDraft: String = "",
-    onJoinInviteChange: (String) -> Unit = {},
-    taskEditing: TaskEditingActions = TaskEditingActions(),
-    joinInviteFailed: Boolean = false,
-    onApplyPreset: ((DurationsMs) -> Unit)? = null,
-    onClearTimer: () -> Unit = {},
+    onDeleteAccount: (String) -> Unit = {}, onOpenPrivacy: () -> Unit = {},
+    onStopSound: () -> Unit = {}, joinInviteDraft: String = "",
+    onJoinInviteChange: (String) -> Unit = {}, taskEditing: TaskEditingActions = TaskEditingActions(),
+    joinInviteFailed: Boolean = false, onApplyPreset: ((DurationsMs) -> Unit)? = null,
+    onClearTimer: () -> Unit = {}, onParseStartText: (String) -> StartParseResult? = { null },
+    onSubmitStartText: (String) -> Unit = {},
+    onPlanTaskForToday: (String, String, String?) -> Unit = { _, _, _ -> },
+    onUnplanTask: (String) -> Unit = {}, onSetTaskEstimate: (String, Int?) -> Unit = { _, _ -> },
+    onComputeLandscape: (List<LandscapeSpan>, List<HistoryItem>) -> LandscapeResult? = { _, _ -> null },
+    launchDestination: AppDestinationRoute? = null, onConsumeLaunchDestination: () -> Unit = {},
 ) {
     Surface(
         modifier = Modifier.fillMaxSize().fadeOnChange(state.ready to state.localStorageReadFailed),
@@ -152,21 +157,19 @@ fun PomodoroughScreen(
     ) {
         if (!state.ready) {
             if (state.localStorageReadFailed) LocalStorageFailureScreen(onRetryStartup) else LoadingScreen()
-        } else {
-            TimerScreen(state, TimerScreenActions(
-                onSignIn, onLogout, onResetLocalAccount, onRefresh, onToggleTimer,
-                onFinishTimer, onCancelTimer, onStopSound, onSelectPhase,
-                onChangeDuration, onSetAutoStart, onSelectTask, onAddTask, onDeleteTask,
-                onResolveHistory, onRecoverHistoryResolution, onConfirmAccountSwitch,
-                onCancelAccountSwitch, onDismissConflict, onDismissNotice,
-                onSetReplicationMode, onCreateIrohRoom, onJoinIrohRoom, onLeaveIrohRoom,
-                onRefreshIrohInvite, onSyncIrohNow, onConfirmIrohIdentityRecovery,
-                onShareIrohInvite,
-                onDeleteAccount, onOpenPrivacy,
-                joinInviteDraft, onJoinInviteChange, taskEditing,
-                joinInviteFailed = joinInviteFailed, onApplyPreset = onApplyPreset, onClearTimer = onClearTimer,
-            ))
+            return@Surface
         }
+        val actions = TimerScreenActions(
+            onSignIn, onLogout, onResetLocalAccount, onRefresh, onToggleTimer, onFinishTimer, onCancelTimer,
+            onStopSound, onSelectPhase, onChangeDuration, onSetAutoStart, onSelectTask, onAddTask, onDeleteTask,
+            onResolveHistory, onRecoverHistoryResolution, onConfirmAccountSwitch, onCancelAccountSwitch,
+            onDismissConflict, onDismissNotice, onSetReplicationMode, onCreateIrohRoom, onJoinIrohRoom,
+            onLeaveIrohRoom, onRefreshIrohInvite, onSyncIrohNow, onConfirmIrohIdentityRecovery, onShareIrohInvite,
+            onDeleteAccount, onOpenPrivacy, joinInviteDraft, onJoinInviteChange, taskEditing, joinInviteFailed,
+            onApplyPreset, onClearTimer, onParseStartText, onSubmitStartText, onPlanTaskForToday, onUnplanTask,
+            onSetTaskEstimate, onComputeLandscape,
+        )
+        TimerScreen(state, actions, launchDestination, onConsumeLaunchDestination)
     }
 }
 
@@ -219,4 +222,10 @@ internal data class TimerScreenActions(
     val joinInviteFailed: Boolean = false,
     val onApplyPreset: ((DurationsMs) -> Unit)? = null,
     val onClearTimer: () -> Unit = {},
+    val onParseStartText: (String) -> StartParseResult? = { null },
+    val onSubmitStartText: (String) -> Unit = {},
+    val onPlanTaskForToday: (String, String, String?) -> Unit = { _, _, _ -> },
+    val onUnplanTask: (String) -> Unit = {},
+    val onSetTaskEstimate: (String, Int?) -> Unit = { _, _ -> },
+    val onComputeLandscape: (List<LandscapeSpan>, List<HistoryItem>) -> LandscapeResult? = { _, _ -> null },
 )

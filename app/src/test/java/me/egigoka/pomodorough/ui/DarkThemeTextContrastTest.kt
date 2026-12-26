@@ -16,11 +16,15 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
@@ -112,8 +116,6 @@ class DarkThemeTextContrastTest {
     @Test
     fun darkDeleteUndoSnackbarReads() {
         render(darkTheme = true, phase = TimerPhase.Focus, pendingDeletion = deletedTask)
-        // The undo snackbar lives on the Tasks tab only.
-        openTab("Tasks")
         snackbarLabels.forEach(::assertReadable)
     }
 
@@ -121,20 +123,15 @@ class DarkThemeTextContrastTest {
     @Config(qualifiers = TallScreen)
     fun darkFilledButtonLabelReadsOnPrimary() {
         render(darkTheme = true, phase = TimerPhase.Focus, network = openRoom)
-        openTab("Sync")
+        openSettings()
         assertReadable("Share")
     }
 
-    // Ink and Violet containers stay dark in dark theme, so their labels
-    // must not follow the on-primary colour.
     @Test
     @Config(qualifiers = TallScreen)
     fun darkButtonsOnInkAndVioletKeepLightLabels() {
         render(darkTheme = true, phase = TimerPhase.Focus)
-        openTab("Tasks")
-        typeInto("Task name", "Alpha")
-        assertReadable("Add task")
-        openTab("Sync")
+        openSettings()
         listOf("Create room", "Join room").forEach(::assertReadable)
     }
 
@@ -142,44 +139,39 @@ class DarkThemeTextContrastTest {
     fun lightThemeKeepsTheSameSurfacesReadable() {
         render(darkTheme = false, phase = TimerPhase.ShortBreak, pendingDeletion = deletedTask)
         breakCardLabels.forEach(::assertReadable)
-        openTab("Tasks")
         snackbarLabels.forEach(::assertReadable)
     }
 
     @Test
-    fun lightHeaderResetLocalAccountReadsOnSky() {
+    @Config(qualifiers = TallScreen)
+    fun lightSettingsResetLocalAccountReadsOnSurface() {
         render(darkTheme = false, phase = TimerPhase.Focus, localAccountResetRequired = true)
+        openSettings()
         assertReadable("Reset local account")
     }
 
     @Test
-    fun darkHeaderResetLocalAccountReadsOnInk() {
+    @Config(qualifiers = TallScreen)
+    fun darkSettingsResetLocalAccountReadsOnSurface() {
         render(darkTheme = true, phase = TimerPhase.Focus, localAccountResetRequired = true)
+        openSettings()
         assertReadable("Reset local account")
     }
 
-    // Destructive labels keep a danger colour in the dark theme. They were
-    // white there, so "Delete" read as an ordinary action.
     @Test
     @Config(qualifiers = TallScreen)
     fun darkTaskRowDeleteKeepsDangerColour() {
         render(darkTheme = true, phase = TimerPhase.Focus, tasks = listOf(alphaTask))
-        openTab("Tasks")
+        compose.onNodeWithText("Alpha").performClick()
         compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         assertDangerLabel("Delete")
     }
 
     @Test
-    fun darkHeaderResetLocalAccountKeepsDangerColour() {
+    @Config(qualifiers = TallScreen)
+    fun darkSettingsResetLocalAccountKeepsDangerColour() {
         render(darkTheme = true, phase = TimerPhase.Focus, localAccountResetRequired = true)
-        assertDangerLabel("Reset local account")
-    }
-
-    // Landscape has no header; the reset action sits on the theme surface.
-    @Test
-    @Config(qualifiers = Landscape)
-    fun darkLandscapeResetLocalAccountKeepsDangerColour() {
-        render(darkTheme = true, phase = TimerPhase.Focus, localAccountResetRequired = true)
+        openSettings()
         assertDangerLabel("Reset local account")
     }
 
@@ -187,7 +179,7 @@ class DarkThemeTextContrastTest {
     @Config(qualifiers = TallScreen)
     fun darkLeaveRoomKeepsDangerColourOnInk() {
         render(darkTheme = true, phase = TimerPhase.Focus, network = openRoom)
-        openTab("Sync")
+        openSettings()
         assertDangerLabel("Leave room")
     }
 
@@ -195,56 +187,58 @@ class DarkThemeTextContrastTest {
     @Config(qualifiers = TallScreen)
     fun darkLeaveRoomDialogConfirmKeepsDangerColour() {
         render(darkTheme = true, phase = TimerPhase.Focus, network = openRoom)
-        openTab("Sync")
+        openSettings()
         compose.onNodeWithText("Leave room").performClick()
         assertDangerLabel("Leave and restore")
     }
 
     @Test
-    fun darkAccountDialogDeleteAccountKeepsDangerColour() {
+    @Config(qualifiers = TallScreen)
+    fun darkAccountSettingsDeleteAccountKeepsDangerColour() {
         render(darkTheme = true, phase = TimerPhase.Focus, user = signedInUser)
-        compose.onNodeWithText("Account").performClick()
+        openSettings()
         assertDangerLabel("Delete account")
     }
 
     @Test
+    @Config(qualifiers = TallScreen)
     fun darkSignOutDialogConfirmKeepsDangerColour() {
         render(darkTheme = true, phase = TimerPhase.Focus, user = signedInUser)
-        compose.onNodeWithText("Account").performClick()
+        openSettings()
         compose.onNodeWithText("Sign out").performClick()
-        assertDangerLabel("Sign out")
+        assertDangerLabel("Sign out", inDialog = true)
     }
 
     @Test
     @Config(qualifiers = TallScreen)
     fun lightDestructiveLabelsKeepDangerColour() {
         render(darkTheme = false, phase = TimerPhase.Focus, network = openRoom, tasks = listOf(alphaTask))
-        openTab("Tasks")
+        compose.onNodeWithText("Alpha").performClick()
         compose.onNodeWithContentDescription("More actions for Alpha").performClick()
         assertDangerLabel("Delete")
-        openTab("Sync")
+        compose.onNodeWithTag(SettingsButtonTag).performClick()
         assertDangerLabel("Leave room")
     }
 
     @Test
-    fun lightAccountDialogDeleteAccountKeepsDangerColour() {
+    @Config(qualifiers = TallScreen)
+    fun lightAccountSettingsDeleteAccountKeepsDangerColour() {
         render(darkTheme = false, phase = TimerPhase.Focus, user = signedInUser)
-        compose.onNodeWithText("Account").performClick()
+        openSettings()
         assertDangerLabel("Delete account")
     }
 
-    private fun openTab(label: String) {
-        val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
-        compose.onNode(hasText(label) and tab).performClick()
+    private fun openSettings() {
+        compose.onNodeWithTag(SettingsButtonTag).performClick()
     }
 
     private fun typeInto(fieldLabel: String, text: String) {
         compose.onNode(hasSetTextAction() and hasText(fieldLabel)).performTextInput(text)
     }
 
-    private fun assertReadable(label: String) {
-        val text = resolvedTextColor(label)
-        val container = renderedContainerColor(label)
+    private fun assertReadable(label: String, inDialog: Boolean = false) {
+        val text = resolvedTextColor(label, inDialog)
+        val container = renderedContainerColor(label, inDialog)
         val ratio = contrastRatio(text.compositeOver(container), container)
         assertTrue(
             "\"$label\" text ${hex(text)} on ${hex(container)} is %.2f:1, needs $AaBodyContrast:1".format(ratio),
@@ -253,9 +247,9 @@ class DarkThemeTextContrastTest {
     }
 
     // A danger label is readable and red. White or an accent colour fails.
-    private fun assertDangerLabel(label: String) {
-        assertReadable(label)
-        val text = resolvedTextColor(label)
+    private fun assertDangerLabel(label: String, inDialog: Boolean = false) {
+        assertReadable(label, inDialog)
+        val text = resolvedTextColor(label, inDialog)
         val redLead = text.red - maxOf(text.green, text.blue)
         assertTrue(
             "\"$label\" text ${hex(text)} is not a danger colour: red leads by %.2f, needs $DangerRedLead".format(redLead),
@@ -263,9 +257,16 @@ class DarkThemeTextContrastTest {
         )
     }
 
-    private fun resolvedTextColor(label: String): Color {
+    private fun labelNode(label: String, inDialog: Boolean) =
+        if (inDialog) {
+            compose.onNode(hasText(label) and hasAnyAncestor(isDialog()), useUnmergedTree = true)
+        } else {
+            compose.onNodeWithText(label, useUnmergedTree = true)
+        }
+
+    private fun resolvedTextColor(label: String, inDialog: Boolean = false): Color {
         val layouts = mutableListOf<TextLayoutResult>()
-        compose.onNodeWithText(label, useUnmergedTree = true)
+        labelNode(label, inDialog)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         return layouts.single().layoutInput.style.color
     }
@@ -273,8 +274,8 @@ class DarkThemeTextContrastTest {
     // Sample the top and bottom edges of the label box so smooth vertical sky
     // gradients (with no opaque blob) are measured directly instead of letting
     // solid glyph strokes win a histogram over distinct gradient rows.
-    private fun renderedContainerColor(label: String): Color {
-        val node = compose.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode()
+    private fun renderedContainerColor(label: String, inDialog: Boolean = false): Color {
+        val node = labelNode(label, inDialog).fetchSemanticsNode()
         val view = (node.root as ViewRootForTest).view
         val frame = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         compose.runOnUiThread { view.draw(Canvas(frame)) }
@@ -363,7 +364,7 @@ class DarkThemeTextContrastTest {
             invite = "pomodorough-invite-abcdefghijklmnopqrstuvwxyz",
         )
         val deletedTask = PendingTaskDeletion("task-alpha", "Alpha")
-        val breakCardLabels = listOf("Start short break", "FOCUS TASK", "No task", "Short break", "05:00")
+        val breakCardLabels = listOf("Start short break", "Short break", "05:00")
         val snackbarLabels = listOf("Deleted “Alpha”", "Undo")
     }
 

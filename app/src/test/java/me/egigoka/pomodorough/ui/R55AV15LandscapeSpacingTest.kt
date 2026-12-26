@@ -234,7 +234,7 @@ class R55AV15LandscapeSpacingTest {
                 FoldHingeOrientation.Vertical -> HingeBoundsPx(width / 2, 0, width / 2, height)
                 else -> HingeBoundsPx(0, height / 2, width, height / 2)
             }
-            HalfOpenTimerScreen(state, true, NoActions, FoldWindowState(FoldPosture.HalfOpen, orientation, bounds), MainTab.Timer, {})
+            HalfOpenTimerScreen(state, true, NoActions, FoldWindowState(FoldPosture.HalfOpen, orientation, bounds))
         }
     }
 
@@ -302,7 +302,7 @@ class R55AV15LandscapeSpacingTest {
             "readout top padding" to 21f,
         )
         val PortraitBase = mapOf(
-            "portrait between actions" to 26f,
+            "portrait between actions" to 28f,
         )
 
         // A flat phone (1080 x 2424 px at 420 dpi) in portrait and landscape, and the

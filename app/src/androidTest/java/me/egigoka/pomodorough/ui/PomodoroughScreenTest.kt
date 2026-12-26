@@ -121,25 +121,17 @@ class PomodoroughScreenTest {
             ),
         )
 
-        composeRule.onNodeWithText("Sign in").assertExists()
+        composeRule.onNodeWithText("Start focus").assertExists()
         // DESIGN §4: a calm local queue says nothing on the main screen.
         composeRule.onNodeWithText("Saved on this device").assertDoesNotExist()
         composeRule.onNodeWithText("Local clock · sign in to sync").assertDoesNotExist()
-        composeRule.onNode(hasText("History") or hasContentDescription("History")).performClick()
-        composeRule.onNodeWithText("Sessions").assertExists()
-        composeRule.onNodeWithText("Focus · queued").assertDoesNotExist()
-        val completedFocusRow = hasContentDescription("Focus, Completed", substring = true)
-        arrivalsRunLogList().performScrollToNode(completedFocusRow)
-        composeRule.onNode(completedFocusRow).assertExists()
-    }
-
-    // R55-AV32: the run log is the only list of a compact Arrivals tab (a
-    // short landscape window adds the rail list) and the trailing pane of an
-    // expanded one (an unfolded Fold or a tablet).
-    private fun arrivalsRunLogList(): SemanticsNodeInteraction {
-        val expanded = composeRule.onAllNodes(hasTestTag(TrailingPaneTag)).fetchSemanticsNodes().isNotEmpty()
-        if (expanded) return composeRule.onNodeWithTag(TrailingPaneTag)
-        return composeRule.onNode(hasScrollToIndexAction() and !hasTestTag(RailListTag))
+        composeRule.onNodeWithTag(TodayMountainsStripTag).performClick()
+        composeRule.onNodeWithTag(MountainsScreenTag).assertExists()
+        composeRule.onNodeWithTag(RouteBackButtonTag).performClick()
+        composeRule.onNodeWithTag(SettingsButtonTag).performClick()
+        val signInMatcher = hasText("Sign in") and hasClickAction() and !hasText("Cloud")
+        composeRule.onNodeWithTag(SettingsScreenTag).performScrollToNode(signInMatcher)
+        composeRule.onNode(signInMatcher).assertExists()
     }
 
     @Test
@@ -163,7 +155,12 @@ class PomodoroughScreenTest {
 
         composeRule.onNodeWithText("Sign in").assertDoesNotExist()
         composeRule.onNodeWithText("Start focus").assertIsNotEnabled()
-        composeRule.onNodeWithText("Reset local account").performClick()
+        composeRule.onNodeWithTag(SyncAttentionBadgeTag, useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag(SettingsButtonTag).performClick()
+        val resetMatcher = hasText("Reset local account") and hasClickAction()
+        composeRule.onNodeWithTag(SettingsScreenTag).performScrollToNode(resetMatcher)
+        composeRule.onNodeWithText("Sign in").assertDoesNotExist()
+        composeRule.onNode(resetMatcher).performClick()
         composeRule.onNodeWithText("Reset local account data?").assertExists()
         composeRule.onNodeWithText(
             "Local credentials and this device’s corrupt synchronized timer data, history, tasks, settings, and queued changes will be permanently removed. Remote account data stays unchanged.",
@@ -172,7 +169,7 @@ class PomodoroughScreenTest {
 
         composeRule.onNodeWithText("Cancel").performClick()
         assertEquals(0, resetCalls)
-        composeRule.onNodeWithText("Reset local account").performClick()
+        composeRule.onNode(resetMatcher).performClick()
         composeRule.onNodeWithText("Reset and sign out").performClick()
 
         assertEquals(1, resetCalls)
@@ -274,6 +271,10 @@ class PomodoroughScreenTest {
                 authStatus = AuthStatus.SignedIn,
                 tasks = listOf(task),
                 knownTasks = listOf(task),
+                history = listOf(
+                    testHistory("hist-1", TimerPhase.Focus).copy(taskId = task.id),
+                    testHistory("hist-2", TimerPhase.Focus).copy(taskId = task.id),
+                ),
                 taskSummaries = listOf(
                     TaskDailySummary(
                         task = task,
@@ -284,12 +285,14 @@ class PomodoroughScreenTest {
             ),
         )
 
-        composeRule.onNode(hasText("Tasks") or hasContentDescription("Tasks")).performClick()
-
-        composeRule.onNodeWithContentDescription(
-            "Accessibility audit, 2 finished pomodoros today, 25 min spent",
-        ).assertExists()
-        composeRule.onNodeWithContentDescription("More actions for Accessibility audit").performClick()
+        val taskRow = hasTestTag(LaterRowTagPrefix + task.id)
+        val moreActions = hasContentDescription("More actions for Accessibility audit")
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(taskRow)
+        composeRule.onNodeWithText("Accessibility audit").assertExists()
+        composeRule.onNodeWithContentDescription("2 finished").assertExists()
+        composeRule.onNodeWithText("Accessibility audit").performClick()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(moreActions)
+        composeRule.onNode(moreActions).performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithText("Delete").assertExists()
     }
 
@@ -349,21 +352,32 @@ class PomodoroughScreenTest {
         composeRule.onNode(hasText("Start focus") and hasClickAction())
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
-        composeRule.onNode(hasText("FOCUS TASK") and hasClickAction())
+        composeRule.onNodeWithTag(TodayMountainsStripTag)
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
+        composeRule.onNodeWithTag(SettingsButtonTag)
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
 
-        composeRule.onNode(hasText("Settings") or hasContentDescription("Settings")).performClick()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(LaterRowTagPrefix + task.id))
+        composeRule.onNodeWithText("Accessibility audit").performClick()
+        composeRule.onNodeWithContentDescription("More actions for Accessibility audit")
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
+            .performClick()
+        composeRule.onNodeWithText("Delete")
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Delete").performClick()
+
+        composeRule.onNodeWithTag(SettingsButtonTag).performClick()
+        composeRule.onNodeWithTag(RouteBackButtonTag)
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
         composeRule.onNodeWithContentDescription("Decrease Focus duration")
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
         composeRule.onNodeWithContentDescription("Increase Focus duration")
-            .assertHeightIsAtLeast(48.dp)
-            .assertWidthIsAtLeast(48.dp)
-
-        composeRule.onNode(hasText("Tasks") or hasContentDescription("Tasks")).performClick()
-        composeRule.onNodeWithContentDescription("More actions for Accessibility audit").performClick()
-        composeRule.onNodeWithText("Delete")
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
     }
@@ -372,11 +386,18 @@ class PomodoroughScreenTest {
     fun navigationDestinationsHaveOneSemanticTargetEach() {
         setScreen(AppState(ready = true, authStatus = AuthStatus.SignedIn))
 
-        listOf("Timer", "Tasks", "Settings", "History").forEach { label ->
+        listOf("Settings", "Open mountains").forEach { label ->
             composeRule.onAllNodes(hasText(label) or hasContentDescription(label))
                 .assertCountEquals(1)
         }
-        composeRule.onNode(hasText("Account") or hasContentDescription("Account")).assertExists()
+        composeRule.onNodeWithTag(TodayMountainsStripTag).performClick()
+        composeRule.onNodeWithTag(MountainsScreenTag).assertExists()
+        composeRule.onAllNodes(hasContentDescription("Back")).assertCountEquals(1)
+        composeRule.onNodeWithTag(RouteBackButtonTag).performClick()
+
+        composeRule.onNodeWithTag(SettingsButtonTag).performClick()
+        composeRule.onNodeWithTag(SettingsScreenTag).assertExists()
+        composeRule.onAllNodes(hasContentDescription("Back")).assertCountEquals(1)
     }
 
     @Test
@@ -428,17 +449,22 @@ class PomodoroughScreenTest {
             }
         }
 
-        composeRule.onNode(hasText("Account") or hasContentDescription("Account")).performClick()
-        composeRule.onNodeWithText("Open Sync routes").performScrollTo().performClick()
+        composeRule.onNodeWithTag(SettingsButtonTag).performClick()
+        composeRule.onNodeWithTag(SettingsScreenTag).performScrollToNode(hasText("Room"))
         composeRule.onNodeWithText("Room").performClick()
         assertEquals(ReplicationMode.IROH, selectedMode)
         composeRule.runOnIdle {
             network = IrohNetworkState(mode = ReplicationMode.OFFLINE)
         }
-        composeRule.onNodeWithText("Room invites grant full read and write access.", substring = true)
-            .assertExists()
-        composeRule.onNodeWithContentDescription("Room invite").performClick()
-        composeRule.onNodeWithText("Join room").assertIsNotEnabled()
+        val privacyMatcher = hasText("Room invites grant full read and write access.", substring = true)
+        composeRule.onNodeWithTag(SettingsScreenTag).performScrollToNode(privacyMatcher)
+        composeRule.onNode(privacyMatcher).assertExists()
+        val inviteMatcher = hasContentDescription("Room invite")
+        composeRule.onNodeWithTag(SettingsScreenTag).performScrollToNode(inviteMatcher)
+        composeRule.onNode(inviteMatcher).performClick()
+        val joinMatcher = hasText("Join room")
+        composeRule.onNodeWithTag(SettingsScreenTag).performScrollToNode(joinMatcher)
+        composeRule.onNode(joinMatcher).assertIsNotEnabled()
         assertNull(joined)
     }
 

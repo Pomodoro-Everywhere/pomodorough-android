@@ -107,7 +107,11 @@ data class IrohOperationRecord(
             if (wireValue.canonicalTimer == null) operation["canonicalTimer"] = JsonNull
             if (wireValue.selectedTaskId == null) operation["selectedTaskId"] = JsonNull
             operation["history"] = JsonArray(value.history.map { item ->
-                JsonObject(IrohJson.strict.encodeToJsonElement(item).jsonObject - "pending")
+                val cleaned = item.copy(
+                    startedAt = if (item.startEstimated == true) null else item.startedAt,
+                    startEstimated = null,
+                )
+                JsonObject(IrohJson.strict.encodeToJsonElement(cleaned).jsonObject - "pending")
             })
             return IrohOperationRecord(IrohDomain.genesis, deviceId, JsonObject(operation))
         }
@@ -152,12 +156,14 @@ data class IrohOperationRecord(
             requireExactKeys(record.operation, keys.first, keys.second)
             if (domain == IrohDomain.timer && record.operation["type"]?.jsonString() == CommandType.Retarget) {
                 require("taskId" in record.operation) { "Retarget task assignment is missing" }
+                requireOmittedNulls(record.operation, setOf("openEnded"))
             } else {
                 requireOmittedNulls(
                     record.operation,
                     keys.second - if (domain == IrohDomain.genesis) setOf("selectedTaskId") else emptySet(),
                 )
             }
+            if (domain == IrohDomain.timer) requireOpenEndedTrueIfPresent(record.operation)
             if (domain == IrohDomain.genesis) validateGenesisShape(record.operation)
             record.validate()
             return record
@@ -196,14 +202,16 @@ data class IrohOperationRecord(
             val timer = operation["canonicalTimer"]
             if (timer != null && timer !is JsonNull) {
                 val timerObject = timer.jsonObject
+                val timerOptional = setOf("taskId", "startedByDeviceId", "lastIntent", "startedAt", "openEnded")
                 requireExactKeys(
                     timerObject,
                     setOf(
                         "id", "phase", "status", "plannedDurationMs", "elapsedAtAnchorMs", "anchorAt",
                     ),
-                    setOf("taskId", "startedByDeviceId", "lastIntent"),
+                    timerOptional,
                 )
-                requireOmittedNulls(timerObject, setOf("taskId", "startedByDeviceId", "lastIntent"))
+                requireOmittedNulls(timerObject, timerOptional)
+                requireOpenEndedTrueIfPresent(timerObject)
                 timerObject["lastIntent"]?.takeUnless { it is JsonNull }?.let { intent ->
                     requireExactKeys(
                         intent.jsonObject,
@@ -211,16 +219,17 @@ data class IrohOperationRecord(
                     )
                 }
             }
+            val historyOptional = setOf(
+                "commandId", "taskId", "completedAt", "endedAt", "elapsedMs", "startedAt", "openEnded",
+            )
             (operation["history"] as? JsonArray)?.forEach { item ->
                 requireExactKeys(
                     item.jsonObject,
                     setOf("id", "timerId", "phase", "status", "plannedDurationMs"),
-                    setOf("commandId", "taskId", "completedAt", "endedAt", "elapsedMs"),
+                    historyOptional,
                 )
-                requireOmittedNulls(
-                    item.jsonObject,
-                    setOf("commandId", "taskId", "completedAt", "endedAt", "elapsedMs"),
-                )
+                requireOmittedNulls(item.jsonObject, historyOptional)
+                requireOpenEndedTrueIfPresent(item.jsonObject)
             } ?: throw IllegalArgumentException("Genesis history is invalid")
             (operation["tasks"] as? JsonArray)?.forEach { task ->
                 requireExactKeys(task.jsonObject, setOf("id", "title"))
@@ -232,30 +241,43 @@ data class IrohOperationRecord(
             )
         }
 
+        private fun requireOpenEndedTrueIfPresent(obj: JsonObject) {
+            val element = obj["openEnded"] ?: return
+            val primitive = element as? JsonPrimitive
+                ?: throw IllegalArgumentException("openEnded must be true")
+            require(!primitive.isString && primitive.booleanOrNull == true) {
+                "openEnded must be true when present"
+            }
+        }
+
         private fun validateCanonicalTimer(timer: CanonicalTimer) {
-            require(IrohProtocolV1.isIdentifier(timer.id) && timer.phase in TimerPhase.all &&
+            require(IrohProtocolV2.isIdentifier(timer.id) && timer.phase in TimerPhase.all &&
                 timer.status in timerStatuses &&
                 timer.plannedDurationMs in DurationLimits.MinMs..MaxTimerDurationMs &&
-                timer.elapsedAtAnchorMs in 0..timer.plannedDurationMs &&
+                (timer.openEnded == null || (timer.openEnded == true && timer.phase == TimerPhase.Focus)) &&
+                timer.elapsedAtAnchorMs in 0..timer.elapsedLimitMs &&
                 parseInstant(timer.anchorAt) &&
-                (timer.taskId?.let(IrohProtocolV1::isIdentifier) ?: true) &&
-                (timer.startedByDeviceId?.let(IrohProtocolV1::isIdentifier) ?: true)
+                (timer.startedAt?.let(::parseInstant) ?: true) &&
+                (timer.taskId?.let(IrohProtocolV2::isIdentifier) ?: true) &&
+                (timer.startedByDeviceId?.let(IrohProtocolV2::isIdentifier) ?: true)
             ) { "Genesis timer is invalid" }
             timer.lastIntent?.let { intent ->
-                require(intent.type in commandTypes && IrohProtocolV1.isIdentifier(intent.commandId) &&
+                require(intent.type in commandTypes && IrohProtocolV2.isIdentifier(intent.commandId) &&
                     parseInstant(intent.occurredAt) && intent.deviceId == null
                 ) { "Genesis timer intent is invalid" }
             }
         }
 
         private fun validateHistory(item: HistoryItem) {
-            require(IrohProtocolV1.isIdentifier(item.id) &&
-                IrohProtocolV1.isIdentifier(item.timerId) &&
-                (item.commandId?.let(IrohProtocolV1::isIdentifier) ?: true) &&
+            require(IrohProtocolV2.isIdentifier(item.id) &&
+                IrohProtocolV2.isIdentifier(item.timerId) &&
+                (item.commandId?.let(IrohProtocolV2::isIdentifier) ?: true) &&
                 item.phase in TimerPhase.all && item.status in historyStatuses &&
                 item.plannedDurationMs in DurationLimits.MinMs..MaxTimerDurationMs &&
-                (item.elapsedMs?.let { it in 0..item.plannedDurationMs } ?: true) &&
-                !item.pending && (item.taskId?.let(IrohProtocolV1::isIdentifier) ?: true)
+                (item.openEnded == null || (item.openEnded == true && item.phase == TimerPhase.Focus)) &&
+                (item.elapsedMs?.let { it in 0..item.elapsedLimitMs } ?: true) &&
+                (item.startedAt?.let(::parseInstant) ?: true) &&
+                !item.pending && (item.taskId?.let(IrohProtocolV2::isIdentifier) ?: true)
             ) { "Genesis history is invalid" }
             require(item.completedAt?.let(::parseInstant) ?: (item.status != TimerStatus.Completed)) {
                 "Completed genesis history requires a valid completion time: ${item.timerId}"
@@ -266,12 +288,15 @@ data class IrohOperationRecord(
         }
 
         private fun validateTimer(value: TimerCommand) {
-            require(IrohProtocolV1.isIdentifier(value.id) &&
-                IrohProtocolV1.isIdentifier(value.timerId) &&
+            val maxElapsed = if (value.phase == TimerPhase.Focus) MaxTimerDurationMs else value.plannedDurationMs
+            require(IrohProtocolV2.isIdentifier(value.id) &&
+                IrohProtocolV2.isIdentifier(value.timerId) &&
                 value.deviceSequence in 1..SyncWireBounds.MaxSafeInteger &&
                 value.type in commandTypes && value.phase in TimerPhase.all &&
                 value.plannedDurationMs in DurationLimits.MinMs..MaxTimerDurationMs &&
-                value.observedElapsedMs in 0..value.plannedDurationMs &&
+                (value.openEnded == null ||
+                    (value.openEnded == true && value.type == CommandType.Start && value.phase == TimerPhase.Focus)) &&
+                value.observedElapsedMs in 0..maxElapsed &&
                 (value.type != CommandType.Start || value.observedElapsedMs == 0L) &&
                 retargetTaskValid(value)
             ) { "Timer operation is invalid" }
@@ -334,7 +359,7 @@ data class IrohOperationRecord(
             IrohDomain.timer -> setOf(
                 "id", "deviceSequence", "timerId", "type", "phase", "plannedDurationMs",
                 "occurredAt", "hlcWallMs", "hlcCounter", "observedElapsedMs",
-            ) to setOf("taskId")
+            ) to setOf("taskId", "openEnded")
             IrohDomain.task -> setOf(
                 "id", "taskId", "type", "occurredAt", "hlcWallMs", "hlcCounter",
             ) to setOf("title")

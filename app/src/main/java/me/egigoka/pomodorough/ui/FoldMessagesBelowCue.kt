@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -35,6 +36,7 @@ import me.egigoka.pomodorough.R
 // tracks how much of the message cards the pane's scroll still hides.
 internal class FoldMessagesBelow(private val scroll: ScrollState) {
     var messagesHeight by mutableIntStateOf(0)
+    var cueHeight by mutableIntStateOf(0)
 
     // The cards are the last part of the pane's scroll, followed only by the
     // pane's bottom padding. More scroll left below than that padding means
@@ -44,15 +46,16 @@ internal class FoldMessagesBelow(private val scroll: ScrollState) {
         return scroll.maxValue - scroll.value > bottomPaddingPx + ScrollRoundingPx
     }
 
-    // Shows every card when they fit the visible part. Otherwise the first
-    // tap brings the first card's top to the top of the visible part, and
-    // each later tap moves on by one visible part, so the user reads every
+    // Shows every card when they fit the pane once the cue clears. Otherwise
+    // the first tap brings the first card's top to the top of the visible part,
+    // and each later tap moves on by one visible part, so the user reads every
     // card in order and the cue goes away at the end.
     suspend fun reveal(paddingPx: Float) {
         val visible = scroll.viewportSize - paddingPx * 2
+        val paneVisible = scroll.viewportSize + cueHeight - paddingPx * 2
         val firstCardTop = (scroll.maxValue + visible - messagesHeight).coerceAtLeast(0f)
         val target = when {
-            messagesHeight <= visible -> scroll.maxValue.toFloat()
+            messagesHeight <= paneVisible -> scroll.maxValue.toFloat()
             scroll.value < firstCardTop - ScrollRoundingPx -> firstCardTop
             else -> scroll.value + visible
         }
@@ -71,8 +74,13 @@ internal fun FoldMessagesBelowCue(below: FoldMessagesBelow, panePadding: Dp) {
     val scope = rememberCoroutineScope()
     TextButton(
         onClick = { scope.launch { below.reveal(paddingPx) } },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = panePadding).heightIn(min = TouchTargetMinimum)
-            .semantics { liveRegion = LiveRegionMode.Polite }.testTag(FoldMessagesBelowCueTag),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onSizeChanged { below.cueHeight = it.height }
+            .padding(horizontal = panePadding)
+            .heightIn(min = TouchTargetMinimum)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .testTag(FoldMessagesBelowCueTag),
         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onBackground),
     ) {
         Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null)

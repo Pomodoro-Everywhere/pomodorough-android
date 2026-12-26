@@ -50,6 +50,7 @@ internal class AlarmCoordinator(
     private val completionAlertPolicy: CompletionAlertPolicy,
     private val eventSink: AlarmCoordinatorEventSink,
     private val endAnnouncementStore: CompletionAlertStore,
+    private val flowZeroAnnouncementStore: CompletionAlertStore = NoOpCompletionAlertStore,
 ) {
     private val completionAlertLock = Any()
     @Volatile private var currentCompletionAlertTimerId = alertStore.load()
@@ -60,6 +61,7 @@ internal class AlarmCoordinator(
     // again for the same end, and it is withdrawn when that timer leaves the
     // projection, so it never outlives a sign-out or a remote stop.
     @Volatile private var currentEndAnnouncementTimerId = endAnnouncementStore.load()
+    @Volatile private var currentFlowZeroTimerId = flowZeroAnnouncementStore.load()
 
     val completionAlertTimerId: String? get() = currentCompletionAlertTimerId
 
@@ -78,6 +80,35 @@ internal class AlarmCoordinator(
         cancelAlarm()
         stopCompletionAlert(currentCompletionAlertTimerId)
         withdrawEndAnnouncement(cancelNotification = true)
+        clearFlowZeroAnnouncement()
+    }
+
+    /** DESIGN §7: marks the one-shot soft alert at zero for an open-ended focus. */
+    fun markFlowZeroAnnouncement(timerId: String): Boolean = synchronized(completionAlertLock) {
+        if (currentFlowZeroTimerId == timerId) return@synchronized false
+        if (!flowZeroAnnouncementStore.save(timerId)) {
+            emitPersistenceFailure(CompletionAlertPersistenceFailure.Save)
+            return@synchronized false
+        }
+        currentFlowZeroTimerId = timerId
+        true
+    }
+
+    fun reconcileFlowZeroAnnouncement(timer: CanonicalTimer?) {
+        val timerId = currentFlowZeroTimerId ?: return
+        if (timer?.id == timerId && timer.isOpenEndedFocus && timer.status in ActiveFlowStatuses) return
+        clearFlowZeroAnnouncement()
+    }
+
+    private fun clearFlowZeroAnnouncement() {
+        synchronized(completionAlertLock) {
+            if (currentFlowZeroTimerId == null) return
+            if (flowZeroAnnouncementStore.save(null)) {
+                currentFlowZeroTimerId = null
+            } else {
+                emitPersistenceFailure(CompletionAlertPersistenceFailure.Clear)
+            }
+        }
     }
 
     fun markCompletionAlert(timerId: String): AlarmTransition.CompletionAlert {
@@ -170,6 +201,12 @@ internal class AlarmCoordinator(
 }
 
 private val AnnouncedEndStatuses = setOf(TimerStatus.Running, TimerStatus.Completed)
+private val ActiveFlowStatuses = setOf(TimerStatus.Running, TimerStatus.Paused)
+
+private object NoOpCompletionAlertStore : CompletionAlertStore {
+    override fun load(): String? = null
+    override fun save(timerId: String?): Boolean = true
+}
 
 internal class TimerAlarmSchedulerPort(
     private val scheduler: TimerAlarmScheduler,

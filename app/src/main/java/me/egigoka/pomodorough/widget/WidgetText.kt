@@ -23,19 +23,25 @@ internal object WidgetText {
     ): String = when (timing) {
         is TimerSurfaceTiming.Running ->
             context.getString(R.string.widget_status_ends_at, wallClock(timing.endsAtMs))
+        is TimerSurfaceTiming.Flowing ->
+            context.getString(R.string.widget_status_flow, TimerSurfaceTiming.formatOvertimeClock(timing.overtimeMs))
         is TimerSurfaceTiming.PlannedEndPassed ->
             context.getString(R.string.widget_status_end_passed, wallClock(timing.plannedEndMs))
         is TimerSurfaceTiming.Paused -> context.getString(
             R.string.widget_status_paused,
             TimerSurfaceTiming.formatClock(timing.remainingMs),
         )
+        is TimerSurfaceTiming.PausedFlow -> context.getString(
+            R.string.widget_status_paused,
+            TimerSurfaceTiming.formatOvertimeClock(timing.overtimeMs),
+        )
         TimerSurfaceTiming.Idle -> context.getString(R.string.widget_status_ready)
     }
 
     fun toggleLabel(context: Context, timing: TimerSurfaceTiming): String = when (timing) {
-        is TimerSurfaceTiming.Running -> context.getString(R.string.pause)
+        is TimerSurfaceTiming.Running, is TimerSurfaceTiming.Flowing -> context.getString(R.string.pause)
         is TimerSurfaceTiming.PlannedEndPassed -> context.getString(R.string.widget_open)
-        is TimerSurfaceTiming.Paused -> context.getString(R.string.resume)
+        is TimerSurfaceTiming.Paused, is TimerSurfaceTiming.PausedFlow -> context.getString(R.string.resume)
         TimerSurfaceTiming.Idle -> context.getString(R.string.widget_start)
     }
 }

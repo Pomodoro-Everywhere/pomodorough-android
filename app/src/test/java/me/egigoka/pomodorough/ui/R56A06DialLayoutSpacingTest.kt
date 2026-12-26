@@ -116,9 +116,11 @@ class R56A06DialLayoutSpacingTest {
     @Test
     fun portraitTimerHeroAddsSpacingBeforeOutcomeOnlyWhenShown() {
         val completedTimer = timer(TimerStatus.Completed)
+        val heroState = idleHeroState().copy(timer = completedTimer)
+        val noOp = TimerHeroActions({}, {}, {}, {}, {})
         compose.setContent {
             PomodoroughTheme(darkTheme = false) {
-                StaticPomodoroughScreen(AppState(ready = true, authStatus = AuthStatus.SignedOut, timer = completedTimer))
+                TimerHero(heroState, noOp, modifier = Modifier.testTag("hero"))
             }
         }
         val selector = compose.onNode(hasText(string(R.string.focus_task))).fetchSemanticsNode().boundsInRoot
@@ -141,40 +143,6 @@ class R56A06DialLayoutSpacingTest {
         val selector = compose.onNode(hasText(string(R.string.focus_task))).fetchSemanticsNode().boundsInRoot
         val heroPadding = with(compose.density) { PortraitHeroPadding.toPx() }
         assertEquals("no phantom outcome spacer below selector", heroPadding, hero.bottom - selector.bottom, 1f)
-    }
-
-    @Test
-    @Config(qualifiers = "en-w1280dp-h800dp-land")
-    fun expandedTimerPaneAddsSpacingBeforeOutcomeOnlyWhenShown() {
-        val completedTimer = timer(TimerStatus.Completed)
-        compose.setContent {
-            PomodoroughTheme(darkTheme = false) {
-                StaticPomodoroughScreen(AppState(ready = true, authStatus = AuthStatus.SignedOut, timer = completedTimer))
-            }
-        }
-        val progress = compose.onNode(hasContentDescription(string(R.string.pomodoro_progress, 0)))
-            .fetchSemanticsNode().boundsInRoot
-        val outcome = compose.onNode(hasText(string(R.string.session_complete))).fetchSemanticsNode().boundsInRoot
-        val expectedGap = with(compose.density) { 8.dp.toPx() }
-        assertEquals("outcome 8dp below long-break progress", expectedGap, outcome.top - progress.bottom, 1f)
-    }
-
-    @Test
-    @Config(qualifiers = "en-w1280dp-h800dp-land")
-    fun expandedTimerPaneOmitsOutcomeSpacerWhenIdle() {
-        val heroState = idleHeroState()
-        val noOp = TimerHeroActions({}, {}, {}, {}, {})
-        compose.setContent {
-            PomodoroughTheme(darkTheme = false) {
-                TimerPaneHero(heroState, noOp, viewportHeight = 700.dp, modifier = Modifier.testTag("pane_hero"))
-            }
-        }
-        compose.onNode(hasText(string(R.string.session_complete))).assertDoesNotExist()
-        val paneHero = bounds("pane_hero")
-        val progress = compose.onNode(hasContentDescription(string(R.string.pomodoro_progress, 0)))
-            .fetchSemanticsNode().boundsInRoot
-        val heroPadding = with(compose.density) { PortraitHeroPadding.toPx() }
-        assertEquals("no phantom outcome spacer below progress", heroPadding, paneHero.bottom - progress.bottom, 1f)
     }
 
     @Test
