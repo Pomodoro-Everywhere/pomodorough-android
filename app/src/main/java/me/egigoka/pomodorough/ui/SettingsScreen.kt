@@ -19,6 +19,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -45,6 +50,14 @@ internal fun SettingsScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    var signInAttempts by remember { mutableIntStateOf(0) }
+    LaunchedEffect(state.notice, signInAttempts) {
+        if (state.notice != null) ui.settingsListState.scrollToItem(0)
+    }
+    val settingsActions = actions.copy(onSignIn = {
+        signInAttempts += 1
+        actions.onSignIn()
+    })
     Box(
         modifier = Modifier.fillMaxSize().scaffoldContentAboveKeyboard(padding),
         contentAlignment = Alignment.TopCenter,
@@ -56,7 +69,7 @@ internal fun SettingsScreen(
         ) {
             item(key = "settings_bar") { SubRouteTopBar(stringResource(R.string.settings), onBack) }
             settingsMessages(state, contentActions)
-            settingsBodyItems(state, actions, ui, mutationsEnabled) {
+            settingsBodyItems(state, settingsActions, ui, mutationsEnabled) {
                 launchNotificationSettings(context.packageName) { context.startActivity(it) }
             }
         }

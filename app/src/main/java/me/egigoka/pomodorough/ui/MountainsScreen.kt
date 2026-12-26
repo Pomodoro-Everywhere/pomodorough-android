@@ -67,6 +67,7 @@ import java.time.format.FormatStyle
 import java.util.Locale
 import kotlin.math.abs
 import me.egigoka.pomodorough.R
+import me.egigoka.pomodorough.domain.elapsedMinutes
 import me.egigoka.pomodorough.data.AppState
 import me.egigoka.pomodorough.data.HistoryItem
 import me.egigoka.pomodorough.data.LandscapeCoordMax
@@ -502,13 +503,13 @@ private fun peakDisplaySummary(
         // LANDSCAPE.md & DESIGN §7: never show an estimated start as a fact.
         val timeIso = if (peak.startedAt != null && row?.startEstimated != true) peak.startedAt else peak.endedAt
         val clock = formatShortClock(timeIso, zone)
-        val duration = formatTaskDuration(peak.elapsedMs)
+        val duration = formatMinutes(elapsedMinutes(peak.elapsedMs))
         PeakDisplaySummary(title, if (clock.isNotEmpty()) "$clock · $duration" else duration)
     }
     is LandscapePeak.Span -> {
         val span = spans.getOrNull(peak.span)
         val title = span?.let { formatSpanLabel(range, it) }.orEmpty()
-        val duration = formatTaskDuration(peak.elapsedMs)
+        val duration = formatMinutes(elapsedMinutes(peak.elapsedMs))
         PeakDisplaySummary(title, stringResource(R.string.mountains_span_summary, peak.sessions, duration))
     }
 }
