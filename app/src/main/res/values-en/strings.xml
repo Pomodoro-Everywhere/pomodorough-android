@@ -90,7 +90,7 @@
     <string name="share">Share</string>
     <string name="refresh">Refresh</string>
     <string name="privacy_access">PRIVACY &amp; ACCESS</string>
-    <string name="room_invites_grant_full_read_and_write_access">Room invites grant full read and write access. Version 1 has no member revocation.</string>
+    <string name="room_invites_grant_full_read_and_write_access">Room invites grant full read and write access. Current rooms have no member revocation.</string>
     <string name="direct_connections_reveal_peer_ip_addresses_relay_traffic">Direct connections reveal peer IP addresses. Relay traffic is end-to-end encrypted, but relay operators can observe endpoint IDs, IP addresses, timing, and transfer volume.</string>
     <string name="peer_networking_runs_only_while_pomodorough_is_in">Peer networking runs only while Pomodorough is in the foreground. No online peer is normal; changes remain durable until peers return.</string>
     <string name="leave_iroh_room">Leave room?</string>

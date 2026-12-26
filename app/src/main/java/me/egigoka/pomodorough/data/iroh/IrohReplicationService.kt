@@ -16,6 +16,15 @@ interface IrohReplicationStore {
         after: String?,
         limit: Int,
     ): Pair<List<IrohInventoryEntry>, String?>
+    suspend fun inventory(
+        roomId: String,
+        after: String?,
+        limit: Int,
+        includeTaskPlans: Boolean,
+    ): Pair<List<IrohInventoryEntry>, String?> = inventory(roomId, after, limit).let { (entries, next) ->
+        if (includeTaskPlans) entries to next
+        else entries.filter { it.domain != IrohDomain.taskPlan } to next
+    }
     suspend fun operations(
         roomId: String,
         references: List<IrohInventoryReference>,
@@ -59,6 +68,8 @@ class IrohReplicationService internal constructor(
 
     private val _state = MutableStateFlow(IrohNetworkState())
     val state: StateFlow<IrohNetworkState> = _state.asStateFlow()
+    private val _endpointTicket = MutableStateFlow<Pair<String, String>?>(null)
+    val endpointTicket: StateFlow<Pair<String, String>?> = _endpointTicket.asStateFlow()
 
     private val transport = IrohEndpointTransport()
     private val lifecycle = IrohEndpointLifecycle(binding, ::handleEndpointEvent)
@@ -75,7 +86,11 @@ class IrohReplicationService internal constructor(
         sessions = lifecycle,
         authentication = authentication,
         transport = transport,
-        dependencies = IrohIncomingRpcDependencies(store::inventory, store::operations),
+        dependencies = IrohIncomingRpcDependencies(
+            inventory = store::inventory,
+            operations = store::operations,
+            inventoryFiltered = store::inventory,
+        ),
         onEvent = ::handleIncomingEvent,
     )
     private val synchronization = IrohPeerSynchronization(
@@ -163,7 +178,11 @@ class IrohReplicationService internal constructor(
                     recoveryAttemptFailed = false,
                 )
             }
+            is IrohEndpointEvent.TicketRefreshed -> {
+                _endpointTicket.value = event.roomId to event.endpointTicket
+            }
             IrohEndpointEvent.Stopped -> {
+                _endpointTicket.value = null
                 _state.value = _state.value.copy(
                     status = if (_state.value.identityRecovery == null) {
                         IrohConnectionStatus.STOPPED

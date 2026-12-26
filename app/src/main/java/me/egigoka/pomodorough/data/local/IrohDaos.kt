@@ -114,9 +114,19 @@ interface IrohRecordsDao {
 }
 
 @Dao
+interface IrohTaskPlanRecordsDao {
+    @Query(
+        "SELECT * FROM iroh_operations WHERE roomId = :roomId AND domain = :domain " +
+            "ORDER BY operationId COLLATE BINARY",
+    )
+    suspend fun irohOperationsByDomain(roomId: String, domain: String): List<IrohOperationEntity>
+}
+
+@Dao
 interface IrohInventoryDao {
     @Query(
         "SELECT * FROM iroh_operations WHERE roomId = :roomId AND " +
+            "(:includeTaskPlans = 1 OR domain != 'taskPlan') AND " +
             "(:afterDomain IS NULL OR domain > :afterDomain COLLATE BINARY OR " +
             "(domain = :afterDomain AND operationId > :afterId COLLATE BINARY)) " +
             "ORDER BY domain COLLATE BINARY, operationId COLLATE BINARY LIMIT :limit",
@@ -126,6 +136,7 @@ interface IrohInventoryDao {
         afterDomain: String?,
         afterId: String?,
         limit: Int,
+        includeTaskPlans: Int = 1,
     ): List<IrohOperationEntity>
 }
 
@@ -161,7 +172,7 @@ interface IrohRoomCheckpointsDao {
     suspend fun deleteAllIrohRoomCheckpoints()
 
     @Query(
-        "SELECT * FROM iroh_operations WHERE roomId = :roomId AND domain != 'genesis' AND (" +
+        "SELECT * FROM iroh_operations WHERE roomId = :roomId AND domain NOT IN ('genesis', 'taskPlan') AND (" +
             ":hasCursor = 0 " +
             "OR hlcWallMs > :afterWallMs " +
             "OR (hlcWallMs = :afterWallMs AND hlcCounter > :afterCounter) " +
@@ -185,7 +196,7 @@ interface IrohRoomCheckpointsDao {
     ): List<IrohOperationEntity>
 
     @Query(
-        "SELECT * FROM iroh_operations WHERE roomId = :roomId AND domain != 'genesis' AND (" +
+        "SELECT * FROM iroh_operations WHERE roomId = :roomId AND domain NOT IN ('genesis', 'taskPlan') AND (" +
             "hlcWallMs > :frontierWallMs " +
             "OR (hlcWallMs = :frontierWallMs AND hlcCounter > :frontierCounter) " +
             "OR (hlcWallMs = :frontierWallMs AND hlcCounter = :frontierCounter AND originDeviceId > :frontierDeviceId COLLATE BINARY) " +
@@ -204,7 +215,7 @@ interface IrohRoomCheckpointsDao {
     ): List<IrohOperationEntity>
 
     @Query(
-        "SELECT COUNT(*) FROM iroh_operations WHERE roomId = :roomId AND domain != 'genesis' AND (" +
+        "SELECT COUNT(*) FROM iroh_operations WHERE roomId = :roomId AND domain NOT IN ('genesis', 'taskPlan') AND (" +
             "hlcWallMs > :frontierWallMs " +
             "OR (hlcWallMs = :frontierWallMs AND hlcCounter > :frontierCounter) " +
             "OR (hlcWallMs = :frontierWallMs AND hlcCounter = :frontierCounter AND originDeviceId > :frontierDeviceId COLLATE BINARY) " +
@@ -221,7 +232,7 @@ interface IrohRoomCheckpointsDao {
     ): Int
 
     @Query(
-        "SELECT hlcWallMs, hlcCounter FROM iroh_operations WHERE roomId = :roomId " +
+        "SELECT hlcWallMs, hlcCounter FROM iroh_operations WHERE roomId = :roomId AND domain != 'taskPlan' " +
             "ORDER BY hlcWallMs DESC, hlcCounter DESC LIMIT 1",
     )
     suspend fun irohMaxClock(roomId: String): IrohClockRow?

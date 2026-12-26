@@ -211,6 +211,7 @@ class TimerRepository(
     private var completionSupported = false
     private var planSyncError = false
     private var planSupported = false
+    @Volatile private var supportsOpenEnded: Boolean? = null
     private val centralizedAccountSync = CentralizedAccountSyncAggregate(
         eventSink = AccountWorkspaceEventSink {},
     )
@@ -376,7 +377,7 @@ class TimerRepository(
         initialOnline = currentOnlineState(),
         json = json,
         host = centralizedSyncRuntimeHost(),
-        executeSync = { request -> auth.authorized { api.sync(it, request) } },
+        executeSync = ::executeCentralizedSync,
         openRevisionStream = { listener: EventSourceListener ->
             auth.authorized { api.revisionStream(it, listener) }
         },
@@ -1129,6 +1130,7 @@ class TimerRepository(
         val sentPhysicalMs = currentTimeMillis()
         val sentElapsedRealtimeMs = elapsedRealtimeMillis()
         val response = auth.authorized(api::bootstrap)
+        response.serverSupportsOpenEnded?.let { supportsOpenEnded = it }
         val receivedPhysicalMs = currentTimeMillis()
         val receivedElapsedRealtimeMs = elapsedRealtimeMillis()
         return TimedBootstrap(
@@ -1890,6 +1892,9 @@ class TimerRepository(
     private suspend fun executeStartFocus(parsed: StartParseResult, openEndedDefault: Boolean) {
         val taskId = ensureTaskForStart(parsed.task)
         if (taskId != null && state.value.selectedTaskId != taskId) selectTask(taskId)
+        if (taskId != null && state.value.todayPlan.none { it.taskId == taskId }) {
+            planTaskForToday(taskId, position = "first")
+        }
         startSession(
             phase = TimerPhase.Focus,
             plannedDurationMs = parsed.plannedDurationMs,
@@ -2247,6 +2252,7 @@ class TimerRepository(
             completionSupported = false
             planSyncError = false
             planSupported = false
+            supportsOpenEnded = null
         }
         taskScope = ""
         try {
@@ -2308,14 +2314,18 @@ class TimerRepository(
 
     private suspend fun applyDayPlanMutation(action: DayPlanAction) {
         initialize()
-        actionMutex.withLock {
+        var mutated = false
+        mutationLock.withLock {
             if (mutationsBlocked() || taskScope.isEmpty()) return@withLock
-            if (applyDayPlanLocked(action)) {
-                publish()
-                if (authStatus == AuthStatus.SignedIn && replicationMode() == ReplicationMode.CENTRALIZED) {
-                    requestSync(force = true)
-                }
+            mutated = mutationLock.commitAndInstall {
+                applyDayPlanLocked(action).also { if (it) publish() }
             }
+        }
+        if (!mutated) return
+        if (authStatus == AuthStatus.SignedIn && replicationMode() == ReplicationMode.CENTRALIZED) {
+            requestSync(force = true)
+        } else if (replicationMode() == ReplicationMode.IROH) {
+            afterLocalMutation()
         }
     }
 
@@ -3293,7 +3303,7 @@ class TimerRepository(
         clockSample: ServerClockSample,
         plan: CentralizedBootstrapPreparationTransition.Planned,
     ): BootstrapResolutionAttempt {
-        val request = plan.request
+        val request = bootstrapResolutionWireRequest(plan.request, bootstrap)
         val reconciled = plan.pending
         val resolution = request.toEntity(profile)
         // The prepared resolution publishes the reconciled queues: only the
@@ -3342,6 +3352,7 @@ class TimerRepository(
         )
         try {
             val response = auth.authorized { api.resolveBootstrap(it, attempt.request) }
+            response.serverSupportsOpenEnded?.let { supportsOpenEnded = it }
             val receivedPhysicalMs = currentTimeMillis()
             val receivedElapsedRealtimeMs = elapsedRealtimeMillis()
             val shouldSync = applyBootstrapResponse(
@@ -3420,7 +3431,8 @@ class TimerRepository(
         if (canonicalResponse.revision < attempt.request.expectedRevision ||
             canonicalResponse.revision < local.revision
         ) throw SyncProtocolException("Bootstrap resolution returned a regressed revision")
-        applyBootstrapResolution(attempt.request, canonicalResponse, response, clockSample)
+        val effectiveCanonical = preserveLegacyOpenEnded(canonicalResponse, attempt.request.commands)
+        applyBootstrapResolution(attempt.request, effectiveCanonical, response, clockSample)
         pendingAutoStartOperations.isNotEmpty() ||
             pendingSelectedTaskOperations.isNotEmpty() ||
             eligiblePendingCommands().isNotEmpty()
@@ -3799,23 +3811,24 @@ class TimerRepository(
     ) {
         val snapshot = centralizedSyncSnapshot()
         val commands = snapshot.queues.commands.takeUnless { clearLocal }.orEmpty()
+        val effectiveResponse = if (clearLocal) response else preserveLegacyOpenEnded(response, commands)
         val delta = trustedClock.responsePhysicalDelta(clockSample)
         val application = centralizedSyncCoordinator.applyBootstrapInstallation(
             CentralizedBootstrapInstallationInput(
                 snapshot = snapshot,
                 profile = profile,
-                response = response,
+                response = effectiveResponse,
                 clearLocal = clearLocal,
-                sampledLocal = localWithClockSample(response, clockSample),
-                localizedTimer = localizedCanonicalTimer(response.canonicalTimer, commands, delta),
-                localizedHistory = localizedHistory(response.history, commands, delta),
+                sampledLocal = localWithClockSample(effectiveResponse, clockSample),
+                localizedTimer = localizedCanonicalTimer(effectiveResponse.canonicalTimer, commands, delta),
+                localizedHistory = localizedHistory(effectiveResponse.history, commands, delta),
                 projectionNow = Instant.ofEpochMilli(trustedClock.now(local, clockSample)),
             ),
         )
         val event = transitionCommitter.commit(
             RepositoryBootstrapInstallationTransition(
                 application = application,
-                response = response,
+                response = effectiveResponse,
                 clearLocal = clearLocal,
                 clockSample = clockSample,
                 retainedNeverSent = neverSentProof.filteredTo(application.pending.queues),
@@ -4420,9 +4433,60 @@ class TimerRepository(
         return attempt
     }
 
+    private suspend fun executeCentralizedSync(request: SyncRequest): SyncResponse {
+        val wireRequest = if (supportsOpenEnded == false) stripOpenEndedForWire(request) else request
+        return try {
+            auth.authorized { api.sync(it, wireRequest) }.also { response ->
+                response.serverSupportsOpenEnded?.let { supportsOpenEnded = it }
+            }
+        } catch (error: ApiException) {
+            if (supportsOpenEnded == null && error.statusCode == 400 &&
+                error.serverSupportsOpenEnded == false && hasOpenEndedStart(wireRequest)
+            ) {
+                supportsOpenEnded = false
+                auth.authorized { api.sync(it, stripOpenEndedForWire(request)) }.also { response ->
+                    response.serverSupportsOpenEnded?.let { supportsOpenEnded = it }
+                }
+            } else {
+                throw error
+            }
+        }
+    }
+
+    private fun hasOpenEndedStart(request: SyncRequest): Boolean =
+        request.commands.any { it.type == CommandType.Start && it.openEnded != null }
+
+    private fun stripOpenEndedForWire(request: SyncRequest): SyncRequest =
+        if (!hasOpenEndedStart(request)) request
+        else request.copy(commands = stripOpenEndedCommands(request.commands))
+
+    private fun bootstrapResolutionWireRequest(
+        request: BootstrapResolutionRequest,
+        bootstrap: SyncResponse,
+    ): BootstrapResolutionRequest =
+        if (supportsOpenEnded == false || bootstrap.serverSupportsOpenEnded == false) {
+            stripOpenEndedForWire(request)
+        } else {
+            request
+        }
+
+    private fun stripOpenEndedForWire(request: BootstrapResolutionRequest): BootstrapResolutionRequest =
+        if (request.commands.none { it.type == CommandType.Start && it.openEnded != null }) request
+        else request.copy(commands = stripOpenEndedCommands(request.commands))
+
+    private fun stripOpenEndedCommands(commands: List<TimerCommand>): List<TimerCommand> =
+        commands.map { command ->
+            if (command.type == CommandType.Start && command.openEnded != null) {
+                command.copy(openEnded = null)
+            } else {
+                command
+            }
+        }
+
     private suspend fun acceptSyncSnapshot(event: CentralizedSyncRuntimeEvent.SyncResponseReady) {
         val incarnation = event.response.taskCompletionIncarnation
         val planIncarnation = event.response.taskPlanIncarnation
+        event.response.serverSupportsOpenEnded?.let { supportsOpenEnded = it }
         val accepted = actionMutex.withLock {
             if (!currentSyncAttempt(event.attempt.identity)) return@withLock false
             applySyncResponse(event.attempt, event.response, event.receivedPhysicalMs, event.receivedElapsedRealtimeMs)
@@ -4538,20 +4602,21 @@ class TimerRepository(
             receivedPhysicalMs,
             receivedElapsedRealtimeMs,
         )
+        val effectiveResponse = preserveLegacyOpenEnded(response, attempt.request.commands)
         val delta = trustedClock.responsePhysicalDelta(clockSample)
         val application = centralizedSyncCoordinator.applySync(
             CentralizedSyncApplicationInput(
                 snapshot = centralizedSyncSnapshot(),
                 attempt = attempt,
-                response = response,
-                sampledLocal = localWithClockSample(response, clockSample),
+                response = effectiveResponse,
+                sampledLocal = localWithClockSample(effectiveResponse, clockSample),
                 localizedTimer = localizedCanonicalTimer(
-                    response.canonicalTimer,
+                    effectiveResponse.canonicalTimer,
                     attempt.request.commands,
                     delta,
                 ),
                 localizedHistory = localizedHistory(
-                    response.history,
+                    effectiveResponse.history,
                     attempt.request.commands,
                     delta,
                 ),
@@ -4559,10 +4624,25 @@ class TimerRepository(
             ),
         )
         val event = transitionCommitter.commit(
-            repositorySyncTransition(attempt, response, application, clockSample),
+            repositorySyncTransition(attempt, effectiveResponse, application, clockSample),
         )
         installSyncApplication(event.application, event.response, event.clockSample)
         if (activeSyncAttempt == attempt.identity) activeSyncAttempt = null
+    }
+
+    private fun preserveLegacyOpenEnded(
+        response: SyncResponse,
+        commands: List<TimerCommand>,
+    ): SyncResponse {
+        if (response.serverSupportsOpenEnded == true) return response
+        if (response.serverSupportsOpenEnded != false && supportsOpenEnded != false) return response
+        val timer = response.canonicalTimer ?: return response
+        if (timer.openEnded == true) return response
+        val isLocalFlow = commands.any { it.type == CommandType.Start && it.timerId == timer.id && it.openEnded == true } ||
+            pending.any { it.type == CommandType.Start && it.timerId == timer.id && it.openEnded == true } ||
+            (canonicalTimer?.id == timer.id && canonicalTimer?.openEnded == true) ||
+            (projection.timer?.id == timer.id && projection.timer?.openEnded == true)
+        return if (isLocalFlow) response.copy(canonicalTimer = timer.copy(openEnded = true)) else response
     }
 
     private fun repositorySyncTransition(
@@ -5554,7 +5634,9 @@ class TimerRepository(
         val allCommands = pending.map(::forTrustedWire).sortedBy(TimerCommand::deviceSequence)
         require(
             requestedCommands == eligibleCommands ||
-                allowLegacyFullCommandQueue && requestedCommands == allCommands,
+                requestedCommands == stripOpenEndedCommands(eligibleCommands) ||
+                allowLegacyFullCommandQueue &&
+                (requestedCommands == allCommands || requestedCommands == stripOpenEndedCommands(allCommands)),
         ) { "Saved bootstrap commands do not match local queues" }
         require(request.taskOperations.sortedWith(taskOperationComparator) ==
             pendingTaskOperations.map(::forTrustedWire).sortedWith(taskOperationComparator)

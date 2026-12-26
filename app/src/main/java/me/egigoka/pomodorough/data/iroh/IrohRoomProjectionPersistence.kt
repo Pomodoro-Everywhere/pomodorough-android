@@ -73,6 +73,7 @@ internal class IrohRoomProjectionPersistence(
         val room = checkNotNull(rooms.irohRoom(roomId)) { "Iroh room is missing" }
         val (genesisRecord, genesis) = loadGenesis(roomId)
         val pendingRecords = validatePendingEntities(roomId, pendingEntities, cpDao)
+            .filter { it.domain != IrohDomain.taskPlan }
         val base = baseSnapshot ?: WorkspaceCodec.decode(room.roomStateJson)
         val selected = effectiveSelectedTaskId(room, genesis, base, baseSnapshot)
         val now = Instant.ofEpochMilli(currentTimeMillis())
@@ -242,7 +243,8 @@ internal class IrohRoomProjectionPersistence(
         candidates += genesis.hlcWallMs to genesis.hlcCounter
         candidates += base.local.hlcWallMs to base.local.hlcCounter
         cpDao.irohMaxClock(roomId)?.let { candidates += it.hlcWallMs to it.hlcCounter }
-        pendingEntities.forEach { candidates += it.hlcWallMs to it.hlcCounter }
+        pendingEntities.filter { it.domain != IrohDomain.taskPlan.name }
+            .forEach { candidates += it.hlcWallMs to it.hlcCounter }
         return candidates.maxWith(compareBy<Pair<Long, Long>>({ it.first }, { it.second }))
     }
 
@@ -287,7 +289,7 @@ internal class IrohRoomProjectionPersistence(
             genesisRecord = genesisRecord,
             genesis = genesisRecord.decodeOperation(),
             base = baseSnapshot ?: WorkspaceCodec.decode(room.roomStateJson),
-            operations = parsed.filter { it.domain != IrohDomain.genesis }
+            operations = parsed.filter { it.domain != IrohDomain.genesis && it.domain != IrohDomain.taskPlan }
                 .sortedWith(IrohOperationRecord.canonicalComparator),
         )
     }

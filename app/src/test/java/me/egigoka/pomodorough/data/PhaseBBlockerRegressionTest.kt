@@ -64,6 +64,20 @@ class PhaseBBlockerRegressionTest {
     }
 
     @Test
+    fun typedStartFocusCreatesTaskInTodayInsteadOfLater() = runBlocking {
+        val repo = harness.startHealthy()
+        val parsed = repo.submitStartText("25 write report")
+        assertNotNull(parsed)
+        assertEquals(StartParseAction.StartFocus, parsed?.action)
+        val report = repo.state.value.tasks.firstOrNull { it.title == "write report" }
+        assertNotNull(report)
+        assertEquals(TimerStatus.Running, repo.state.value.timer?.status)
+        assertEquals(report!!.id, repo.state.value.timer?.taskId)
+        assertEquals(listOf(report.id), repo.state.value.todayPlan.map { it.taskId })
+        assertTrue(repo.state.value.laterPlan.none { it.taskId == report.id })
+    }
+
+    @Test
     fun offlineRestartWithPersistedPlanIncarnationCountsPendingEditsAndOldestTimestamp() = runBlocking {
         val seed = harness.startHealthy()
         assertTrue(seed.addTask("Taxes"))

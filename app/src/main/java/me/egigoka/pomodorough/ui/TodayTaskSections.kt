@@ -70,7 +70,6 @@ import me.egigoka.pomodorough.data.LaterPlannedTask
 import me.egigoka.pomodorough.data.TimerPhase
 import me.egigoka.pomodorough.data.TimerStatus
 import me.egigoka.pomodorough.data.TodayPlannedTask
-import me.egigoka.pomodorough.domain.elapsedMinutes
 
 internal const val TodayShowEarlierTag = "todayShowEarlier"
 internal const val TodayDoneToggleTag = "todayDoneToggle"
@@ -172,7 +171,7 @@ private fun FinishedSessionRow(
     val timeText = remember(item.startedAt, item.startEstimated, item.endedAt, item.completedAt, zone) {
         finishedSessionClockText(item, zone)
     }
-    val minutes = item.elapsedMinutes() ?: (item.plannedDurationMs / 60_000L).toInt().coerceAtLeast(1)
+    val duration = formatTaskDuration(item.elapsedMs ?: item.plannedDurationMs)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -196,7 +195,7 @@ private fun FinishedSessionRow(
             overflow = TextOverflow.Ellipsis,
         )
         Text(
-            stringResource(R.string.today_minutes_short, minutes),
+            duration,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

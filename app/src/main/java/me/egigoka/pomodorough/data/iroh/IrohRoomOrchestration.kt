@@ -9,6 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -37,6 +38,7 @@ internal data class IrohRoomServicePort(
     val replaceEndpointIdentity: suspend () -> Unit = ::unsupportedRecoveryAction,
     val beginIdentityReset: suspend () -> Unit = ::unsupportedRecoveryAction,
     val completeIdentityReset: suspend () -> Unit = ::unsupportedRecoveryAction,
+    val endpointTicket: StateFlow<Pair<String, String>?> = MutableStateFlow(null),
 )
 
 internal data class IrohRoomPersistencePort(
@@ -91,6 +93,43 @@ internal class IrohRoomOrchestration(
     init {
         scope.launch {
             service.state.collect { attachCachedInvite() }
+        }
+        scope.launch {
+            service.endpointTicket.collect { update ->
+                if (update != null) refreshPublishedInviteForTicket(update.first, update.second)
+            }
+        }
+    }
+
+    private suspend fun refreshPublishedInviteForTicket(roomId: String, ticket: String) {
+        if (closed.get()) return
+        try {
+            runIrohAction { refreshPublishedInviteLocked(roomId, ticket) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            CrashReporter.report(error)
+        }
+    }
+
+    private suspend fun refreshPublishedInviteLocked(roomId: String, ticket: String) {
+        if (invite == null) return
+        val room = persistence.activeRoom() ?: return
+        if (room.roomId != roomId) return
+        val secret = try {
+            persistence.activeRoomSecret() ?: return
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: IrohSecretVaultException) {
+            // expected-silent: vault recovery is reported through the recovery UI, not a crash.
+            quarantineRecovery(error.recoveryKind)
+            return
+        }
+        try {
+            invite = IrohRoomInvite(room.roomId, room.roomName, ticket, secret).encode()
+            publish(service.state.value.copy(invite = invite, failure = null))
+        } finally {
+            secret.fill(0)
         }
     }
 

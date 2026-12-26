@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import me.egigoka.pomodorough.data.iroh.protocol.IrohRetargetCapability
 import me.egigoka.pomodorough.data.local.IrohPeerEntity
 
 internal data class IrohPeerSyncDependencies(
@@ -75,8 +76,11 @@ internal class IrohPeerSynchronization(
         connection: Connection,
         context: IrohServiceContext,
         owner: Long,
+        includeTaskPlans: Boolean = true,
     ) = coroutineScope {
-        val serving = launch { incomingRpc.serveAuthenticatedRequests(connection, context, owner) }
+        val serving = launch {
+            incomingRpc.serveAuthenticatedRequests(connection, context, owner, includeTaskPlans)
+        }
         try {
             pullUntilConverged(connection, context)
         } finally {
@@ -185,8 +189,13 @@ internal class IrohPeerSynchronization(
             }
             try {
                 require(connection.remoteId().use(Any::toString) == peer.endpointId)
-                authentication.performHello(connection, context)
-                pullWhileServing(connection, context, owner)
+                val peerHello = authentication.performHello(connection, context)
+                pullWhileServing(
+                    connection,
+                    context,
+                    owner,
+                    includeTaskPlans = IrohRetargetCapability.supportsTaskPlans(peerHello),
+                )
             } finally {
                 transport.closeConnection(connection, "sync complete")
             }

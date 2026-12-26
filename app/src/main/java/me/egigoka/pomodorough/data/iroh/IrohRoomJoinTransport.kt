@@ -1,6 +1,7 @@
 package me.egigoka.pomodorough.data.iroh
 
 import kotlinx.coroutines.withTimeout
+import me.egigoka.pomodorough.data.iroh.protocol.IrohRetargetCapability
 
 internal class IrohRoomJoinTransport(
     private val sessions: IrohEndpointSessionSource,
@@ -27,8 +28,13 @@ internal class IrohRoomJoinTransport(
                     require(connection.remoteId().use(Any::toString) == expectedId) {
                         "Connected endpoint does not match invite ticket"
                     }
-                    authentication.performHello(connection, context)
-                    synchronization.pullWhileServing(connection, context, sessions.generation())
+                    val peerHello = authentication.performHello(connection, context)
+                    synchronization.pullWhileServing(
+                        connection,
+                        context,
+                        sessions.generation(),
+                        includeTaskPlans = IrohRetargetCapability.supportsTaskPlans(peerHello),
+                    )
                     activateRoom(invite.roomId).also { onProjection() }
                 } finally {
                     transport.closeConnection(connection, "join complete")

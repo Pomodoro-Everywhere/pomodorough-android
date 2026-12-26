@@ -516,6 +516,7 @@ data class SyncResponse(
     @Serializable(with = CanonicalHlcFieldSerializer::class) val canonicalHlcCounter: Long? = null,
     @Transient val taskCompletionIncarnation: String? = null,
     @Transient val taskPlanIncarnation: String? = null,
+    @Transient val serverSupportsOpenEnded: Boolean? = null,
 ) {
     /**
      * Receiver rule: the canonical pair when both fields are present, else the

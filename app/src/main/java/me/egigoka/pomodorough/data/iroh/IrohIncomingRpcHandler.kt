@@ -13,10 +13,12 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeout
 import me.egigoka.pomodorough.crash.CrashReporter
+import me.egigoka.pomodorough.data.iroh.protocol.IrohRetargetCapability
 
 internal data class IrohIncomingRpcDependencies(
     val inventory: suspend (String, String?, Int) -> Pair<List<IrohInventoryEntry>, String?>,
     val operations: suspend (String, List<IrohInventoryReference>) -> List<IrohOperationRecord>,
+    val inventoryFiltered: (suspend (String, String?, Int, Boolean) -> Pair<List<IrohInventoryEntry>, String?>)? = null,
 )
 
 internal sealed interface IrohIncomingRpcEvent {
@@ -87,10 +89,11 @@ internal class IrohIncomingRpcHandler(
         connection: Connection,
         context: IrohServiceContext,
         owner: Long,
+        includeTaskPlans: Boolean = true,
     ) {
         while (currentCoroutineContext().isActive && owner == sessions.generation()) {
             val stream = withTimeout(60_000L) { connection.acceptBi() }
-            handleAuthenticatedRequest(stream, context)
+            handleAuthenticatedRequest(stream, context, includeTaskPlans)
         }
     }
 
@@ -101,8 +104,13 @@ internal class IrohIncomingRpcHandler(
             if (owner != sessions.generation() || context == null ||
                 !connection.alpn().contentEquals(IrohProtocolV1.Alpn)
             ) return transport.closeConnection(connection, "wrong protocol")
-            if (!authentication.authenticateIncoming(connection, context)) return
-            serveAuthenticatedRequests(connection, context, owner)
+            val peerHello = authentication.authenticateIncoming(connection, context) ?: return
+            serveAuthenticatedRequests(
+                connection,
+                context,
+                owner,
+                includeTaskPlans = IrohRetargetCapability.supportsTaskPlans(peerHello),
+            )
         } catch (error: CancellationException) {
             throw error
         } catch (error: IOException) {
@@ -124,12 +132,13 @@ internal class IrohIncomingRpcHandler(
     private suspend fun handleAuthenticatedRequest(
         stream: BiStream,
         context: IrohServiceContext,
+        includeTaskPlans: Boolean,
     ) {
         val recv = stream.recv()
         val send = stream.send()
         try {
             val message = readAuthenticatedRequest(recv, context) ?: return
-            transport.writeMessage(response(message, context), send, context.roomSecret)
+            transport.writeMessage(response(message, context, includeTaskPlans), send, context.roomSecret)
         } finally {
             send.close()
             recv.close()
@@ -160,10 +169,11 @@ internal class IrohIncomingRpcHandler(
     internal suspend fun response(
         message: IrohRpcMessage,
         context: IrohServiceContext,
+        includeTaskPlans: Boolean = true,
     ): IrohRpcMessage = try {
         when (message) {
-            is IrohRpcMessage.Inventory -> inventoryResponse(message, context)
-            is IrohRpcMessage.Operations -> operationsResponse(message, context)
+            is IrohRpcMessage.Inventory -> inventoryResponse(message, context, includeTaskPlans)
+            is IrohRpcMessage.Operations -> operationsResponse(message, context, includeTaskPlans)
             else -> throw IllegalArgumentException("Request kind is unavailable after hello")
         }
     } catch (error: CancellationException) {
@@ -176,13 +186,16 @@ internal class IrohIncomingRpcHandler(
     private suspend fun inventoryResponse(
         message: IrohRpcMessage.Inventory,
         context: IrohServiceContext,
+        includeTaskPlans: Boolean,
     ): IrohRpcMessage.InventoryResult {
         require(message.value.roomId == context.roomId) { "Wrong room" }
-        val inventory = dependencies.inventory(
-            context.roomId,
-            message.value.after,
-            message.value.limit,
-        )
+        val filtered = dependencies.inventoryFiltered
+        val inventory = if (filtered != null) {
+            filtered(context.roomId, message.value.after, message.value.limit, includeTaskPlans)
+        } else {
+            val raw = dependencies.inventory(context.roomId, message.value.after, message.value.limit)
+            if (includeTaskPlans) raw else raw.first.filter { it.domain != IrohDomain.taskPlan } to raw.second
+        }
         return IrohRpcMessage.InventoryResult(IrohInventoryResult(
             IrohProtocolV1.Version,
             context.roomId,
@@ -196,8 +209,12 @@ internal class IrohIncomingRpcHandler(
     private suspend fun operationsResponse(
         message: IrohRpcMessage.Operations,
         context: IrohServiceContext,
+        includeTaskPlans: Boolean,
     ): IrohRpcMessage.OperationsResult {
         require(message.value.roomId == context.roomId) { "Wrong room" }
+        if (!includeTaskPlans && message.value.refs.any { it.domain == IrohDomain.taskPlan }) {
+            throw NoSuchElementException("Iroh operation was not found")
+        }
         return IrohRpcMessage.OperationsResult(IrohOperationsResult(
             IrohProtocolV1.Version,
             context.roomId,

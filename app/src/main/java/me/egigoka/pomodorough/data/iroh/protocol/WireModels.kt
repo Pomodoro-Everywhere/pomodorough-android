@@ -77,6 +77,7 @@ enum class IrohDomain {
     duration,
     autoStart,
     selectedTask,
+    taskPlan,
 }
 
 @Serializable
@@ -114,8 +115,12 @@ data class IrohHello(
 
 object IrohRetargetCapability {
     const val RetargetV1 = "timer-retarget-v1"
-    fun advertised(): List<String> = listOf(RetargetV1)
-    fun supportsRetarget(hello: IrohHello): Boolean = RetargetV1 in hello.capabilities
+    const val RetargetAliasV1 = "retarget-v1"
+    const val TaskPlansV1 = "task-plans-v1"
+    fun advertised(): List<String> = listOf(RetargetV1, RetargetAliasV1, TaskPlansV1)
+    fun supportsRetarget(hello: IrohHello): Boolean =
+        RetargetV1 in hello.capabilities || RetargetAliasV1 in hello.capabilities
+    fun supportsTaskPlans(hello: IrohHello): Boolean = TaskPlansV1 in hello.capabilities
 }
 
 @Serializable

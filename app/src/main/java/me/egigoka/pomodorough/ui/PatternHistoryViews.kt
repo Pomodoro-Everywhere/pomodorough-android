@@ -57,12 +57,12 @@ internal fun PatternSection(
     onChangeDuration: (String, Int) -> Unit,
     onSetAutoStart: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    versionName: String = BuildConfig.VERSION_NAME,
+    @Suppress("UNUSED_PARAMETER") versionName: String = BuildConfig.VERSION_NAME,
 ) {
     Column(modifier) {
         PatternPhaseList(settings, timer, mutationsEnabled, onSelectPhase, onChangeDuration)
         Spacer(Modifier.height(12.dp))
-        PatternWideSettings(settings.autoStartBreaks, mutationsEnabled, onSetAutoStart, versionName = versionName)
+        PatternWideSettings(settings.autoStartBreaks, mutationsEnabled, onSetAutoStart)
     }
 }
 
@@ -92,13 +92,11 @@ internal fun PatternWideSettings(
     mutationsEnabled: Boolean,
     onSetAutoStart: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    versionName: String = BuildConfig.VERSION_NAME,
 ) {
     Column(modifier) {
         AutoStartBreaksCard(autoStartBreaks, mutationsEnabled, onSetAutoStart)
         Spacer(Modifier.height(12.dp))
         LocalTimerSettings()
-        VersionFooter(versionName = versionName)
     }
 }
 

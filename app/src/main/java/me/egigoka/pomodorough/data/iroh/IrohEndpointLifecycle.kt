@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import me.egigoka.pomodorough.crash.CrashReporter
 
 internal data class IrohEndpointSession(
@@ -47,6 +48,11 @@ internal sealed interface IrohEndpointEvent {
         val roomId: String?,
     ) : IrohEndpointEvent
 
+    data class TicketRefreshed(
+        val roomId: String,
+        val endpointTicket: String,
+    ) : IrohEndpointEvent
+
     data object Stopped : IrohEndpointEvent
 }
 
@@ -54,6 +60,8 @@ internal class IrohEndpointLifecycle(
     private val binding: IrohEndpointBinding,
     private val onEvent: suspend (IrohEndpointEvent) -> Unit,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val initialOnlineTimeoutMs: Long = InitialOnlineTimeoutMs,
+    private val lateRelayTimeoutMs: Long = LateRelayTimeoutMs,
 ) : IrohEndpointSessionSource {
     constructor(vault: IrohSecretVault, onEvent: suspend (IrohEndpointEvent) -> Unit) :
         this(IrohNativeEndpointBinding(vault), onEvent)
@@ -68,8 +76,10 @@ internal class IrohEndpointLifecycle(
     private var endpoint: Endpoint? = null
     private var context: IrohServiceContext? = null
     private var endpointTicket: String? = null
+    private var publishedTicket: String? = null
     private var acceptJob: Job? = null
     private var syncJob: Job? = null
+    private var relayWatchJob: Job? = null
 
     override fun session(): IrohEndpointSession? {
         val activeEndpoint = endpoint ?: return null
@@ -172,6 +182,16 @@ internal class IrohEndpointLifecycle(
             val currentOwner = owner.get()
             syncJob = scope.launch { periodicSync(currentOwner) }
         }
+        if (!binding.hasRelayUrl(currentEndpoint)) {
+            binding.awaitOnline(currentEndpoint, initialOnlineTimeoutMs)
+            val refreshed = binding.ticket(currentEndpoint)
+            endpointTicket = refreshed
+            if (binding.hasRelayUrl(currentEndpoint) && refreshed != publishedTicket) {
+                publishedTicket = refreshed
+                onEvent(IrohEndpointEvent.TicketRefreshed(nextContext.roomId, refreshed))
+            }
+            return refreshed
+        }
         return endpointTicket ?: binding.ticket(currentEndpoint).also { endpointTicket = it }
     }
 
@@ -199,22 +219,32 @@ internal class IrohEndpointLifecycle(
         bound: Endpoint,
         nextContext: IrohServiceContext,
     ): String = try {
+        if (!binding.hasRelayUrl(bound)) {
+            binding.awaitOnline(bound, initialOnlineTimeoutMs)
+        }
         binding.ticket(bound)
     } catch (error: CancellationException) {
+        closeDiscardedEndpoint(bound)
         throw error
     } catch (error: Exception) {
         CrashReporter.report(error)
-        // expected-silent: shutdown is best-effort cleanup of a discarded
-        // endpoint. The ticket failure above is already reported and close()
-        // always runs next, so a shutdown failure carries no new signal.
-        runCatching { bound.shutdown() }
-        bound.close()
+        closeDiscardedEndpoint(bound)
         onEvent(IrohEndpointEvent.Status(
             IrohConnectionStatus.UNAVAILABLE,
             nextContext.roomId,
             failure = IrohRouteFailure.ENDPOINT_TICKET,
         ))
         throw error
+    }
+
+    private suspend fun closeDiscardedEndpoint(bound: Endpoint) {
+        withContext(NonCancellable) {
+            // expected-silent: shutdown is best-effort cleanup of a discarded
+            // endpoint; close() always runs next so a shutdown failure carries
+            // no new signal.
+            runCatching { bound.shutdown() }
+            bound.close()
+        }
     }
 
     private suspend fun activate(
@@ -228,15 +258,41 @@ internal class IrohEndpointLifecycle(
         endpoint = bound
         context = nextContext
         endpointTicket = ticket
+        publishedTicket = ticket
         val currentOwner = owner.incrementAndGet()
         acceptJob = scope.launch { acceptLoop(bound, currentOwner) }
         if (startPeriodicSync) syncJob = scope.launch { periodicSync(currentOwner) }
+        if (!binding.hasRelayUrl(bound)) {
+            relayWatchJob = scope.launch { watchLateRelayTicket(bound, nextContext.roomId, currentOwner) }
+        }
         val mark = bound.id().use { it.fmtShort() }
         onEvent(IrohEndpointEvent.Status(
             IrohConnectionStatus.LISTENING,
             nextContext.roomId,
             endpointMark = mark,
         ))
+    }
+
+    private suspend fun watchLateRelayTicket(bound: Endpoint, roomId: String, currentOwner: Long) {
+        try {
+            binding.awaitOnline(bound, lateRelayTimeoutMs)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // expected-silent: late relay discovery is best-effort; direct addresses remain usable.
+            return
+        }
+        if (currentOwner != owner.get() || closed.get() || bound.isClosed() || !binding.hasRelayUrl(bound)) {
+            return
+        }
+        val refreshed = runCatching { binding.ticket(bound) }.getOrNull() ?: return
+        mutex.withLock {
+            if (currentOwner != owner.get() || endpoint !== bound || bound.isClosed()) return@withLock
+            if (refreshed == publishedTicket) return@withLock
+            endpointTicket = refreshed
+            publishedTicket = refreshed
+            onEvent(IrohEndpointEvent.TicketRefreshed(roomId, refreshed))
+        }
     }
 
     private suspend fun stopLocked() {
@@ -249,26 +305,21 @@ internal class IrohEndpointLifecycle(
         owner.incrementAndGet()
         val accepting = acceptJob
         val syncing = syncJob
+        val watchingRelay = relayWatchJob
         acceptJob = null
         syncJob = null
+        relayWatchJob = null
         accepting?.cancel()
         syncing?.cancel()
-        // A58: child join cancellation is ordinary teardown (we just cancelled
-        // the child), so swallow it best-effort. Only caller cancellation
-        // propagates, via ensureActive() below. Ordinary join failures stay
-        // best-effort.
-        if (accepting != null) {
-            runCatching { accepting.cancelAndJoin() }
-            currentCoroutineContext().ensureActive()
-        }
-        if (syncing != null) {
-            runCatching { syncing.cancelAndJoin() }
-            currentCoroutineContext().ensureActive()
-        }
+        watchingRelay?.cancel()
+        cancelAndJoinBestEffort(accepting)
+        cancelAndJoinBestEffort(syncing)
+        cancelAndJoinBestEffort(watchingRelay)
         val closing = endpoint
         context?.roomSecret?.fill(0)
         endpoint = null
         endpointTicket = null
+        publishedTicket = null
         context = null
         if (closing != null) {
             // expected-silent: stop is routine lifecycle teardown. Shutdown is
@@ -285,11 +336,26 @@ internal class IrohEndpointLifecycle(
         onEvent(IrohEndpointEvent.Stopped)
         currentCoroutineContext().ensureActive()
     }
+
+    // A58: child join cancellation is ordinary teardown (we just cancelled
+    // the child), so swallow it best-effort. Only caller cancellation propagates.
+    private suspend fun cancelAndJoinBestEffort(job: Job?) {
+        if (job == null) return
+        runCatching { job.cancelAndJoin() }
+        currentCoroutineContext().ensureActive()
+    }
+
+    companion object {
+        const val InitialOnlineTimeoutMs = 6_000L
+        const val LateRelayTimeoutMs = 30_000L
+    }
 }
 
 internal interface IrohEndpointBinding {
     suspend fun bind(): Endpoint
     fun ticket(endpoint: Endpoint): String
+    suspend fun awaitOnline(endpoint: Endpoint, timeoutMs: Long) {}
+    fun hasRelayUrl(endpoint: Endpoint): Boolean = true
     fun replaceEndpointIdentity() {
         throw UnsupportedOperationException("Iroh endpoint identity repair is unavailable")
     }
@@ -348,6 +414,14 @@ internal class IrohNativeEndpointBinding(private val vault: IrohSecretVault) : I
         } finally {
             key.close()
         }
+    }
+
+    override suspend fun awaitOnline(endpoint: Endpoint, timeoutMs: Long) {
+        withTimeoutOrNull(timeoutMs) { endpoint.online() }
+    }
+
+    override fun hasRelayUrl(endpoint: Endpoint): Boolean = endpoint.addr().use { addr ->
+        !addr.relayUrl().isNullOrBlank()
     }
 
     override fun ticket(endpoint: Endpoint): String {

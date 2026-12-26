@@ -1037,6 +1037,7 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
     }
     var stacked by remember { mutableStateOf(false) }
     val stackedInk = if (stacked) palette.onContainer else null
+    val progressLabel = catalogStringResource(R.string.pomodoro_progress, state.longBreakProgress)
     val dial: @Composable () -> Unit = {
         TimerDialLayout(
             ringSize = safeOrbitSize,
@@ -1044,7 +1045,9 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
             content = TimerDialContent(
                 backdrop = { TimerDialBackdrop(sky) },
                 sky = { TimerDialSky(sky, state.activeCompletionAlertTimerId) },
-                ring = { TimerOrbitCanvas(readout.progressState, readout.animationLabel, sky) },
+                ring = {
+                    TimerOrbitCanvas(readout.progressState, readout.animationLabel, sky, state.longBreakProgress)
+                },
                 countdown = { DepartureBoard(readout, safeOrbitSize, sky, stackedInk) },
                 phase = { TimerDialPhase(readout.dialPhase, safeOrbitSize, sky, stackedInk, readout.status) },
                 statusChip = { TimerDialStatusChip(readout.status, readout.duration, readout.dialPhase, safeOrbitSize, sky, stackedInk) },
@@ -1053,6 +1056,7 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
             modifier = Modifier.testTag(TimerDialTag).clearAndSetSemantics {
                 progressBarRangeInfo = ProgressBarRangeInfo(readout.progressState.value, 0f..1f)
                 contentDescription = readout.description
+                stateDescription = progressLabel
             },
             onStackedChanged = { if (stacked != it) stacked = it },
         )

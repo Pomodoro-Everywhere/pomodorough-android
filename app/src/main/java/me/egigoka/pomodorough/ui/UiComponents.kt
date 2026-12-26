@@ -126,6 +126,7 @@ import me.egigoka.pomodorough.data.TimerPhase
 import me.egigoka.pomodorough.data.TimerSettings
 import me.egigoka.pomodorough.data.TimerStatus
 import me.egigoka.pomodorough.domain.elapsedMinutes
+import me.egigoka.pomodorough.domain.shownRunMinutes
 import me.egigoka.pomodorough.domain.finishedEarly
 import me.egigoka.pomodorough.data.iroh.IrohConnectionStatus
 import me.egigoka.pomodorough.data.iroh.ReplicationMode
@@ -540,11 +541,12 @@ internal fun historyEpoch(item: HistoryItem): Long {
 }
 
 @Composable
-internal fun formatTaskDuration(milliseconds: Long): String = formatMinutes(milliseconds / 60_000)
+internal fun formatTaskDuration(milliseconds: Long): String =
+    formatMinutes(shownRunMinutes(milliseconds))
 
 @Composable
 internal fun formatMinutes(minutes: Long): String {
-    if (minutes == 0L) return catalogPluralStringResource(R.plurals.minutes_short, 0, 0)
+    if (minutes <= 0L) return catalogPluralStringResource(R.plurals.minutes_short, 0, 0)
     val hours = minutes / 60
     val remainingMinutes = minutes % 60
     return when {

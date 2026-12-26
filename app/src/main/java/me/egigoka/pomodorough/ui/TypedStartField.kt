@@ -33,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -81,6 +83,8 @@ internal fun TypedStartField(
     autoFocus: Boolean = false,
     onDismiss: (() -> Unit)? = null,
 ) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var text by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(autoFocus) {
@@ -91,32 +95,52 @@ internal fun TypedStartField(
     }
     val preview = parsed?.let { startParsePreview(it) }.orEmpty()
     val fieldLabel = stringResource(R.string.typed_start_label)
+    val submitValue: (String) -> Unit = { value ->
+        text = ""
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        onSubmit(value)
+        onDismiss?.invoke()
+    }
     val submit = {
-        if (enabled && parsed != null && parsed.action != StartParseAction.None) {
-            val submitted = text
+        if (enabled && parsed != null && parsed.action != StartParseAction.None) submitValue(text)
+    }
+    val dismiss = onDismiss?.let { close ->
+        {
             text = ""
-            onSubmit(submitted)
-            onDismiss?.invoke()
+            focusManager.clearFocus()
+            keyboardController?.hide()
+            close()
         }
     }
-    val dismiss = onDismiss?.let { close -> { text = ""; close() } }
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        TypedStartPill(text, preview, fieldLabel, enabled, focusRequester, { text = it }, submit, dismiss)
+        TypedStartPill(text, fieldLabel, enabled, focusRequester, { text = it }, submit, dismiss)
+        if (preview.isNotEmpty()) TypedStartPreviewLine(preview)
         val matched = parsed?.matches.orEmpty().mapNotNull { id -> tasks.firstOrNull { it.id == id } }
         if (matched.isNotEmpty() && text.isNotBlank()) {
-            TypedStartMatches(matched) { task ->
-                text = ""
-                onSubmit(task.title)
-                onDismiss?.invoke()
-            }
+            TypedStartMatches(matched) { task -> submitValue(task.title) }
         }
     }
 }
 
 @Composable
+private fun TypedStartPreviewLine(preview: String) {
+    Text(
+        preview,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .testTag(TypedStartPreviewTag),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
 private fun TypedStartPill(
     text: String,
-    preview: String,
     fieldLabel: String,
     enabled: Boolean,
     focusRequester: FocusRequester,
@@ -138,7 +162,6 @@ private fun TypedStartPill(
                 .fillMaxWidth()
                 .padding(start = 16.dp, top = 4.dp, end = if (onDismiss != null) 4.dp else 16.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             TypedStartInput(
                 text = text, fieldLabel = fieldLabel, enabled = enabled,
@@ -146,16 +169,6 @@ private fun TypedStartPill(
                 onValueChange = onValueChange, onDone = onDone,
                 modifier = Modifier.weight(1f).padding(vertical = 8.dp),
             )
-            if (preview.isNotEmpty()) {
-                Text(
-                    preview,
-                    modifier = Modifier.testTag(TypedStartPreviewTag),
-                    color = mutedColor,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
             if (onDismiss != null) {
                 IconButton(
                     onClick = onDismiss,

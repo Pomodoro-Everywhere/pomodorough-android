@@ -20,10 +20,17 @@ internal class IrohInventoryReferencePersistence(
         roomId: String,
         after: String?,
         limit: Int,
+        includeTaskPlans: Boolean = true,
     ): Pair<List<IrohInventoryEntry>, String?> {
         require(limit in 1..IrohProtocolV1.MaxInventoryEntries)
         val (afterDomain, afterId) = after?.let(::parseCursor) ?: (null to null)
-        val loaded = inventory.irohOperationPage(roomId, afterDomain, afterId, limit + 1)
+        val loaded = inventory.irohOperationPage(
+            roomId,
+            afterDomain,
+            afterId,
+            limit + 1,
+            if (includeTaskPlans) 1 else 0,
+        )
         val entries = loaded.take(limit).map { operation ->
             IrohInventoryEntry(IrohDomain.valueOf(operation.domain), operation.operationId, operation.digest)
         }
