@@ -45,6 +45,12 @@ class EventLogSyncTest {
         assertEquals(500, push.size)
         assertEquals(500L, push.last().originSeq)
         assertEquals(501, peer.pendingEventCount())
+        val page = SyncV2Response(1_766_728_801_000L, 2, reset = true, headSeq = 2,
+            hasMore = true, acks = push.map { SyncV2Ack(it.id, "rejected") })
+        assertEquals(501, peer.applySyncResponse(page).rejected.map { it.id }.distinct().size)
+        assertTrue(peer.buildSyncRequest().push.isEmpty())
+        peer.applySyncResponse(page.copy(reset = false, hasMore = false, acks = emptyList()))
+        assertEquals(1L, peer.recordLocalAction(action, 1_766_728_802_000L).originSeq)
     }
 
     @Test
