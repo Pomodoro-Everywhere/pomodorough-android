@@ -15,6 +15,25 @@ import org.junit.Test
 
 class EventLogSyncTest {
     @Test
+    fun deliveryEvidenceSurvivesMissingAckSequencesAndResetPages() {
+        val peer = EventLogSyncEngine("android", ::coreCall, json)
+        val action = buildJsonObject { put("type", "pref.autoStart"); put("enabled", true) }
+        val event = peer.recordLocalAction(action, 1_766_728_800_000L)
+        val page = SyncV2Response(event.atMs, 1, headSeq = 2, hasMore = true)
+        peer.applySyncResponse(page.copy(acks = listOf(SyncV2Ack(event.id, "accepted"))))
+        assertEquals(listOf(event), peer.buildSyncRequest().push)
+        peer.applySyncResponse(page.copy(events = listOf(event.copy(seq = 1))))
+        assertEquals(0, peer.pendingEventCount())
+        peer.applySyncResponse(page.copy(reset = true))
+        val next = peer.recordLocalAction(action, event.atMs + 1)
+        assertEquals(2L, next.originSeq)
+        peer.applySyncResponse(page.copy(snapshot = buildJsonObject {
+            put("vectorClock", buildJsonObject { put("android", 2L) })
+        }, baseSeq = 2, hasMore = false))
+        assertEquals(0, peer.pendingEventCount())
+    }
+
+    @Test
     fun pushLimitPreservesOverflow() {
         val peer = EventLogSyncEngine("android", ::coreCall, json)
         val action = buildJsonObject {
