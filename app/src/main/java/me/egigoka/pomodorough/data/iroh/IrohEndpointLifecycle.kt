@@ -224,24 +224,27 @@ internal class IrohEndpointLifecycle(
         }
         binding.ticket(bound)
     } catch (error: CancellationException) {
-        withContext(NonCancellable) {
-            runCatching { bound.shutdown() }
-            bound.close()
-        }
+        closeDiscardedEndpoint(bound)
         throw error
     } catch (error: Exception) {
         CrashReporter.report(error)
-        // expected-silent: shutdown is best-effort cleanup of a discarded
-        // endpoint. The ticket failure above is already reported and close()
-        // always runs next, so a shutdown failure carries no new signal.
-        runCatching { bound.shutdown() }
-        bound.close()
+        closeDiscardedEndpoint(bound)
         onEvent(IrohEndpointEvent.Status(
             IrohConnectionStatus.UNAVAILABLE,
             nextContext.roomId,
             failure = IrohRouteFailure.ENDPOINT_TICKET,
         ))
         throw error
+    }
+
+    private suspend fun closeDiscardedEndpoint(bound: Endpoint) {
+        withContext(NonCancellable) {
+            // expected-silent: shutdown is best-effort cleanup of a discarded
+            // endpoint; close() always runs next so a shutdown failure carries
+            // no new signal.
+            runCatching { bound.shutdown() }
+            bound.close()
+        }
     }
 
     private suspend fun activate(
