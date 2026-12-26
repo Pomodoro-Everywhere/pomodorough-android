@@ -286,11 +286,13 @@ class PomodoroughScreenTest {
         )
 
         val taskRow = hasTestTag(LaterRowTagPrefix + task.id)
+        val moreActions = hasContentDescription("More actions for Accessibility audit")
         composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(taskRow)
         composeRule.onNodeWithText("Accessibility audit").assertExists()
         composeRule.onNodeWithContentDescription("2 finished").assertExists()
         composeRule.onNodeWithText("Accessibility audit").performClick()
-        composeRule.onNodeWithContentDescription("More actions for Accessibility audit").performClick()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(moreActions)
+        composeRule.onNode(moreActions).performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithText("Delete").assertExists()
     }
 
