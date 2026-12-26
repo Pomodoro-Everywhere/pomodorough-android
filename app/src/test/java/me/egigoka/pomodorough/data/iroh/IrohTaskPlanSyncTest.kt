@@ -265,6 +265,78 @@ class IrohTaskPlanSyncTest {
     }
 
     @Test
+    fun roomActivationMergesRepeatedTaskPlanEditsForSameTask() = runTest {
+        val dao = db.timerDao()
+        val local = LocalStateEntity(
+            deviceId = "device-test0001",
+            settingsJson = IrohJson.strict.encodeToString(TimerSettings()),
+            tasksJson = IrohJson.strict.encodeToString(listOf(taskA)),
+            knownTasksJson = IrohJson.strict.encodeToString(listOf(taskA)),
+        )
+        dao.insertState(local)
+        val snapshot = LocalWorkspaceSnapshot(local)
+        val roomId = IrohProtocolV1.roomId(ByteArray(32) { 3 })
+        val genesis = IrohGenesis(
+            canonicalTimer = null,
+            history = emptyList(),
+            tasks = listOf(taskA),
+            durationsMs = me.egigoka.pomodorough.data.DurationsMs(),
+            autoStartBreaks = false,
+            selectedTaskId = null,
+            hlcWallMs = 1_800_000_000_000L,
+            hlcCounter = 0L,
+        )
+        val room = IrohRoomEntity(
+            roomId = roomId,
+            roomName = "Joined Activation Room",
+            encryptedRoomSecret = ByteArray(32) { 3 },
+            returnStateJson = WorkspaceCodec.encodeReturnState(snapshot),
+            roomStateJson = WorkspaceCodec.encodeRoomState(snapshot),
+            createdAtMs = 1_800_000_000_000L,
+            activated = false,
+        )
+        dao.insertIrohRoom(room)
+        dao.insertIrohOperations(
+            listOf(
+                IrohOperationRecord.genesis(local.deviceId, genesis).toIrohEntity(roomId),
+                IrohOperationRecord.taskPlan(
+                    "device-peer0002",
+                    TaskPlanRecord(
+                        taskId = taskA.id,
+                        day = "2026-12-26",
+                        rank = -2_048L,
+                        estimate = 1,
+                        editId = "33333333-2222-4333-8444-555555555551",
+                        updatedAtMs = 1_800_000_000_200L,
+                    ),
+                ).toIrohEntity(roomId),
+                IrohOperationRecord.taskPlan(
+                    "device-peer0002",
+                    TaskPlanRecord(
+                        taskId = taskA.id,
+                        day = "2026-12-26",
+                        rank = -128L,
+                        estimate = 4,
+                        editId = "33333333-2222-4333-8444-555555555552",
+                        updatedAtMs = 1_800_000_000_800L,
+                    ),
+                ).toIrohEntity(roomId),
+            ),
+        )
+        val store = IrohRoomStore(
+            dao = dao,
+            vault = blankVault(),
+            sharedCoreDispatch = core::dispatch,
+            currentTimeMillis = { 1_800_000_001_000L },
+        )
+        store.activateJoinedRoom(roomId)
+        val activated = dao.taskPlans("room:$roomId").map { it.toModel() }.single { it.taskId == taskA.id }
+        assertEquals("2026-12-26", activated.day)
+        assertEquals(-128L, activated.rank)
+        assertEquals(4, activated.estimate)
+    }
+
+    @Test
     fun roomInvitePrivacyDisclosureHasNoStaleVersion1Reference() {
         val text = context.getString(R.string.room_invites_grant_full_read_and_write_access)
         assertFalse("Stale Version 1 reference must be removed: $text", text.contains("Version 1", ignoreCase = true))

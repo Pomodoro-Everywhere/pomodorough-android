@@ -211,6 +211,154 @@ class OpenEndedSyncCapabilityTest {
         }
     }
 
+    @Test
+    fun repositoryPreservesLocalFlowTimerAcrossRestartBootstrapAgainstLegacyServer() = runBlocking {
+        seedSignedInLocalState()
+        var syncedTimerJson: String? = null
+        val commandSyncLatch = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/v1/me" -> MockResponse().setResponseCode(200)
+                    .setBody("""{"user":{"id":"user-1","email":"u@example.com","name":"User","avatarUrl":""},"csrfToken":"c"}""")
+                "/api/v1/bootstrap" -> syncMockResponse(revision = if (syncedTimerJson == null) 1 else 2, canonicalTimerJson = syncedTimerJson)
+                "/api/v1/sync" -> {
+                    val body = request.body.readUtf8()
+                    if (hasCommands(body)) {
+                        val response = legacyAckSyncResponse(body, revision = 2)
+                        syncedTimerJson = extractCanonicalTimerJson(body)
+                        commandSyncLatch.countDown()
+                        response
+                    } else {
+                        syncMockResponse(revision = if (syncedTimerJson == null) 1 else 2, canonicalTimerJson = syncedTimerJson)
+                    }
+                }
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        val firstRepo = newRepository(api)
+        try {
+            firstRepo.initialize()
+            firstRepo.submitStartText("flow")
+            assertTrue("Timed out waiting for Flow sync", commandSyncLatch.await(5, TimeUnit.SECONDS))
+            awaitSyncedOutboxDrained(firstRepo)
+            assertEquals(true, firstRepo.state.value.timer?.openEnded)
+        } finally {
+            firstRepo.shutdownForTest()
+        }
+
+        // Simulate app restart against the same legacy server returning a bounded canonicalTimer on /bootstrap.
+        val restartedRepo = newRepository(api)
+        try {
+            restartedRepo.initialize()
+            assertEquals(AuthStatus.SignedIn, restartedRepo.state.value.authStatus)
+            assertEquals(
+                "Restart bootstrap against legacy server must preserve acknowledged local Flow timer",
+                true,
+                restartedRepo.state.value.timer?.openEnded,
+            )
+        } finally {
+            restartedRepo.shutdownForTest()
+        }
+    }
+
+    @Test
+    fun repositoryRetriesSavedStrippedBootstrapResolutionAfterRestartAndServerUpgrade() = runBlocking {
+        // Seed an offline device with a pending Flow start and a remote account conflict so bootstrap needs resolution.
+        db.timerDao().insertState(
+            LocalStateEntity(
+                deviceId = "device-test0001",
+                revision = 0,
+                settingsJson = json.encodeToString(TimerSettings()),
+            ),
+        )
+        val offlineRepo = TimerRepository(
+            context = ApplicationProvider.getApplicationContext(),
+            dao = db.timerDao(),
+            api = api,
+            auth = SignedOutAuthSession,
+            json = json,
+            networkAvailable = { false },
+            currentTimeMillis = { 1_800_000_000_000L },
+            sharedCoreDispatch = core::dispatch,
+        )
+        try {
+            offlineRepo.initialize()
+            offlineRepo.toggleTimer()
+            offlineRepo.finishTimer()
+            offlineRepo.submitStartText("flow")
+            assertEquals(true, offlineRepo.state.value.timer?.openEnded)
+            assertTrue(db.timerDao().pendingCommandCount() >= 3)
+        } finally {
+            offlineRepo.shutdownForTest()
+        }
+
+        val resolveBodies = CopyOnWriteArrayList<String>()
+        var serverUpgraded = false
+        val remoteHistoryJson = """
+            [{"id":"remote-hist-1","timerId":"remote-hist-1","phase":"focus","status":"completed","plannedDurationMs":1500000,"completedAt":"2027-01-15T07:00:00Z"}]
+        """.trimIndent()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/v1/me" -> MockResponse().setResponseCode(200)
+                    .setBody("""{"user":{"id":"user-1","email":"u@example.com","name":"User","avatarUrl":""},"csrfToken":"c"}""")
+                "/api/v1/bootstrap" -> syncMockResponse(revision = 5, historyJson = remoteHistoryJson).apply {
+                    if (serverUpgraded) addHeader("X-Pomodorough-Open-Ended", "1")
+                }
+                "/api/v1/bootstrap/resolve" -> {
+                    val body = request.body.readUtf8()
+                    resolveBodies += body
+                    if (!serverUpgraded) {
+                        MockResponse().setResponseCode(503).setBody("""{"error":"transient"}""")
+                    } else {
+                        legacyAckSyncResponse(body, revision = 6)
+                            .addHeader("X-Pomodorough-Open-Ended", "1")
+                    }
+                }
+                "/api/v1/sync" -> syncMockResponse(revision = 6).apply {
+                    if (serverUpgraded) addHeader("X-Pomodorough-Open-Ended", "1")
+                }
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+
+        val firstAttemptRepo = newRepository(api)
+        try {
+            firstAttemptRepo.initialize()
+            firstAttemptRepo.signIn(object : GoogleCredentialProvider {
+                override suspend fun identityToken(serverClientId: String, nonce: String): String = "id-token"
+            })
+            assertTrue("Expected history resolution prompt", firstAttemptRepo.state.value.historyResolution != null)
+            firstAttemptRepo.resolveHistory(BootstrapStrategy.Merge)
+            assertEquals(1, resolveBodies.size)
+            val sentCommands = json.parseToJsonElement(resolveBodies[0]).jsonObject["commands"]!!.jsonArray
+            assertTrue(
+                "Legacy server resolution must strip openEnded from all start commands",
+                sentCommands.none { "openEnded" in it.jsonObject },
+            )
+            assertTrue("Prepared resolution must remain persisted after lost response", db.timerDao().pendingBootstrapResolution() != null)
+        } finally {
+            firstAttemptRepo.shutdownForTest()
+        }
+
+        // Server upgrades before restart; retry must validate the saved stripped request without marking it corrupt.
+        serverUpgraded = true
+        val restartedRepo = newRepository(api)
+        try {
+            restartedRepo.initialize()
+            assertEquals(
+                "Saved stripped bootstrap resolution must not be marked corrupt after restart",
+                false,
+                restartedRepo.state.value.historyResolution?.corrupted == true,
+            )
+            restartedRepo.resolveHistory(BootstrapStrategy.Merge)
+            assertEquals(2, resolveBodies.size)
+            assertEquals("Retried wire request must stay byte-identical", resolveBodies[0], resolveBodies[1])
+            assertTrue("Saved bootstrap resolution should clear after successful retry", db.timerDao().pendingBootstrapResolution() == null)
+        } finally {
+            restartedRepo.shutdownForTest()
+        }
+    }
+
     private suspend fun seedSignedInLocalState() {
         val user = User("user-1", "u@example.com", "User", "")
         db.timerDao().insertState(
@@ -261,22 +409,14 @@ class OpenEndedSyncCapabilityTest {
         }
     }
 
-    private fun legacyAckSyncResponse(requestBody: String, revision: Long): MockResponse {
-        val commands = json.parseToJsonElement(requestBody).jsonObject["commands"]!!.jsonArray
-        val acks = commands.joinToString(",") { entry ->
-            val id = entry.jsonObject["id"]!!.jsonPrimitive.content
-            """{"commandId":"$id","outcome":"applied"}"""
-        }
-        val start = commands.first().jsonObject
+    private fun extractCanonicalTimerJson(requestBody: String): String {
+        val start = json.parseToJsonElement(requestBody).jsonObject["commands"]!!.jsonArray.first().jsonObject
         val timerId = start["timerId"]!!.jsonPrimitive.content
         val cmdId = start["id"]!!.jsonPrimitive.content
         val phase = start["phase"]!!.jsonPrimitive.content
         val plannedMs = start["plannedDurationMs"]!!.jsonPrimitive.content
         val occurredAt = start["occurredAt"]!!.jsonPrimitive.content
-        val serverHlcWall = start["hlcWallMs"]!!.jsonPrimitive.content
-        val serverHlcCounter = start["hlcCounter"]!!.jsonPrimitive.content
-        // Legacy pre-0.64.0 server returns bounded canonicalTimer without openEnded field.
-        val canonicalTimerJson = """
+        return """
             {
               "id": "$timerId",
               "phase": "$phase",
@@ -288,6 +428,19 @@ class OpenEndedSyncCapabilityTest {
               "lastIntent": {"type": "start", "commandId": "$cmdId", "occurredAt": "$occurredAt", "deviceId": "device-test0001"}
             }
         """.trimIndent()
+    }
+
+    private fun legacyAckSyncResponse(requestBody: String, revision: Long): MockResponse {
+        val commands = json.parseToJsonElement(requestBody).jsonObject["commands"]!!.jsonArray
+        val acks = commands.joinToString(",") { entry ->
+            val id = entry.jsonObject["id"]!!.jsonPrimitive.content
+            """{"commandId":"$id","outcome":"applied"}"""
+        }
+        val start = commands.first().jsonObject
+        val serverHlcWall = start["hlcWallMs"]!!.jsonPrimitive.content
+        val serverHlcCounter = start["hlcCounter"]!!.jsonPrimitive.content
+        // Legacy pre-0.64.0 server returns bounded canonicalTimer without openEnded field.
+        val canonicalTimerJson = extractCanonicalTimerJson(requestBody)
         return MockResponse()
             .setResponseCode(200)
             .addHeader("Content-Type", "application/json")
@@ -321,7 +474,11 @@ class OpenEndedSyncCapabilityTest {
         durationOperations = emptyList(),
     )
 
-    private fun syncMockResponse(revision: Long = 0) = MockResponse()
+    private fun syncMockResponse(
+        revision: Long = 0,
+        canonicalTimerJson: String? = null,
+        historyJson: String = "[]",
+    ) = MockResponse()
         .setResponseCode(200)
         .addHeader("Content-Type", "application/json")
         .setBody(
@@ -329,8 +486,8 @@ class OpenEndedSyncCapabilityTest {
             {
               "acknowledgements": [],
               "revision": $revision,
-              "canonicalTimer": null,
-              "history": [],
+              "canonicalTimer": ${canonicalTimerJson ?: "null"},
+              "history": $historyJson,
               "serverTime": "2027-01-15T08:00:00Z",
               "serverHlcWallMs": 1800000000000,
               "serverHlcCounter": 0,
@@ -350,8 +507,23 @@ class OpenEndedSyncCapabilityTest {
         override fun hasTokens(): Boolean = true
         override fun credentialState(): AuthCredentialState = AuthCredentialState.Active
         override suspend fun signIn(credentialProvider: GoogleCredentialProvider, deviceId: String): TokenPair =
-            error("unused")
+            TokenPair(
+                accessToken = "access-token",
+                accessTokenExpiresAt = "2027-01-16T08:00:00Z",
+                refreshToken = "refresh-token",
+                refreshTokenExpiresAt = "2027-02-15T08:00:00Z",
+            )
         override suspend fun <T> authorized(block: suspend (String) -> T): T = block("access-token")
+        override suspend fun logout() = Unit
+        override fun clear() = Unit
+    }
+
+    private object SignedOutAuthSession : AuthSession {
+        override fun hasTokens(): Boolean = false
+        override fun credentialState(): AuthCredentialState = AuthCredentialState.Empty
+        override suspend fun signIn(credentialProvider: GoogleCredentialProvider, deviceId: String): TokenPair =
+            error("unused")
+        override suspend fun <T> authorized(block: suspend (String) -> T): T = error("signed out")
         override suspend fun logout() = Unit
         override fun clear() = Unit
     }

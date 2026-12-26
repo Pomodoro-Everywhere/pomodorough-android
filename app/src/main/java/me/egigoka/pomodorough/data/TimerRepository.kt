@@ -3811,23 +3811,24 @@ class TimerRepository(
     ) {
         val snapshot = centralizedSyncSnapshot()
         val commands = snapshot.queues.commands.takeUnless { clearLocal }.orEmpty()
+        val effectiveResponse = if (clearLocal) response else preserveLegacyOpenEnded(response, commands)
         val delta = trustedClock.responsePhysicalDelta(clockSample)
         val application = centralizedSyncCoordinator.applyBootstrapInstallation(
             CentralizedBootstrapInstallationInput(
                 snapshot = snapshot,
                 profile = profile,
-                response = response,
+                response = effectiveResponse,
                 clearLocal = clearLocal,
-                sampledLocal = localWithClockSample(response, clockSample),
-                localizedTimer = localizedCanonicalTimer(response.canonicalTimer, commands, delta),
-                localizedHistory = localizedHistory(response.history, commands, delta),
+                sampledLocal = localWithClockSample(effectiveResponse, clockSample),
+                localizedTimer = localizedCanonicalTimer(effectiveResponse.canonicalTimer, commands, delta),
+                localizedHistory = localizedHistory(effectiveResponse.history, commands, delta),
                 projectionNow = Instant.ofEpochMilli(trustedClock.now(local, clockSample)),
             ),
         )
         val event = transitionCommitter.commit(
             RepositoryBootstrapInstallationTransition(
                 application = application,
-                response = response,
+                response = effectiveResponse,
                 clearLocal = clearLocal,
                 clockSample = clockSample,
                 retainedNeverSent = neverSentProof.filteredTo(application.pending.queues),
@@ -5633,7 +5634,9 @@ class TimerRepository(
         val allCommands = pending.map(::forTrustedWire).sortedBy(TimerCommand::deviceSequence)
         require(
             requestedCommands == eligibleCommands ||
-                allowLegacyFullCommandQueue && requestedCommands == allCommands,
+                requestedCommands == stripOpenEndedCommands(eligibleCommands) ||
+                allowLegacyFullCommandQueue &&
+                (requestedCommands == allCommands || requestedCommands == stripOpenEndedCommands(allCommands)),
         ) { "Saved bootstrap commands do not match local queues" }
         require(request.taskOperations.sortedWith(taskOperationComparator) ==
             pendingTaskOperations.map(::forTrustedWire).sortedWith(taskOperationComparator)
