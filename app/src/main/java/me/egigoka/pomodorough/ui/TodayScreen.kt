@@ -275,7 +275,10 @@ private fun TodayPhoneContent(
 ) {
     var messagesHeightPx by remember { mutableIntStateOf(0) }
     val messagesHeight = with(LocalDensity.current) { messagesHeightPx.toDp() }
-    val messagesBelowDial = messagesHeight > viewportHeight * 0.32f
+    val messagesBelowDial = messagesHeight > viewportHeight * 0.2f
+    val fontScale = LocalDensity.current.fontScale
+    // Keep the stacked readout and primary action visible at accessibility sizes.
+    val dialSize = if (fontScale >= 1.75f) viewportHeight * (0.36f - (fontScale - 1f) * 0.08f) else Dp.Infinity
     val hushAlpha = breakHushAlpha()
     val pad = Modifier.padding(horizontal = 16.dp)
     val dayLandscape = rememberTodayLandscape(data.dayKey, state.history, actions.onComputeLandscape)
@@ -298,7 +301,7 @@ private fun TodayPhoneContent(
             interactive.showEarlier, interactive.onToggleEarlier, pad.alpha(hushAlpha),
         )
         item(key = "dial_section") {
-            TodayDialSection(state, heroState, contentActions.hero, modifier = pad.padding(vertical = 2.dp))
+            TodayDialSection(state, heroState, contentActions.hero, dialSize, pad.padding(vertical = 2.dp))
         }
         if (messagesBelowDial) {
             item(key = "today_messages_box") {
