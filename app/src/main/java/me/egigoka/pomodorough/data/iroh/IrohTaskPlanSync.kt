@@ -33,24 +33,38 @@ internal class IrohTaskPlanSync(
         taskIds.chunked(200).forEach { chunk -> planDao.deletePendingTaskPlansForTasks(scope, chunk) }
     }
 
+    suspend fun prepareMergedPlans(
+        roomId: String,
+        records: List<IrohOperationRecord>,
+        snapshot: LocalWorkspaceSnapshot,
+    ): Pair<String, List<TaskPlanEntity>>? {
+        val planDao = dao ?: return null
+        val incoming = records.asSequence()
+            .filter { it.domain == IrohDomain.taskPlan }
+            .map(IrohOperationRecord::decodeTaskPlan)
+            .toList()
+        if (incoming.isEmpty()) return null
+        val scope = roomScope(roomId)
+        val existing = planDao.taskPlans(scope).map { it.toModel() }
+        val merged = mergeViaCore(snapshot, existing, incoming)
+        return scope to merged.map { TaskPlanEntity.from(scope, it) }
+    }
+
+    suspend fun commitMergedPlans(scope: String, entities: List<TaskPlanEntity>) {
+        val planDao = dao ?: return
+        planDao.commitDayPlanSync(scope, entities, emptyList())
+        if (planDao.taskPlanMeta(scope) == null) {
+            planDao.upsertTaskPlanMeta(TaskPlanMetaEntity(scope = scope, adopted = true))
+        }
+    }
+
     suspend fun mergeRemoteRecords(
         roomId: String,
         records: List<IrohOperationRecord>,
         snapshot: LocalWorkspaceSnapshot,
     ) {
-        val planDao = dao ?: return
-        val incoming = records.asSequence()
-            .filter { it.domain == IrohDomain.taskPlan }
-            .map(IrohOperationRecord::decodeTaskPlan)
-            .toList()
-        if (incoming.isEmpty()) return
-        val scope = roomScope(roomId)
-        val existing = planDao.taskPlans(scope).map { it.toModel() }
-        val merged = mergeViaCore(snapshot, existing, incoming)
-        planDao.commitDayPlanSync(scope, merged.map { TaskPlanEntity.from(scope, it) }, emptyList())
-        if (planDao.taskPlanMeta(scope) == null) {
-            planDao.upsertTaskPlanMeta(TaskPlanMetaEntity(scope = scope, adopted = true))
-        }
+        val prepared = prepareMergedPlans(roomId, records, snapshot) ?: return
+        commitMergedPlans(prepared.first, prepared.second)
     }
 
     private fun mergeViaCore(
@@ -67,11 +81,34 @@ internal class IrohTaskPlanSync(
             existing.maxOfOrNull(TaskPlanRecord::updatedAtMs) ?: 0L,
         ).coerceIn(1L, SyncWireBounds.MaxSafeInteger)
         var current = existing
-        incoming.chunked(TaskPlanStore.MaxBatchSize).forEach { chunk ->
-            current = core.mergePlans(taskIds, current, chunk, maxUpdated)
+        partitionSingleEditPerTask(incoming, TaskPlanStore.MaxBatchSize).forEach { batch ->
+            current = core.mergePlans(taskIds, current, batch, maxUpdated)
         }
         return current
     }
 
-    private fun roomScope(roomId: String) = "room:$roomId"
+    private fun partitionSingleEditPerTask(
+        records: List<TaskPlanRecord>,
+        maxBatchSize: Int,
+    ): List<List<TaskPlanRecord>> {
+        val batches = mutableListOf<List<TaskPlanRecord>>()
+        var remaining = records
+        while (remaining.isNotEmpty()) {
+            val batch = mutableListOf<TaskPlanRecord>()
+            val seenTaskIds = HashSet<String>()
+            val deferred = mutableListOf<TaskPlanRecord>()
+            for (record in remaining) {
+                if (batch.size < maxBatchSize && seenTaskIds.add(record.taskId)) {
+                    batch.add(record)
+                } else {
+                    deferred.add(record)
+                }
+            }
+            batches.add(batch)
+            remaining = deferred
+        }
+        return batches
+    }
+
+    internal fun roomScope(roomId: String) = "room:$roomId"
 }

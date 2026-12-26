@@ -6,6 +6,8 @@ import me.egigoka.pomodorough.data.local.IrohConflictEntity
 import me.egigoka.pomodorough.data.local.IrohConflictsDao
 import me.egigoka.pomodorough.data.local.IrohOperationEntity
 import me.egigoka.pomodorough.data.local.IrohRoomEntity
+import me.egigoka.pomodorough.data.local.IrohTaskPlanCommitDao
+import me.egigoka.pomodorough.data.local.IrohTaskPlanRecordsDao
 import me.egigoka.pomodorough.data.local.IrohWorkspaceTransactionsDao
 import me.egigoka.pomodorough.data.local.LocalWorkspaceCoordinator
 import me.egigoka.pomodorough.data.local.LocalWorkspaceSnapshot
@@ -43,8 +45,7 @@ internal class IrohCanonicalRecordPersistence(
         )
         val newEntities = newRoomEntities(room.roomId, records)
         val projected = projection.projectWithPending(room.roomId, newEntities, cleared)
-        persistCapturedProjection(room, records.isNotEmpty(), newEntities, projected)
-        taskPlanSync?.clearCapturedPending(room.roomId, capturedPlanTaskIds)
+        persistCapturedProjection(room, records.isNotEmpty(), newEntities, projected, capturedPlanTaskIds)
         projection.maybeFoldCheckpoint(room.roomId, projected.snapshot)
         return if (projection.eligibleRoomCommands(projected.snapshot).isNotEmpty()) {
             captureLocalOperationsLocked()
@@ -87,8 +88,22 @@ internal class IrohCanonicalRecordPersistence(
         hadRecords: Boolean,
         newEntities: List<IrohOperationEntity>,
         projected: IrohRoomProjection,
+        capturedPlanTaskIds: List<String>,
     ) {
         val updatedRoom = room.copy(roomStateJson = WorkspaceCodec.encodeRoomState(projected.snapshot))
+        val commitDao = dao as? IrohTaskPlanCommitDao
+        val planSync = taskPlanSync
+        if (commitDao != null && planSync != null && capturedPlanTaskIds.isNotEmpty()) {
+            commitDao.captureIrohOperationsWithTaskPlans(
+                room = updatedRoom,
+                operations = newEntities,
+                snapshot = projected.snapshot,
+                hadRecords = hadRecords,
+                planScope = planSync.roomScope(room.roomId),
+                capturedPlanTaskIds = capturedPlanTaskIds,
+            )
+            return
+        }
         if (hadRecords) {
             dao.captureIrohOperations(updatedRoom, newEntities, projected.snapshot)
         } else {
@@ -97,6 +112,7 @@ internal class IrohCanonicalRecordPersistence(
             )
             dao.activateIrohWorkspace(updatedRoom, settings, projected.snapshot)
         }
+        planSync?.clearCapturedPending(room.roomId, capturedPlanTaskIds)
     }
 
     suspend fun insertRemoteRecords(roomId: String, records: List<IrohOperationRecord>) =
@@ -113,18 +129,43 @@ internal class IrohCanonicalRecordPersistence(
                 baseSnapshot = base,
             )
             val updated = room.copy(roomStateJson = WorkspaceCodec.encodeRoomState(projected.snapshot))
-            try {
+            val mergedPlans = taskPlanSync?.prepareMergedPlans(roomId, records, projected.snapshot)
+            persistRemoteRecords(updated, newEntities, projected.snapshot, active, mergedPlans)
+            projection.maybeFoldCheckpoint(roomId, projected.snapshot)
+        }
+
+    private suspend fun persistRemoteRecords(
+        updated: IrohRoomEntity,
+        newEntities: List<IrohOperationEntity>,
+        snapshot: LocalWorkspaceSnapshot,
+        active: Boolean,
+        mergedPlans: Pair<String, List<me.egigoka.pomodorough.data.local.TaskPlanEntity>>?,
+    ) {
+        val commitDao = dao as? IrohTaskPlanCommitDao
+        try {
+            if (commitDao != null && mergedPlans != null) {
+                commitDao.insertRemoteIrohRecordsWithTaskPlans(
+                    room = updated,
+                    operations = newEntities,
+                    snapshot = snapshot,
+                    active = active,
+                    planScope = mergedPlans.first,
+                    planEntities = mergedPlans.second,
+                )
+            } else {
                 if (active) {
-                    dao.insertRemoteIrohRecordsAndActivate(updated, newEntities, projected.snapshot)
+                    dao.insertRemoteIrohRecordsAndActivate(updated, newEntities, snapshot)
                 } else {
                     dao.insertIrohRecordsAtomically(updated, newEntities)
                 }
-            } catch (error: SQLiteConstraintException) {
-                throw IllegalArgumentException("Iroh device sequence is reused", error)
+                if (mergedPlans != null) {
+                    taskPlanSync?.commitMergedPlans(mergedPlans.first, mergedPlans.second)
+                }
             }
-            taskPlanSync?.mergeRemoteRecords(roomId, records, projected.snapshot)
-            projection.maybeFoldCheckpoint(roomId, projected.snapshot)
+        } catch (error: SQLiteConstraintException) {
+            throw IllegalArgumentException("Iroh device sequence is reused", error)
         }
+    }
 
     private suspend fun validateAndFilterRemoteRecords(
         roomId: String,
@@ -158,14 +199,27 @@ internal class IrohCanonicalRecordPersistence(
         workspaceCoordinator.withLock {
             val settings = metadata.replicationSettings()
             val active = settings.mode == ReplicationMode.IROH.name && settings.activeRoomId == roomId
-            if (active) return@withLock captureLocalOperationsLocked()
+            if (active) {
+                val projected = captureLocalOperationsLocked()
+                replayStoredTaskPlans(roomId, projected.snapshot)
+                return@withLock projected
+            }
             val projected = projection.project(roomId)
             val room = checkNotNull(dao.irohRoom(roomId)) { "Iroh room is missing" }
             val updated = room.copy(roomStateJson = WorkspaceCodec.encodeRoomState(projected.snapshot))
             dao.updateIrohRoom(updated)
+            replayStoredTaskPlans(roomId, projected.snapshot)
             projection.maybeFoldCheckpoint(roomId, projected.snapshot)
             projected
         }
+
+    private suspend fun replayStoredTaskPlans(roomId: String, snapshot: LocalWorkspaceSnapshot) {
+        val sync = taskPlanSync ?: return
+        val recordsDao = dao as? IrohTaskPlanRecordsDao ?: return
+        val stored = recordsDao.irohOperationsByDomain(roomId, IrohDomain.taskPlan.name)
+            .map { it.toIrohRecord().also(IrohOperationRecord::validate) }
+        if (stored.isNotEmpty()) sync.mergeRemoteRecords(roomId, stored, snapshot)
+    }
 
     suspend fun saveConflict(
         roomId: String,

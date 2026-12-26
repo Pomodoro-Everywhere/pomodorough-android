@@ -395,7 +395,7 @@ data class IrohOperationRecord(
             require(IrohProtocolV2.isIdentifier(value.id) &&
                 IrohProtocolV2.isIdentifier(value.taskId) &&
                 (value.day == null || isValidIsoDay(value.day)) &&
-                (value.rank == null || value.rank in 0L..SyncWireBounds.MaxSafeInteger) &&
+                (value.rank == null || value.rank in -SyncWireBounds.MaxSafeInteger..SyncWireBounds.MaxSafeInteger) &&
                 (value.estimate == null || value.estimate in 1..12) &&
                 value.updatedAtMs in 1L..SyncWireBounds.MaxSafeInteger
             ) { "Task-plan operation is invalid" }

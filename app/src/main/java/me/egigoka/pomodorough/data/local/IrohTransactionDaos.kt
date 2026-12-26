@@ -210,6 +210,52 @@ interface IrohWorkspaceTransactionsDao :
 }
 
 @Dao
+interface IrohTaskPlanCommitDao : IrohWorkspaceTransactionsDao, TaskPlanDao {
+    @Transaction
+    suspend fun insertRemoteIrohRecordsWithTaskPlans(
+        room: IrohRoomEntity,
+        operations: List<IrohOperationEntity>,
+        snapshot: LocalWorkspaceSnapshot,
+        active: Boolean,
+        planScope: String,
+        planEntities: List<TaskPlanEntity>,
+    ) {
+        if (active) {
+            insertRemoteIrohRecordsAndActivate(room, operations, snapshot)
+        } else {
+            insertIrohRecordsAtomically(room, operations)
+        }
+        commitDayPlanSync(planScope, planEntities, emptyList())
+        if (taskPlanMeta(planScope) == null) {
+            upsertTaskPlanMeta(TaskPlanMetaEntity(scope = planScope, adopted = true))
+        }
+    }
+
+    @Transaction
+    suspend fun captureIrohOperationsWithTaskPlans(
+        room: IrohRoomEntity,
+        operations: List<IrohOperationEntity>,
+        snapshot: LocalWorkspaceSnapshot,
+        hadRecords: Boolean,
+        planScope: String,
+        capturedPlanTaskIds: List<String>,
+    ) {
+        if (hadRecords) {
+            captureIrohOperations(room, operations, snapshot)
+        } else {
+            val settings = ReplicationSettingsEntity(
+                mode = me.egigoka.pomodorough.data.iroh.ReplicationMode.IROH.name,
+                activeRoomId = room.roomId,
+            )
+            activateIrohWorkspace(room, settings, snapshot)
+        }
+        capturedPlanTaskIds.chunked(200).forEach { chunk ->
+            deletePendingTaskPlansForTasks(planScope, chunk)
+        }
+    }
+}
+
+@Dao
 interface IrohPersistenceDao :
     IrohRoomTransactionsDao,
     IrohWorkspaceTransactionsDao,

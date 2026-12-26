@@ -76,6 +76,7 @@ internal class IrohEndpointLifecycle(
     private var endpoint: Endpoint? = null
     private var context: IrohServiceContext? = null
     private var endpointTicket: String? = null
+    private var publishedTicket: String? = null
     private var acceptJob: Job? = null
     private var syncJob: Job? = null
     private var relayWatchJob: Job? = null
@@ -183,7 +184,13 @@ internal class IrohEndpointLifecycle(
         }
         if (!binding.hasRelayUrl(currentEndpoint)) {
             binding.awaitOnline(currentEndpoint, initialOnlineTimeoutMs)
-            return binding.ticket(currentEndpoint).also { endpointTicket = it }
+            val refreshed = binding.ticket(currentEndpoint)
+            endpointTicket = refreshed
+            if (binding.hasRelayUrl(currentEndpoint) && refreshed != publishedTicket) {
+                publishedTicket = refreshed
+                onEvent(IrohEndpointEvent.TicketRefreshed(nextContext.roomId, refreshed))
+            }
+            return refreshed
         }
         return endpointTicket ?: binding.ticket(currentEndpoint).also { endpointTicket = it }
     }
@@ -217,6 +224,10 @@ internal class IrohEndpointLifecycle(
         }
         binding.ticket(bound)
     } catch (error: CancellationException) {
+        withContext(NonCancellable) {
+            runCatching { bound.shutdown() }
+            bound.close()
+        }
         throw error
     } catch (error: Exception) {
         CrashReporter.report(error)
@@ -244,6 +255,7 @@ internal class IrohEndpointLifecycle(
         endpoint = bound
         context = nextContext
         endpointTicket = ticket
+        publishedTicket = ticket
         val currentOwner = owner.incrementAndGet()
         acceptJob = scope.launch { acceptLoop(bound, currentOwner) }
         if (startPeriodicSync) syncJob = scope.launch { periodicSync(currentOwner) }
@@ -273,8 +285,9 @@ internal class IrohEndpointLifecycle(
         val refreshed = runCatching { binding.ticket(bound) }.getOrNull() ?: return
         mutex.withLock {
             if (currentOwner != owner.get() || endpoint !== bound || bound.isClosed()) return@withLock
-            if (refreshed == endpointTicket) return@withLock
+            if (refreshed == publishedTicket) return@withLock
             endpointTicket = refreshed
+            publishedTicket = refreshed
             onEvent(IrohEndpointEvent.TicketRefreshed(roomId, refreshed))
         }
     }
@@ -303,6 +316,7 @@ internal class IrohEndpointLifecycle(
         context?.roomSecret?.fill(0)
         endpoint = null
         endpointTicket = null
+        publishedTicket = null
         context = null
         if (closing != null) {
             // expected-silent: stop is routine lifecycle teardown. Shutdown is

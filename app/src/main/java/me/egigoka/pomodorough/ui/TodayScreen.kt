@@ -312,6 +312,7 @@ private fun TodayPhoneContent(
     val dialSize = when {
         fontScale >= 1.75f -> viewportHeight * (0.36f - (fontScale - 1f) * 0.08f)
         sideBySide -> todaySideBySideDialDiameter(viewportWidth, viewportHeight, fontScale, effectiveMessages)
+        messagesBelowDial -> todayPhoneDialDiameter(viewportWidth, viewportHeight, fontScale, effectiveMessages)
         else -> Dp.Infinity
     }
     val hushAlpha = breakHushAlpha()
@@ -606,7 +607,7 @@ private fun TodayDialSideBySide(
             verticalAlignment = if (compactLandscape) Alignment.Top else Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(gap),
         ) {
-            Box(Modifier.weight(1.9f), contentAlignment = Alignment.Center) {
+            Box(Modifier.weight(if (compactLandscape) 1f else 1.9f), contentAlignment = Alignment.Center) {
                 TimerOrbitDial(heroState, palette, effectiveDialSize)
             }
             Column(

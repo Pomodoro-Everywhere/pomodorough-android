@@ -187,6 +187,84 @@ class IrohTaskPlanSyncTest {
     }
 
     @Test
+    fun multipleRemoteEditsForSameTaskAndNegativeRanksMergeAcrossBatchesAndReplayOnRefresh() = runTest {
+        val dao = db.timerDao()
+        val local = LocalStateEntity(
+            deviceId = "device-test0001",
+            settingsJson = IrohJson.strict.encodeToString(TimerSettings()),
+            tasksJson = IrohJson.strict.encodeToString(listOf(taskA)),
+            knownTasksJson = IrohJson.strict.encodeToString(listOf(taskA)),
+        )
+        val snapshot = LocalWorkspaceSnapshot(local)
+        val roomId = IrohProtocolV1.roomId(ByteArray(32) { 2 })
+        val genesis = IrohGenesis(
+            canonicalTimer = null,
+            history = emptyList(),
+            tasks = listOf(taskA),
+            durationsMs = me.egigoka.pomodorough.data.DurationsMs(),
+            autoStartBreaks = false,
+            selectedTaskId = null,
+            hlcWallMs = 1_800_000_000_000L,
+            hlcCounter = 0L,
+        )
+        val room = IrohRoomEntity(
+            roomId = roomId,
+            roomName = "Multi-Edit Room",
+            encryptedRoomSecret = ByteArray(32) { 2 },
+            returnStateJson = WorkspaceCodec.encodeReturnState(snapshot),
+            roomStateJson = WorkspaceCodec.encodeRoomState(snapshot),
+            createdAtMs = 1_800_000_000_000L,
+            activated = true,
+        )
+        dao.createIrohRoom(
+            room = room,
+            genesis = IrohOperationRecord.genesis(local.deviceId, genesis).toIrohEntity(roomId),
+            settings = ReplicationSettingsEntity(mode = ReplicationMode.IROH.name, activeRoomId = roomId),
+            snapshot = snapshot,
+        )
+        val store = IrohRoomStore(
+            dao = dao,
+            vault = blankVault(),
+            sharedCoreDispatch = core::dispatch,
+            currentTimeMillis = { 1_800_000_001_000L },
+        )
+        val olderEdit = TaskPlanRecord(
+            taskId = taskA.id,
+            day = "2026-12-26",
+            rank = -1_024L,
+            estimate = 2,
+            editId = "22222222-2222-4333-8444-555555555551",
+            updatedAtMs = 1_800_000_000_300L,
+        )
+        val newerEdit = TaskPlanRecord(
+            taskId = taskA.id,
+            day = "2026-12-26",
+            rank = -512L,
+            estimate = 5,
+            editId = "22222222-2222-4333-8444-555555555552",
+            updatedAtMs = 1_800_000_000_900L,
+        )
+        store.insertRemoteRecords(
+            room.roomId,
+            listOf(
+                IrohOperationRecord.taskPlan("device-peer0002", olderEdit),
+                IrohOperationRecord.taskPlan("device-peer0002", newerEdit),
+            ),
+        )
+        val merged = dao.taskPlans("room:${room.roomId}").map { it.toModel() }.single { it.taskId == taskA.id }
+        assertEquals(-512L, merged.rank)
+        assertEquals(5, merged.estimate)
+
+        // Simulate clearing task_plans before ordinary refresh and verify replay recovers from room log.
+        dao.commitDayPlanSync("room:${room.roomId}", emptyList(), emptyList())
+        assertTrue(dao.taskPlans("room:${room.roomId}").isEmpty())
+        store.refreshProjection(room.roomId)
+        val replayed = dao.taskPlans("room:${room.roomId}").map { it.toModel() }.single { it.taskId == taskA.id }
+        assertEquals(-512L, replayed.rank)
+        assertEquals(5, replayed.estimate)
+    }
+
+    @Test
     fun roomInvitePrivacyDisclosureHasNoStaleVersion1Reference() {
         val text = context.getString(R.string.room_invites_grant_full_read_and_write_access)
         assertFalse("Stale Version 1 reference must be removed: $text", text.contains("Version 1", ignoreCase = true))

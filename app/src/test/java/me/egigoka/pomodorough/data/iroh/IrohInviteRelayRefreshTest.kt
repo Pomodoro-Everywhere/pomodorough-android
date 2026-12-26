@@ -176,4 +176,83 @@ class IrohInviteRelayRefreshTest {
             orchestration.close()
         }
     }
+
+    @Test
+    fun orchestrationRoutesVaultExceptionDuringAutomaticInviteRefreshToRecovery() = runTest {
+        val ticketUpdates = MutableStateFlow<Pair<String, String>?>(null)
+        val secret = ByteArray(32) { (it + 3).toByte() }
+        val roomId = IrohProtocolV1.roomId(secret)
+        var failVault = false
+        val harness = IrohRoomOrchestrationHarness(
+            initialMode = ReplicationMode.OFFLINE,
+            activeRoomId = null,
+        )
+        val state = harness.state
+        val orchestration = IrohRoomOrchestration(
+            service = IrohRoomServicePort(
+                state = state,
+                publishState = { state.value = it },
+                transformState = { transform -> state.value = transform(state.value) },
+                start = { _, _ -> "ticket-initial" },
+                stop = {},
+                close = {},
+                stopIf = {},
+                join = { harness.capturedProjection },
+                endpointIdForTicket = { "endpoint-1" },
+                syncNow = {},
+                endpointTicket = ticketUpdates,
+            ),
+            persistence = IrohRoomPersistencePort(
+                localState = { harness.local },
+                room = { harness.room?.takeIf { r -> r.roomId == it } },
+                replicationSettings = { harness.settings },
+                discardIncompleteRooms = {},
+                setMode = {},
+                snapshot = { harness.snapshot.copy(roomId = it) },
+                captureLocalOperations = { harness.capturedProjection },
+                createRoom = { name ->
+                    val created = IrohRoomEntity(
+                        roomId = roomId,
+                        roomName = name,
+                        encryptedRoomSecret = byteArrayOf(1, 2, 3),
+                        returnStateJson = "return",
+                        roomStateJson = "room",
+                        createdAtMs = 1,
+                        activated = true,
+                    )
+                    harness.room = created
+                    harness.settings = ReplicationSettingsEntity(mode = ReplicationMode.IROH.name, activeRoomId = roomId)
+                    created to harness.capturedProjection
+                },
+                activeRoom = { harness.room },
+                activeRoomSecret = {
+                    if (failVault) {
+                        throw IrohSecretVaultException(
+                            IrohIdentityRecoveryKind.KEY_INVALIDATED_OR_MISSING,
+                            IllegalStateException("vault unreadable"),
+                        )
+                    }
+                    secret.copyOf()
+                },
+                prepareJoinedRoom = { _, _ -> error("unused") },
+                discardIncompleteInactiveRoom = {},
+                leaveActiveRoom = {},
+                clearAccountData = {},
+            ),
+        )
+        try {
+            orchestration.onForeground()
+            orchestration.createRoom("Vault Test Room")
+            failVault = true
+            ticketUpdates.value = roomId to "ticket-with-relay"
+            withTimeout(5_000L) {
+                while (state.value.identityRecovery == null) {
+                    kotlinx.coroutines.delay(10)
+                }
+            }
+            assertEquals(IrohIdentityRecoveryKind.KEY_INVALIDATED_OR_MISSING, state.value.identityRecovery)
+        } finally {
+            orchestration.close()
+        }
+    }
 }

@@ -102,17 +102,26 @@ internal class IrohRoomOrchestration(
     }
 
     private suspend fun refreshPublishedInviteForTicket(roomId: String, ticket: String) {
-        if (invite == null || closed.get()) return
+        if (closed.get()) return
         runIrohAction {
             if (invite == null) return@runIrohAction
             val room = persistence.activeRoom() ?: return@runIrohAction
             if (room.roomId != roomId) return@runIrohAction
-            val secret = persistence.activeRoomSecret() ?: return@runIrohAction
             try {
-                invite = IrohRoomInvite(room.roomId, room.roomName, ticket, secret).encode()
-                publish(service.state.value.copy(invite = invite, failure = null))
-            } finally {
-                secret.fill(0)
+                val secret = persistence.activeRoomSecret() ?: return@runIrohAction
+                try {
+                    invite = IrohRoomInvite(room.roomId, room.roomName, ticket, secret).encode()
+                    publish(service.state.value.copy(invite = invite, failure = null))
+                } finally {
+                    secret.fill(0)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: IrohSecretVaultException) {
+                // expected-silent: vault recovery is reported through the recovery UI, not a crash.
+                quarantineRecovery(error.recoveryKind)
+            } catch (error: Exception) {
+                CrashReporter.report(error)
             }
         }
     }

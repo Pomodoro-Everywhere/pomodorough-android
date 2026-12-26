@@ -182,6 +182,8 @@ class Bughunt064UiFixesTest {
         val hollowCenter = Color(bitmap.getPixel(fourthDotX, dotY))
         assertTrue("First Pomodoro dot center must be bright filled porcelain: $filledCenter", filledCenter.red > 0.85f && filledCenter.green > 0.85f)
         assertTrue("Fourth Pomodoro dot center must remain dark hollow foothills: $hollowCenter", hollowCenter.red < 0.35f)
+        val stateDesc = node.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.StateDescription) { "" }
+        assertTrue("Dial semantics must expose Pomodoro progress count: $stateDesc", stateDesc.contains("2"))
     }
 
     @Test

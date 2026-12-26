@@ -7,12 +7,15 @@ import androidx.test.core.app.ApplicationProvider
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import me.egigoka.pomodorough.core.SharedCore
 import me.egigoka.pomodorough.data.api.PomodoroughApi
 import me.egigoka.pomodorough.data.api.PomodoroughService
@@ -89,8 +92,10 @@ class OpenEndedSyncCapabilityTest {
                 if (hasCommands(body)) {
                     syncBodies += body
                     commandSyncLatch.countDown()
+                    legacyAckSyncResponse(body, revision = 2)
+                } else {
+                    syncMockResponse(revision = 2)
                 }
-                syncMockResponse(revision = 2)
             },
         )
         val repo = newRepository(api)
@@ -101,12 +106,20 @@ class OpenEndedSyncCapabilityTest {
             repo.submitStartText("flow")
             assertEquals(true, repo.state.value.timer?.openEnded)
             assertTrue("Timed out waiting for sync with Flow command", commandSyncLatch.await(5, TimeUnit.SECONDS))
+            awaitSyncedOutboxDrained(repo)
 
             val commands = json.parseToJsonElement(syncBodies.first()).jsonObject["commands"]!!.jsonArray
             assertEquals(1, commands.size)
             assertFalse(
                 "Legacy server without capability headers must not receive openEnded on wire: $commands",
                 "openEnded" in commands[0].jsonObject,
+            )
+            assertTrue("Outbox must drain after legacy ack", db.timerDao().pendingCommandCount() == 0)
+            assertEquals(SyncStatus.Synced, repo.state.value.syncStatus)
+            assertEquals(
+                "Local Flow timer must remain open-ended after syncing with legacy server",
+                true,
+                repo.state.value.timer?.openEnded,
             )
         } finally {
             repo.shutdownForTest()
@@ -161,7 +174,7 @@ class OpenEndedSyncCapabilityTest {
                         MockResponse().setResponseCode(400).setBody("""{"error":"unknown field openEnded"}""")
                     } else {
                         recoveredLatch.countDown()
-                        syncMockResponse(revision = 2)
+                        legacyAckSyncResponse(body, revision = 2)
                     }
                 }
             },
@@ -184,11 +197,14 @@ class OpenEndedSyncCapabilityTest {
             repo.submitStartText("flow")
             assertEquals(true, repo.state.value.timer?.openEnded)
             assertTrue("Timed out waiting for stripped retry after 400", recoveredLatch.await(5, TimeUnit.SECONDS))
+            awaitSyncedOutboxDrained(repo)
             assertEquals(2, syncBodies.size)
             val firstCmd = json.parseToJsonElement(syncBodies[0]).jsonObject["commands"]!!.jsonArray[0].jsonObject
             val retryCmd = json.parseToJsonElement(syncBodies[1]).jsonObject["commands"]!!.jsonArray[0].jsonObject
             assertTrue("First unknown-capability attempt includes openEnded", "openEnded" in firstCmd)
             assertFalse("Retried sync after 400 must omit openEnded", "openEnded" in retryCmd)
+            assertTrue("Outbox must drain after cold-start 400 recovery", db.timerDao().pendingCommandCount() == 0)
+            assertEquals(SyncStatus.Synced, repo.state.value.syncStatus)
             assertEquals(true, repo.state.value.timer?.openEnded)
         } finally {
             repo.shutdownForTest()
@@ -235,6 +251,67 @@ class OpenEndedSyncCapabilityTest {
             "/api/v1/sync" -> onSync(request.body.readUtf8())
             else -> MockResponse().setResponseCode(404)
         }
+    }
+
+    private suspend fun awaitSyncedOutboxDrained(repo: TimerRepository) {
+        withTimeout(5_000L) {
+            while (repo.state.value.syncStatus != SyncStatus.Synced || db.timerDao().pendingCommandCount() > 0) {
+                delay(15)
+            }
+        }
+    }
+
+    private fun legacyAckSyncResponse(requestBody: String, revision: Long): MockResponse {
+        val commands = json.parseToJsonElement(requestBody).jsonObject["commands"]!!.jsonArray
+        val acks = commands.joinToString(",") { entry ->
+            val id = entry.jsonObject["id"]!!.jsonPrimitive.content
+            """{"commandId":"$id","outcome":"applied"}"""
+        }
+        val start = commands.first().jsonObject
+        val timerId = start["timerId"]!!.jsonPrimitive.content
+        val cmdId = start["id"]!!.jsonPrimitive.content
+        val phase = start["phase"]!!.jsonPrimitive.content
+        val plannedMs = start["plannedDurationMs"]!!.jsonPrimitive.content
+        val occurredAt = start["occurredAt"]!!.jsonPrimitive.content
+        val serverHlcWall = start["hlcWallMs"]!!.jsonPrimitive.content
+        val serverHlcCounter = start["hlcCounter"]!!.jsonPrimitive.content
+        // Legacy pre-0.64.0 server returns bounded canonicalTimer without openEnded field.
+        val canonicalTimerJson = """
+            {
+              "id": "$timerId",
+              "phase": "$phase",
+              "status": "running",
+              "plannedDurationMs": $plannedMs,
+              "elapsedAtAnchorMs": 0,
+              "anchorAt": "$occurredAt",
+              "startedByDeviceId": "device-test0001",
+              "lastIntent": {"type": "start", "commandId": "$cmdId", "occurredAt": "$occurredAt", "deviceId": "device-test0001"}
+            }
+        """.trimIndent()
+        return MockResponse()
+            .setResponseCode(200)
+            .addHeader("Content-Type", "application/json")
+            .setBody(
+                """
+                {
+                  "acknowledgements": [$acks],
+                  "revision": $revision,
+                  "canonicalTimer": $canonicalTimerJson,
+                  "history": [],
+                  "serverTime": "2027-01-15T08:00:00Z",
+                  "serverHlcWallMs": $serverHlcWall,
+                  "serverHlcCounter": $serverHlcCounter,
+                  "durationAcknowledgements": [],
+                  "durationsMs": {"focus": 1500000, "short_break": 300000, "long_break": 900000},
+                  "taskAcknowledgements": [],
+                  "tasks": [],
+                  "autoStartAcknowledgements": [],
+                  "autoStartBreaks": false,
+                  "selectedTaskAcknowledgements": [],
+                  "selectedTaskId": null
+                }
+                """.trimIndent(),
+            )
     }
 
     private fun emptySyncRequest() = SyncRequest(
