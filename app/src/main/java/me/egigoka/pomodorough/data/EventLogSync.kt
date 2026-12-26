@@ -152,7 +152,7 @@ class EventLogSyncEngine(
         if (response.reset || response.snapshot != null) {
             snapshot = response.snapshot
             syncedEvents.clear()
-            pruneCoveredEvents()
+            pruneCoveredEvents(serverConfirmed = true)
             logEpoch = response.logEpoch
             lastSeq = response.baseSeq
             val compactedAt = response.snapshot?.get("compactedAtMs")?.jsonPrimitive?.long ?: 0L
@@ -299,10 +299,10 @@ class EventLogSyncEngine(
         }
     }
 
-    private fun pruneCoveredEvents() {
+    private fun pruneCoveredEvents(serverConfirmed: Boolean = false) {
         val compacted = snapshotVectorClock()
         syncedEvents.entries.removeIf { (_, ev) -> ev.originSeq <= (compacted[ev.deviceId] ?: 0L) }
-        pendingEvents.entries.removeIf { (_, ev) -> ev.originSeq <= (compacted[ev.deviceId] ?: 0L) }
+        if (serverConfirmed) pendingEvents.entries.removeIf { (_, ev) -> ev.originSeq <= (compacted[ev.deviceId] ?: 0L) }
     }
 
     private fun snapshotVectorClock(): Map<String, Long> =
