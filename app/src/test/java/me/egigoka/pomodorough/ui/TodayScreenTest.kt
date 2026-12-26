@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTextExactly
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -54,13 +55,31 @@ class TodayScreenTest {
         }
         compose.onNodeWithTag(SettingsButtonTag).performClick()
         repeat(2) {
-            val signIn = hasText("Sign in") and hasClickAction()
+            val signIn = hasTextExactly("Sign in") and hasClickAction()
             compose.onNodeWithTag(SettingsScreenTag).performScrollToNode(signIn)
             compose.onNode(signIn).performClick()
             compose.runOnIdle {
                 state.value = state.value.copy(notice = "No Google account", noticeAction = NoticeAction.RetrySignIn)
             }
             compose.onNodeWithContentDescription("Heads up. No Google account").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun settingsRevealsSignInFailureWithoutRetryAction() {
+        val state = mutableStateOf(AppState(ready = true, authStatus = AuthStatus.SignedOut))
+        compose.setContent {
+            PomodoroughTheme(darkTheme = false) { StaticPomodoroughScreen(state.value) }
+        }
+        compose.onNodeWithTag(SettingsButtonTag).performClick()
+        repeat(2) {
+            val cloud = hasText("Cloud") and hasClickAction()
+            compose.onNodeWithTag(SettingsScreenTag).performScrollToNode(cloud)
+            compose.onNode(cloud).performClick()
+            compose.runOnIdle {
+                state.value = state.value.copy(notice = "Workspace not restored", noticeAction = null)
+            }
+            compose.onNodeWithContentDescription("Heads up. Workspace not restored").assertIsDisplayed()
         }
     }
 

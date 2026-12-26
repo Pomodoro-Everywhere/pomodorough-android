@@ -20,7 +20,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -29,11 +32,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import me.egigoka.pomodorough.R
 import me.egigoka.pomodorough.data.AppState
 import me.egigoka.pomodorough.data.AuthStatus
-import me.egigoka.pomodorough.data.NoticeAction
 import me.egigoka.pomodorough.launchNotificationSettings
 
 internal const val SettingsScreenTag = "settingsScreen"
@@ -49,14 +50,12 @@ internal fun SettingsScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val signInNotice = state.notice?.takeIf { state.noticeAction == NoticeAction.RetrySignIn }
-    LaunchedEffect(signInNotice) {
-        if (signInNotice != null) ui.settingsListState.scrollToItem(0)
+    var signInAttempts by remember { mutableIntStateOf(0) }
+    LaunchedEffect(state.notice, signInAttempts) {
+        if (state.notice != null) ui.settingsListState.scrollToItem(0)
     }
     val settingsActions = actions.copy(onSignIn = {
-        // An identical retry failure may not trigger another state emission.
-        if (signInNotice != null) scope.launch { ui.settingsListState.scrollToItem(0) }
+        signInAttempts += 1
         actions.onSignIn()
     })
     Box(
