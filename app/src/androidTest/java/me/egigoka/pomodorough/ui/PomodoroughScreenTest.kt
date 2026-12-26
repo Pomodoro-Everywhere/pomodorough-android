@@ -125,7 +125,7 @@ class PomodoroughScreenTest {
         // DESIGN §4: a calm local queue says nothing on the main screen.
         composeRule.onNodeWithText("Saved on this device").assertDoesNotExist()
         composeRule.onNodeWithText("Local clock · sign in to sync").assertDoesNotExist()
-        composeRule.onNodeWithTag(TodayMountainsStripTag).performClick()
+        composeRule.onNodeWithTag(MountainsTabTag).performClick()
         composeRule.onNodeWithTag(MountainsScreenTag).assertExists()
         composeRule.onNodeWithTag(RouteBackButtonTag).performClick()
         composeRule.onNodeWithTag(SettingsButtonTag).performClick()
@@ -352,7 +352,7 @@ class PomodoroughScreenTest {
         composeRule.onNode(hasText("Start focus") and hasClickAction())
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
-        composeRule.onNodeWithTag(TodayMountainsStripTag)
+        composeRule.onNodeWithTag(MountainsTabTag)
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
         composeRule.onNodeWithTag(SettingsButtonTag)
@@ -386,11 +386,11 @@ class PomodoroughScreenTest {
     fun navigationDestinationsHaveOneSemanticTargetEach() {
         setScreen(AppState(ready = true, authStatus = AuthStatus.SignedIn))
 
-        listOf("Settings", "Open mountains").forEach { label ->
+        listOf("Settings", "Mountains").forEach { label ->
             composeRule.onAllNodes(hasText(label) or hasContentDescription(label))
                 .assertCountEquals(1)
         }
-        composeRule.onNodeWithTag(TodayMountainsStripTag).performClick()
+        composeRule.onNodeWithTag(MountainsTabTag).performClick()
         composeRule.onNodeWithTag(MountainsScreenTag).assertExists()
         composeRule.onAllNodes(hasContentDescription("Back")).assertCountEquals(1)
         composeRule.onNodeWithTag(RouteBackButtonTag).performClick()

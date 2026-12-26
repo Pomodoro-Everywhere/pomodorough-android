@@ -221,8 +221,15 @@ private fun TimerScreenLayout(
             HalfOpenTimerScreen(state, mutationsEnabled, contentActions, foldState, ui.snackbarHost)
             return@BoxWithConstraints
         }
+        val showBottomBar = !LocalTimerImmersive.current &&
+            (ui.activeRoute == AppRoute.Today || ui.activeRoute == AppRoute.Mountains)
         Scaffold(
             modifier = Modifier.fillMaxSize().systemBarsPadding(),
+            bottomBar = {
+                if (showBottomBar) {
+                    PrimaryBottomBar(ui.activeRoute, onSelectRoute = { ui.activeRoute = it })
+                }
+            },
             snackbarHost = {
                 UndoSnackbarHost(ui.snackbarHost, Modifier.onSizeChanged { ui.snackbarHeightPx.intValue = it.height })
             },
@@ -231,7 +238,6 @@ private fun TimerScreenLayout(
                 when (ui.activeRoute) {
                     AppRoute.Today -> TodayScreen(
                         state, actions, contentActions, ui, mutationsEnabled, padding,
-                        onOpenMountains = { ui.activeRoute = AppRoute.Mountains },
                         onOpenSettings = { ui.activeRoute = AppRoute.Settings },
                     )
                     AppRoute.Mountains -> MountainsScreen(

@@ -1,17 +1,13 @@
 package me.egigoka.pomodorough.ui
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Settings
@@ -20,17 +16,22 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -63,7 +64,9 @@ internal fun AppDestinationRoute.toAppRoute(): AppRoute = when (this) {
     AppDestinationRoute.Settings -> AppRoute.Settings
 }
 
-internal const val TodayMountainsStripTag = "todayMountainsStrip"
+internal const val PrimaryBottomBarTag = "primaryBottomBar"
+internal const val TodayTabTag = "todayTab"
+internal const val MountainsTabTag = "mountainsTab"
 internal const val SettingsButtonTag = "settingsButton"
 internal const val RouteBackButtonTag = "routeBackButton"
 
@@ -185,37 +188,56 @@ internal fun SubRouteTopBar(
     }
 }
 
-/**
- * DESIGN §10–11: thin clickable mountains strip across the top of Today,
- * backed directly by Core `history.landscape.v1` for the current local day.
- */
 @Composable
-internal fun TodayMountainsStrip(
-    landscape: me.egigoka.pomodorough.data.LandscapeResult?,
-    onOpenMountains: () -> Unit,
+internal fun PrimaryBottomBar(
+    activeRoute: AppRoute,
+    onSelectRoute: (AppRoute) -> Unit,
     modifier: Modifier = Modifier,
-    showNowMark: Boolean = false,
 ) {
-    val label = stringResource(R.string.open_mountains)
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(14.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .testTag(TodayMountainsStripTag)
-            .clickable(role = Role.Button, onClick = onOpenMountains)
-            .semantics { contentDescription = label },
+    NavigationBar(
+        modifier = modifier.testTag(PrimaryBottomBarTag),
+        windowInsets = WindowInsets(0),
     ) {
-        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            LandscapeRidgeCanvas(
-                landscape = landscape,
-                selectedPeakIndex = null,
-                showNowLine = showNowMark,
-                modifier = Modifier.matchParentSize(),
-            )
-        }
+        NavigationBarItem(
+            selected = activeRoute == AppRoute.Today,
+            onClick = { onSelectRoute(AppRoute.Today) },
+            icon = { Icon(painterResource(R.drawable.ic_tile_timer), contentDescription = null) },
+            label = { Text(stringResource(R.string.today), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            modifier = Modifier.testTag(TodayTabTag),
+        )
+        NavigationBarItem(
+            selected = activeRoute == AppRoute.Mountains,
+            onClick = { onSelectRoute(AppRoute.Mountains) },
+            icon = { Icon(MountainsTabIcon, contentDescription = null) },
+            label = { Text(stringResource(R.string.mountains), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            modifier = Modifier.testTag(MountainsTabTag),
+        )
     }
+}
+
+private val MountainsTabIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "MountainsTab",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(2f, 19f)
+            lineTo(8.5f, 7f)
+            lineTo(13.5f, 15f)
+            lineTo(16.5f, 10.5f)
+            lineTo(22f, 19f)
+            close()
+        }
+    }.build()
 }
 
 internal fun formatTodayDate(dayKey: LocalDayKey): String =

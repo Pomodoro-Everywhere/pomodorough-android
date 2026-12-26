@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -146,6 +147,46 @@ class TypedStartTest {
         compose.onNodeWithTag(TypedStartFieldTag).performTextInput("tax")
         compose.onNodeWithText("Taxes").assertIsDisplayed().performClick()
         assertEquals(listOf("Taxes"), submitted)
+    }
+
+    @Test
+    fun typedStartFieldAutoFocusesDismissesAndCollapsesOnlyOnValidSubmit() {
+        val submitted = mutableListOf<String>()
+        var dismissCount = 0
+        compose.setContent {
+            PomodoroughTheme {
+                TypedStartField(
+                    tasks = listOf(taxes),
+                    enabled = true,
+                    parse = { text ->
+                        dispatcher.parse(
+                            CoreStartParseInput(text, listOf(taxes), emptySet(), null, TimerPhase.ShortBreak, "idle"),
+                        )
+                    },
+                    onSubmit = { submitted += it },
+                    autoFocus = true,
+                    onDismiss = { dismissCount += 1 },
+                )
+            }
+        }
+        compose.onNodeWithTag(TypedStartFieldTag).assertIsFocused()
+
+        // Invalid command ("+" with missing task title) shows reason and does NOT collapse.
+        compose.onNodeWithTag(TypedStartFieldTag).performTextInput("+")
+        compose.onNodeWithTag(TypedStartPreviewTag).assertIsDisplayed()
+        compose.onNodeWithTag(TypedStartFieldTag).performImeAction()
+        assertEquals(emptyList<String>(), submitted)
+        assertEquals(0, dismissCount)
+
+        // Dismiss button collapses it.
+        compose.onNodeWithTag(TypedStartDismissTag).performClick()
+        assertEquals(1, dismissCount)
+
+        // Valid command submits and collapses it.
+        compose.onNodeWithTag(TypedStartFieldTag).performTextInput("50 taxes")
+        compose.onNodeWithTag(TypedStartFieldTag).performImeAction()
+        assertEquals(listOf("50 taxes"), submitted)
+        assertEquals(2, dismissCount)
     }
 
     @Test

@@ -11,12 +11,27 @@ import androidx.compose.ui.graphics.drawscope.translate
 import me.egigoka.pomodorough.data.TimerPhase
 import kotlin.math.hypot
 import kotlin.math.pow
+import kotlin.math.sqrt
 
 // The dial's own coordinate system from core DIAL.md: a 100-unit square
 // whose disc has its centre at 50, 50 and a radius of 50.
 internal const val DialUnits = 100f
 internal const val DialDiscCenter = 50f
 internal const val DialDiscRadius = 50f
+
+// Lower dark mountain silhouette band (in dial units) that hosts the active task title.
+internal const val DialTaskBandCenterFraction = 0.835f
+internal const val DialTaskBandBottomFraction = 0.868f
+private const val DialTaskChordClearanceUnits = 2f
+
+internal val DialTaskTextColor = DialSpec.brandPorcelain
+
+internal fun dialTaskBandChordFraction(bottomFraction: Float = DialTaskBandBottomFraction): Float {
+    val innerRadius = DialSpec.ticksOuterRadius - DialSpec.ticksMajorLength - DialSpec.ticksWidth / 2f
+    val dy = (bottomFraction * DialUnits - DialDiscCenter).coerceAtLeast(0f)
+    val halfChord = sqrt((innerRadius * innerRadius - dy * dy).coerceAtLeast(0f))
+    return ((halfChord * 2f - DialTaskChordClearanceUnits).coerceAtLeast(0f)) / DialUnits
+}
 
 internal val Midnight = DialSpec.brandPlatformDeep
 internal val MoonMint = DialSpec.brandMint

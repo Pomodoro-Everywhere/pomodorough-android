@@ -101,13 +101,12 @@ private fun ClockDial(hero: TimerHeroState, size: Dp) {
 
 @Composable
 private fun ClockCaption(hero: TimerHeroState, actions: TimerHeroActions, revealed: Boolean, onLeave: () -> Unit) {
-    Column(
+    if (!revealed) return
+    Box(
         Modifier.fillMaxWidth().padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        RunningTaskTitle(hero.taskSelectorState, MaterialTheme.colorScheme.onBackground)
-        if (revealed) ClockControls(hero, actions, onLeave)
+        ClockControls(hero, actions, onLeave)
     }
 }
 

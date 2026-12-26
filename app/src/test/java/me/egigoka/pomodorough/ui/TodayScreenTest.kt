@@ -6,16 +6,21 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTextExactly
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.ZoneId
@@ -28,6 +33,9 @@ import me.egigoka.pomodorough.data.FocusTask
 import me.egigoka.pomodorough.data.HistoryItem
 import me.egigoka.pomodorough.data.LaterPlannedTask
 import me.egigoka.pomodorough.data.NoticeAction
+import me.egigoka.pomodorough.data.StartParseAction
+import me.egigoka.pomodorough.data.StartParseResult
+import me.egigoka.pomodorough.data.StartParseTask
 import me.egigoka.pomodorough.domain.elapsedMinutes
 import me.egigoka.pomodorough.data.TimerPhase
 import me.egigoka.pomodorough.data.TimerStatus
@@ -288,6 +296,131 @@ class TodayScreenTest {
         }
         compose.onNodeWithTag(BreakSuggestionTag).assertExists()
         compose.onNodeWithText("After break work").assertExists()
+        compose.onNodeWithTag(TimerDialTaskTag).assertDoesNotExist()
+    }
+
+    @Test
+    fun noMountainsStripOnTodayAndBottomBarSwitchesBetweenTodayAndMountains() {
+        val state = AppState(ready = true, authStatus = AuthStatus.SignedOut)
+        compose.setContent {
+            PomodoroughTheme(darkTheme = false) { StaticPomodoroughScreen(state) }
+        }
+        compose.onNodeWithContentDescription("Open mountains").assertDoesNotExist()
+        compose.onNodeWithTag(PrimaryBottomBarTag).assertIsDisplayed()
+        compose.onNodeWithTag(TodayTabTag).assertIsSelected()
+
+        compose.onNodeWithTag(MountainsTabTag).performClick()
+        compose.onNodeWithTag(MountainsScreenTag).assertExists()
+        compose.onNodeWithTag(PrimaryBottomBarTag).assertIsDisplayed()
+        compose.onNodeWithTag(MountainsTabTag).assertIsSelected()
+
+        compose.onNodeWithTag(TodayTabTag).performClick()
+        compose.onNodeWithTag(TodayPhoneLayoutTag).assertExists()
+        compose.onNodeWithTag(TodayTabTag).assertIsSelected()
+
+        compose.onNodeWithTag(SettingsButtonTag).performClick()
+        compose.onNodeWithTag(SettingsScreenTag).assertExists()
+        compose.onNodeWithTag(PrimaryBottomBarTag).assertDoesNotExist()
+    }
+
+    @Test
+    fun activeTaskNameRendersInsideLowerDialBandWithoutSeparateRow() {
+        val task = FocusTask("t1", "Draft architecture")
+        val state = AppState(
+            ready = true,
+            authStatus = AuthStatus.SignedOut,
+            tasks = listOf(task),
+            selectedTaskId = task.id,
+        )
+        compose.setContent {
+            PomodoroughTheme(darkTheme = false) { StaticPomodoroughScreen(state) }
+        }
+        compose.waitForIdle()
+        val dialBounds = compose.onNodeWithTag(TimerDialTag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val taskBounds = compose.onNodeWithTag(TimerDialTaskTag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Task title $taskBounds must sit inside lower dial band of $dialBounds",
+            taskBounds.top >= dialBounds.top + dialBounds.height * 0.72f &&
+                taskBounds.bottom <= dialBounds.bottom &&
+                taskBounds.left >= dialBounds.left &&
+                taskBounds.right <= dialBounds.right,
+        )
+        // Not duplicated in a separate row below the dial (only once in dial, once in Later task row).
+        assertEquals(2, compose.onAllNodesWithText("Draft architecture").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun narrowPortraitStacksButtonsBelowDialAndCollapsesTypedStartBehindButton() {
+        val submitted = mutableListOf<String>()
+        val state = AppState(ready = true, authStatus = AuthStatus.SignedOut)
+        compose.setContent {
+            PomodoroughTheme(darkTheme = false) {
+                PomodoroughScreen(
+                    state = state, onSignIn = {}, onLogout = {}, onResetLocalAccount = {}, onRefresh = {},
+                    onToggleTimer = {}, onFinishTimer = {}, onCancelTimer = {}, onSelectPhase = {},
+                    onChangeDuration = { _, _ -> }, onSetAutoStart = {}, onSelectTask = {},
+                    onAddTask = { _, _ -> }, onDeleteTask = {}, onResolveHistory = {},
+                    onRecoverHistoryResolution = {}, onConfirmAccountSwitch = {}, onCancelAccountSwitch = {},
+                    onDismissConflict = {}, onDismissNotice = {}, onSetReplicationMode = {},
+                    onCreateIrohRoom = {}, onJoinIrohRoom = {}, onLeaveIrohRoom = {},
+                    onRefreshIrohInvite = {}, onSyncIrohNow = {}, onShareIrohInvite = {},
+                    onRetryStartup = {},
+                    onParseStartText = { text ->
+                        StartParseResult(
+                            schemaVersion = 1,
+                            action = StartParseAction.StartFocus,
+                            plannedDurationMs = 1_500_000L,
+                            task = StartParseTask(taskId = "new-task", title = text, isNew = true),
+                        )
+                    },
+                    onSubmitStartText = { submitted += it },
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag(TodayDialStackedTag).assertExists()
+        val dialBounds = compose.onNodeWithTag(TimerDialTag).fetchSemanticsNode().boundsInRoot
+        val startBounds = compose.onNodeWithText("Start focus").fetchSemanticsNode().boundsInRoot
+        assertTrue("Narrow portrait stacks buttons below dial: start=$startBounds dial=$dialBounds", startBounds.top >= dialBounds.bottom)
+
+        compose.onNodeWithTag(TypedStartFieldTag).assertDoesNotExist()
+        compose.onNodeWithTag(TypedStartTriggerTag).assertIsDisplayed().performClick()
+        compose.onNodeWithTag(TypedStartFieldTag).assertIsDisplayed().assertIsFocused()
+
+        compose.onNodeWithTag(TypedStartDismissTag).performClick()
+        compose.onNodeWithTag(TypedStartFieldTag).assertDoesNotExist()
+        compose.onNodeWithTag(TypedStartTriggerTag).assertIsDisplayed().performClick()
+
+        compose.onNodeWithTag(TypedStartFieldTag).performTextInput("25 taxes")
+        compose.onNodeWithTag(TypedStartFieldTag).performImeAction()
+        assertEquals(listOf("25 taxes"), submitted)
+        compose.onNodeWithTag(TypedStartFieldTag).assertDoesNotExist()
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class, qualifiers = "en-w600dp-h900dp-port")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class TodayHalfScreenTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun mediumPortraitPlacesControlsBelowDial() {
+        val state = AppState(
+            ready = true,
+            authStatus = AuthStatus.SignedOut,
+            tasks = listOf(FocusTask("t1", "Plan sprint")),
+            todayPlan = listOf(TodayPlannedTask("t1")),
+        )
+        compose.setContent {
+            PomodoroughTheme(darkTheme = false) { StaticPomodoroughScreen(state) }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag(TodayPhoneLayoutTag).assertExists()
+        compose.onNodeWithTag(TodayDialStackedTag).assertExists()
+        val dialBounds = compose.onNodeWithTag(TimerDialTag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val startBounds = compose.onNodeWithText("Start focus").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("Portrait places controls below dial: start=$startBounds dial=$dialBounds", startBounds.top >= dialBounds.bottom)
     }
 }
 
@@ -298,10 +431,11 @@ class TodayWideScreenTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun wideScreenShowsTwoPanesWithDialLeftAndNowDividerPlusDayRight() {
+    fun wideScreenShowsTwoPanesWithSideBySideDialControlsAndCollapsedTypedStart() {
         val tasks = listOf(FocusTask("t1", "Design review"), FocusTask("t2", "Cleanup"))
         val state = AppState(
             ready = true,
+            authStatus = AuthStatus.SignedOut,
             tasks = tasks,
             todayPlan = listOf(TodayPlannedTask("t1", estimate = 2)),
             laterPlan = listOf(LaterPlannedTask("t2")),
@@ -310,8 +444,15 @@ class TodayWideScreenTest {
             PomodoroughTheme(darkTheme = false) { StaticPomodoroughScreen(state) }
         }
         compose.onNodeWithTag(TodayWideLayoutTag).assertExists()
+        compose.onNodeWithTag(PrimaryBottomBarTag).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Open mountains").assertDoesNotExist()
+        compose.onNodeWithTag(TodayDialSideBySideTag).assertExists()
         compose.onNodeWithTag(TimerDialTag).assertIsDisplayed()
-        compose.onNodeWithTag(TypedStartFieldTag).assertIsDisplayed()
+        compose.onNodeWithTag(TypedStartFieldTag).assertDoesNotExist()
+        compose.onNodeWithTag(TypedStartTriggerTag).assertIsDisplayed().performClick()
+        compose.onNodeWithTag(TypedStartFieldTag).assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithTag(TypedStartDismissTag).performClick()
+        compose.onNodeWithTag(TypedStartFieldTag).assertDoesNotExist()
         compose.onNodeWithTag(TodayNowLineTag).assertIsDisplayed()
         compose.onNodeWithTag(TodayPlannedRowTagPrefix + "t1").assertIsDisplayed()
         compose.onNodeWithTag(LaterRowTagPrefix + "t2").assertIsDisplayed()
@@ -325,10 +466,11 @@ class TodayCompactLandscapeScreenTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun compactLandscapeExposesSettingsMountainsTypedStartAndTodayLaterTasks() {
+    fun compactLandscapeExposesSideBySideDialBottomTabsTypedStartAndTodayLaterTasks() {
         val tasks = listOf(FocusTask("t1", "Draft summary"), FocusTask("t2", "Someday backlog"))
         val state = AppState(
             ready = true,
+            authStatus = AuthStatus.SignedOut,
             tasks = tasks,
             todayPlan = listOf(TodayPlannedTask("t1", estimate = 2)),
             laterPlan = listOf(LaterPlannedTask("t2")),
@@ -337,21 +479,28 @@ class TodayCompactLandscapeScreenTest {
             PomodoroughTheme(darkTheme = false) { StaticPomodoroughScreen(state) }
         }
         compose.onNodeWithTag(TodayCompactLandscapeLayoutTag).assertExists()
+        compose.onNodeWithTag(TodayDialSideBySideTag).assertExists()
         compose.onNodeWithTag(SettingsButtonTag).assertIsDisplayed()
-        compose.onNodeWithTag(TodayMountainsStripTag).assertIsDisplayed()
-        compose.onNodeWithTag(TypedStartFieldTag).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Open mountains").assertDoesNotExist()
+        compose.onNodeWithTag(PrimaryBottomBarTag).assertIsDisplayed()
+        compose.onNodeWithTag(TypedStartFieldTag).assertDoesNotExist()
+        compose.onNodeWithTag(TypedStartTriggerTag).assertIsDisplayed().performClick()
+        compose.onNodeWithTag(TypedStartFieldTag).assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithTag(TypedStartDismissTag).performClick()
+        compose.onNodeWithTag(TypedStartFieldTag).assertDoesNotExist()
         compose.onNodeWithTag(TodayPlannedRowTagPrefix + "t1").assertExists()
 
         compose.onNodeWithTag(TodayLaterToggleTag).performClick()
         compose.onNodeWithTag(LaterRowTagPrefix + "t2").assertExists()
 
-        compose.onNodeWithTag(TodayMountainsStripTag).performClick()
+        compose.onNodeWithTag(MountainsTabTag).performClick()
         compose.onNodeWithTag(MountainsScreenTag).assertExists()
         compose.onNodeWithTag(RouteBackButtonTag).performClick()
         compose.onNodeWithTag(TodayCompactLandscapeLayoutTag).assertExists()
 
         compose.onNodeWithTag(SettingsButtonTag).performClick()
         compose.onNodeWithTag(SettingsScreenTag).assertExists()
+        compose.onNodeWithTag(PrimaryBottomBarTag).assertDoesNotExist()
         compose.onNodeWithTag(RouteBackButtonTag).performClick()
         compose.onNodeWithTag(TodayCompactLandscapeLayoutTag).assertExists()
     }

@@ -142,7 +142,7 @@ class R55AV19TaskSelectorLabelTest {
                     AtFontScale(current.fontScale) {
                         when (screen) {
                             Screen.BookFold -> BookFoldTimerScreen(appState(current.task))
-                            Screen.PhoneLandscape -> StaticPomodoroughScreen(appState(current.task))
+                            Screen.PhoneLandscape -> LandscapeTimerScreen(appState(current.task), mutationsEnabled = true, actions = NoActions)
                         }
                     }
                 }

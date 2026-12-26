@@ -85,6 +85,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -107,9 +108,11 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -265,9 +268,6 @@ private fun PortraitTimerHero(
         TimerOrbit(state, palette, orbitMaxSize)
         TimerEndHint(state, textColor)
         BreakSuggestionText(state.timer, textColor, Modifier.padding(vertical = 8.dp))
-        if (LocalTimerImmersive.current) {
-            RunningTaskTitle(state.taskSelectorState, textColor)
-        }
         Spacer(Modifier.height(6.dp))
         // The controls come straight after the countdown, so Start, Pause or
         // Resume is on screen together with it before any scrolling. Progress,
@@ -1031,26 +1031,99 @@ internal fun TimerOrbitDial(state: TimerHeroState, palette: PhasePalette, orbitS
     val sky = rememberDialSky(
         SkyPosition(readout.dialPhase, readout.status, readout.progressState, displayedTickCount(readout.duration)),
     )
+    val activeTaskTitle = remember(state.timer, state.tasks, state.selectedTaskId) {
+        if (activeBreak(state.timer)) null
+        else state.tasks.firstOrNull { it.id == state.selectedTaskId }?.title?.takeIf { it.isNotBlank() }
+    }
     var stacked by remember { mutableStateOf(false) }
     val stackedInk = if (stacked) palette.onContainer else null
-    TimerDialLayout(
-        ringSize = safeOrbitSize,
-        ringStroke = orbitRingClearInset(safeOrbitSize),
-        content = TimerDialContent(
-            backdrop = { TimerDialBackdrop(sky) },
-            sky = { TimerDialSky(sky, state.activeCompletionAlertTimerId) },
-            ring = { TimerOrbitCanvas(readout.progressState, readout.animationLabel, sky) },
-            countdown = { DepartureBoard(readout, safeOrbitSize, sky, stackedInk) },
-            phase = { TimerDialPhase(readout.dialPhase, safeOrbitSize, sky, stackedInk, readout.status) },
-            statusChip = { TimerDialStatusChip(readout.status, readout.duration, readout.dialPhase, safeOrbitSize, sky, stackedInk) },
-            progressBar = { StackedDialProgress(readout.progressState, readout.animationLabel, palette) },
-        ),
-        modifier = Modifier.testTag(TimerDialTag).clearAndSetSemantics {
-            progressBarRangeInfo = ProgressBarRangeInfo(readout.progressState.value, 0f..1f)
-            contentDescription = readout.description
+    val dial: @Composable () -> Unit = {
+        TimerDialLayout(
+            ringSize = safeOrbitSize,
+            ringStroke = orbitRingClearInset(safeOrbitSize),
+            content = TimerDialContent(
+                backdrop = { TimerDialBackdrop(sky) },
+                sky = { TimerDialSky(sky, state.activeCompletionAlertTimerId) },
+                ring = { TimerOrbitCanvas(readout.progressState, readout.animationLabel, sky) },
+                countdown = { DepartureBoard(readout, safeOrbitSize, sky, stackedInk) },
+                phase = { TimerDialPhase(readout.dialPhase, safeOrbitSize, sky, stackedInk, readout.status) },
+                statusChip = { TimerDialStatusChip(readout.status, readout.duration, readout.dialPhase, safeOrbitSize, sky, stackedInk) },
+                progressBar = { StackedDialProgress(readout.progressState, readout.animationLabel, palette) },
+            ),
+            modifier = Modifier.testTag(TimerDialTag).clearAndSetSemantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(readout.progressState.value, 0f..1f)
+                contentDescription = readout.description
+            },
+            onStackedChanged = { if (stacked != it) stacked = it },
+        )
+    }
+    if (stacked) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            dial()
+            if (activeTaskTitle != null) DialStackedTaskTitle(activeTaskTitle)
+        }
+    } else {
+        Box(contentAlignment = Alignment.TopCenter) {
+            dial()
+            if (activeTaskTitle != null) DialMountainTaskTitle(activeTaskTitle, safeOrbitSize)
+        }
+    }
+}
+
+@Composable
+private fun DialMountainTaskTitle(title: String, orbitSize: Dp) {
+    val fontScale = LocalConfiguration.current.fontScale
+    val fontSize = dialTaskFontSize(orbitSize, fontScale)
+    Layout(
+        content = {
+            Text(
+                text = title,
+                modifier = Modifier.testTag(TimerDialTaskTag).fadeOnChange(title),
+                color = DialTaskTextColor,
+                fontSize = fontSize,
+                lineHeight = fontSize * 1.15f,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
         },
-        onStackedChanged = { if (stacked != it) stacked = it },
+    ) { measurables, _ ->
+        val diameterPx = orbitSize.roundToPx().coerceAtLeast(0)
+        val chordPx = (diameterPx * dialTaskBandChordFraction()).roundToInt().coerceAtLeast(0)
+        val placeable = measurables.single().measure(Constraints(maxWidth = chordPx, maxHeight = diameterPx))
+        val centerY = (diameterPx * DialTaskBandCenterFraction).roundToInt()
+        layout(diameterPx, diameterPx) {
+            placeable.placeRelative(
+                x = (diameterPx - placeable.width) / 2,
+                y = (centerY - placeable.height / 2).coerceIn(0, (diameterPx - placeable.height).coerceAtLeast(0)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DialStackedTaskTitle(title: String) {
+    Text(
+        text = title,
+        modifier = Modifier.fillMaxWidth().testTag(TimerDialTaskTag).fadeOnChange(title),
+        color = LocalContentColor.current,
+        style = MaterialTheme.typography.titleMedium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
     )
+}
+
+internal fun dialTaskFontSize(orbitSize: Dp, fontScale: Float): androidx.compose.ui.unit.TextUnit {
+    val proportional = maxOf(MinDialTaskFontSize, orbitSize.value * DialTaskFontDiameterShare)
+    val compensation = when {
+        fontScale >= 2f -> 0.6f
+        fontScale >= 1.3f -> 0.75f
+        fontScale >= 1.15f -> 0.85f
+        else -> 1f
+    }
+    return (proportional * compensation).sp
 }
 
 internal fun dialSkyProgress(
@@ -1063,6 +1136,9 @@ internal fun dialSkyProgress(
 }
 
 internal const val TimerDialTag = "timer_dial"
+internal const val TimerDialTaskTag = "timer_dial_task"
+private const val DialTaskFontDiameterShare = 0.048f
+private const val MinDialTaskFontSize = 10f
 
 // The largest dial a phone layout asks for. Phone layouts keep it; it is
 // also the size at which the countdown digits have their base size.

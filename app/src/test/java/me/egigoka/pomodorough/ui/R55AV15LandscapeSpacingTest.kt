@@ -64,7 +64,9 @@ class R55AV15LandscapeSpacingTest {
     @Test
     @Config(qualifiers = PhoneLandscape)
     fun phoneLandscapeSpacingFollowsTheHeroSurface() =
-        assertSpacing("phone", PhoneBase, PhoneSurfaceShrink, ::phoneSpacing) { StaticPomodoroughScreen(appState()) }
+        assertSpacing("phone", PhoneBase, PhoneSurfaceShrink, ::phoneSpacing) {
+            LandscapeTimerScreen(appState(), mutationsEnabled = true, actions = NoActions)
+        }
 
     @Test
     @Config(qualifiers = Fold)

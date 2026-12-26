@@ -211,9 +211,9 @@ class PomodoroughRtlAccessibilityTest {
     }
 
     private fun navigatePrimaryRoutes(context: Context) {
-        val mountainsStrip = composeRule.onNodeWithContentDescription(context.getString(R.string.open_mountains))
-        mountainsStrip.assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
-        composeRule.onNodeWithText(context.getString(R.string.mountains)).assertIsDisplayed()
+        val mountainsTab = composeRule.onNodeWithTag(MountainsTabTag)
+        mountainsTab.assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+        composeRule.onNodeWithTag(MountainsScreenTag).assertIsDisplayed()
         assertPlatformAccessibility()
         val backFromMountains = composeRule.onNodeWithContentDescription(context.getString(R.string.navigate_back))
         backFromMountains.assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
