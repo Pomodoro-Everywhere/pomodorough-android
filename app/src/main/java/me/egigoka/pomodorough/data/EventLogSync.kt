@@ -147,10 +147,12 @@ class EventLogSyncEngine(
 
     fun applySyncResponse(response: SyncV2Response): SyncV2ApplyOutcome {
         val rejected = mutableListOf<SyncV2Ack>()
-        if (response.reset) nextOriginSeq = 1L
+        val completeReset = response.reset && !response.hasMore
+        if (completeReset) nextOriginSeq = 1L
         if (response.reset || response.snapshot != null) {
             snapshot = response.snapshot
             syncedEvents.clear()
+            pruneCoveredEvents()
             logEpoch = response.logEpoch
             lastSeq = response.baseSeq
             val compactedAt = response.snapshot?.get("compactedAtMs")?.jsonPrimitive?.long ?: 0L
@@ -158,13 +160,16 @@ class EventLogSyncEngine(
         }
         for (ev in response.events) {
             syncedEvents[ev.id] = ev
+            if (ev.deviceId == deviceId && pendingEvents[ev.id]?.originSeq == ev.originSeq) {
+                pendingEvents.remove(ev.id)
+            }
             val seq = ev.seq ?: 0L
             if (seq > lastSeq) lastSeq = seq
             if (ev.atMs > maxAtMs) maxAtMs = ev.atMs
         }
         for (ack in response.acks) {
             when (ack.status) {
-                "accepted", "duplicate" -> if ((ack.seq ?: 0L) > lastSeq) continue
+                "accepted" -> if (!completeReset || response.headSeq != 0L) continue
                 "rejected" -> rejected.add(ack)
                 else -> continue
             }
