@@ -14,6 +14,68 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EventLogSyncTest {
+    @Test
+    fun deliveryEvidenceSurvivesMissingAckSequencesAndResetPages() {
+        val peer = EventLogSyncEngine("android", ::coreCall, json)
+        val action = buildJsonObject { put("type", "pref.autoStart"); put("enabled", true) }
+        val event = peer.recordLocalAction(action, 1_766_728_800_000L)
+        val page = SyncV2Response(event.atMs, 1, headSeq = 2, hasMore = true)
+        peer.applySyncResponse(page.copy(acks = listOf(SyncV2Ack(event.id, "accepted"))))
+        assertEquals(listOf(event), peer.buildSyncRequest().push)
+        peer.applySyncResponse(page.copy(events = listOf(event.copy(seq = 1))))
+        assertEquals(0, peer.pendingEventCount())
+        peer.applySyncResponse(page.copy(reset = true))
+        val next = peer.recordLocalAction(action, event.atMs + 1)
+        assertEquals(2L, next.originSeq)
+        peer.applySyncResponse(page.copy(snapshot = buildJsonObject {
+            put("vectorClock", buildJsonObject { put("android", 2L) })
+        }, baseSeq = 2, hasMore = false))
+        assertEquals(0, peer.pendingEventCount())
+    }
+
+    @Test
+    fun pushLimitPreservesOverflow() {
+        val peer = EventLogSyncEngine("android", ::coreCall, json)
+        val action = buildJsonObject {
+            put("type", "pref.autoStart")
+            put("enabled", true)
+        }
+        repeat(501) { peer.recordLocalAction(action, 1_766_728_800_000L) }
+        val push = peer.buildSyncRequest().push
+        assertEquals(500, push.size)
+        assertEquals(500L, push.last().originSeq)
+        assertEquals(501, peer.pendingEventCount())
+        val page = SyncV2Response(1_766_728_801_000L, 2, reset = true, headSeq = 2,
+            hasMore = true, acks = push.map { SyncV2Ack(it.id, "rejected") })
+        assertEquals(501, peer.applySyncResponse(page).rejected.map { it.id }.distinct().size)
+        assertTrue(peer.buildSyncRequest().push.isEmpty())
+        peer.applySyncResponse(page.copy(reset = false, hasMore = false, acks = emptyList()))
+        assertEquals(1L, peer.recordLocalAction(action, 1_766_728_802_000L).originSeq)
+        val restored = page.copy(logEpoch = 1, acks = emptyList(), originHead = 2)
+        assertEquals(1, peer.applySyncResponse(restored).displaced.size)
+        assertEquals(3L, peer.recordLocalAction(action, 1_766_728_803_000L).originSeq)
+    }
+
+    @Test
+    fun acknowledgementBeforeDeltaKeepsPendingAction() {
+        val peer = EventLogSyncEngine("android", ::coreCall, json)
+        val event = peer.recordLocalAction(buildJsonObject {
+            put("type", "pref.autoStart"); put("enabled", true)
+        }, 1_766_728_800_000L)
+        val page = SyncV2Response(
+            event.atMs, 1, headSeq = 2, hasMore = true,
+            events = listOf(event.copy(id = "remote", deviceId = "other", seq = 1)),
+            acks = listOf(SyncV2Ack(event.id, "accepted", 2)),
+        )
+        peer.applySyncResponse(page)
+        assertEquals(listOf(event), peer.buildSyncRequest().push)
+        peer.applySyncResponse(page.copy(
+            hasMore = false, events = listOf(event.copy(seq = 2)),
+            acks = listOf(SyncV2Ack(event.id, "duplicate", 2)),
+        ))
+        assertEquals(0, peer.pendingEventCount())
+    }
+
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val core by lazy {
         val candidates = listOf(
@@ -94,6 +156,23 @@ class EventLogSyncTest {
         assertEquals(1, stateB["tasks"]!!.jsonArray.size)
         assertEquals(betaId, stateB["tasks"]!!.jsonArray[0].jsonObject["id"]!!.jsonPrimitive.content)
         assertEquals(2, stateB["history"]!!.jsonArray.size)
+    }
+
+    @Test
+    fun peerCheckpointDoesNotConfirmServerUpload() {
+        val engine = EventLogSyncEngine("android", ::coreCall)
+        engine.recordLocalAction(buildJsonObject { put("type", "pref.autoStart"); put("enabled", true) }, 1000L)
+        val clock = mapOf("android" to 1L)
+        val snap = buildJsonObject {
+            put("version", 1)
+            put("compactedAtMs", 1000L)
+            put("vectorClock", buildJsonObject { put("android", 1L) })
+        }
+        engine.applyIrohDelta(IrohEventLogDelta(
+            roomId = "r", deviceId = "peer", snapshot = snap, events = emptyList(),
+            vectorClock = clock, compactedClock = clock,
+        ), 2000L)
+        assertEquals(1, engine.pendingEventCount())
     }
 
     @Test

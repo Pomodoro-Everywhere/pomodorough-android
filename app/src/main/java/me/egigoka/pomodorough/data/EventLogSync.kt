@@ -53,6 +53,7 @@ data class SyncV2Response(
     val snapshot: JsonObject? = null,
     val acks: List<SyncV2Ack> = emptyList(),
     val events: List<SyncV2Event> = emptyList(),
+    val originHead: Long = 0,
 )
 
 @Serializable
@@ -91,6 +92,7 @@ data class SyncV2ApplyOutcome(
     val rejected: List<SyncV2Ack>,
     val hasMore: Boolean,
     val headSeq: Long,
+    val displaced: List<SyncV2Event> = emptyList(),
 )
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -142,15 +144,19 @@ class EventLogSyncEngine(
         afterSeq = lastSeq,
         expectedLogEpoch = logEpoch,
         limit = limit,
-        push = pendingEvents.values.sortedBy { it.originSeq },
+        push = pendingEvents.values.sortedBy { it.originSeq }.take(500),
     )
 
     fun applySyncResponse(response: SyncV2Response): SyncV2ApplyOutcome {
         val rejected = mutableListOf<SyncV2Ack>()
-        if (response.reset) nextOriginSeq = 1L
+        val completeReset = response.reset && !response.hasMore
+        val replaced = response.reset && response.logEpoch != logEpoch
+        val displaced = if (replaced) replaceEpoch(response) else emptyList()
+        if (completeReset || replaced) nextOriginSeq = response.originHead + 1
         if (response.reset || response.snapshot != null) {
             snapshot = response.snapshot
             syncedEvents.clear()
+            pruneCoveredEvents(serverConfirmed = true)
             logEpoch = response.logEpoch
             lastSeq = response.baseSeq
             val compactedAt = response.snapshot?.get("compactedAtMs")?.jsonPrimitive?.long ?: 0L
@@ -158,16 +164,35 @@ class EventLogSyncEngine(
         }
         for (ev in response.events) {
             syncedEvents[ev.id] = ev
+            if (ev.deviceId == deviceId && pendingEvents[ev.id]?.originSeq == ev.originSeq) {
+                pendingEvents.remove(ev.id)
+            }
             val seq = ev.seq ?: 0L
             if (seq > lastSeq) lastSeq = seq
             if (ev.atMs > maxAtMs) maxAtMs = ev.atMs
         }
         for (ack in response.acks) {
+            when (ack.status) {
+                "accepted" -> if (!completeReset || response.headSeq != 0L) continue
+                "rejected" -> rejected.add(ack)
+                else -> continue
+            }
             pendingEvents.remove(ack.id)
-            if (ack.status == "rejected") rejected.add(ack)
         }
         advanceNextOriginSeq()
-        return SyncV2ApplyOutcome(rejected, response.hasMore, response.headSeq)
+        val reported = rejected.mapTo(mutableSetOf()) { it.id }
+        for (event in displaced) {
+            if (reported.add(event.id)) rejected.add(SyncV2Ack(event.id, "rejected", reason = "log epoch mismatch"))
+        }
+        return SyncV2ApplyOutcome(rejected, response.hasMore, response.headSeq, displaced)
+    }
+
+    private fun replaceEpoch(response: SyncV2Response): List<SyncV2Event> {
+        val accepted = response.acks.filter { it.status == "accepted" }.mapTo(mutableSetOf()) { it.id }
+        val displaced = pendingEvents.values.filter { it.id !in accepted }
+        for (event in displaced) pendingEvents.remove(event.id)
+        peerCursors.clear()
+        return displaced
     }
 
     fun reduce(nowMs: Long): JsonObject {
@@ -290,10 +315,10 @@ class EventLogSyncEngine(
         }
     }
 
-    private fun pruneCoveredEvents() {
+    private fun pruneCoveredEvents(serverConfirmed: Boolean = false) {
         val compacted = snapshotVectorClock()
         syncedEvents.entries.removeIf { (_, ev) -> ev.originSeq <= (compacted[ev.deviceId] ?: 0L) }
-        pendingEvents.entries.removeIf { (_, ev) -> ev.originSeq <= (compacted[ev.deviceId] ?: 0L) }
+        if (serverConfirmed) pendingEvents.entries.removeIf { (_, ev) -> ev.originSeq <= (compacted[ev.deviceId] ?: 0L) }
     }
 
     private fun snapshotVectorClock(): Map<String, Long> =
