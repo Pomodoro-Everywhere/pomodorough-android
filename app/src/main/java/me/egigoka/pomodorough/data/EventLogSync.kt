@@ -120,6 +120,13 @@ data class PeerCursorRecord(
 )
 
 @Serializable
+data class HealingStagingState(
+    val lastSeq: Long = 0L,
+    val snapshot: JsonObject? = null,
+    val syncedEvents: Map<String, SyncV2Event> = emptyMap(),
+)
+
+@Serializable
 data class PersistedEventLogState(
     val ownerId: String? = null,
     val active: Boolean = false,
@@ -136,6 +143,7 @@ data class PersistedEventLogState(
     val rejectedEvents: List<RejectedEventRecord> = emptyList(),
     val restampAttempts: Map<String, Int> = emptyMap(),
     val divergenceHealing: Boolean = false,
+    val healingStaging: HealingStagingState? = null,
 ) {
     val pendingEventCount: Int get() = pendingEvents.size
 }
@@ -223,6 +231,7 @@ class EventLogSyncEngine(
         ownerId: String?,
         active: Boolean,
         cutoverRevision: Long?,
+        healingStaging: HealingStagingState? = null,
     ): PersistedEventLogState = PersistedEventLogState(
         ownerId = ownerId,
         active = active,
@@ -239,6 +248,7 @@ class EventLogSyncEngine(
         rejectedEvents = rejectedEvents.toList(),
         restampAttempts = restampAttempts.toMap(),
         divergenceHealing = divergenceHealing,
+        healingStaging = healingStaging,
     )
 
     companion object {
@@ -314,10 +324,7 @@ class EventLogSyncEngine(
         return out["rebasedCount"]?.jsonPrimitive?.intOrNull ?: 0
     }
 
-    fun resetConfirmedCursorForHeal() {
-        snapshot = null
-        syncedEvents.clear()
-        lastSeq = 0L
+    fun startDivergenceHealing() {
         divergenceHealing = true
     }
 

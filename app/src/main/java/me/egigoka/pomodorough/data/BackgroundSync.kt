@@ -25,8 +25,7 @@ class BackgroundSyncWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as? PomodoroughApplication ?: return Result.success()
         return try {
-            app.timerRepository.performBackgroundSync()
-            Result.success()
+            if (app.timerRepository.performBackgroundSync()) Result.success() else Result.retry()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -43,7 +42,9 @@ object BackgroundSyncScheduler {
 
     fun schedulePeriodic(context: Context) {
         val manager = workManagerOrNull(context) ?: return
+        // Initial delay avoids launching a background worker immediately on cold start or during test teardown.
         val request = PeriodicWorkRequestBuilder<BackgroundSyncWorker>(15, TimeUnit.MINUTES)
+            .setInitialDelay(15, TimeUnit.MINUTES)
             .setConstraints(connectedConstraints())
             .build()
         manager.enqueueUniquePeriodicWork(

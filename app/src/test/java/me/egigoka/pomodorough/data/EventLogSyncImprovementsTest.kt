@@ -114,31 +114,66 @@ class EventLogSyncImprovementsTest {
     }
 
     @Test
-    fun divergenceDetectionTriggersOneShotHealAndPreservesPendingEdits() {
+    fun divergenceDetectionTriggersOneShotHealAndPreservesLiveBaselineAcrossLocalEdit() {
         val now = 1_766_728_800_000L
+        val taskId = core.dispatch("task.identity.v1", """{"title":"Keep Android"}""").toString()
+            .let { json.parseToJsonElement(it).let { el -> (el as kotlinx.serialization.json.JsonObject)["id"]!!.toString().trim('"') } }
         val engine = EventLogSyncEngine("and-div", ::coreCall, json)
+        engine.applySyncResponse(
+            SyncV2Response(
+                serverTimeMs = now,
+                logEpoch = 1L,
+                headSeq = 1L,
+                baseSeq = 0L,
+                events = listOf(
+                    SyncV2Event(
+                        seq = 1L,
+                        id = "ev-task-keep",
+                        deviceId = "peer-1",
+                        originSeq = 1L,
+                        atMs = now,
+                        action = buildJsonObject {
+                            put("type", "task.upsert")
+                            put("taskId", taskId)
+                            put("title", "Keep Android")
+                        },
+                    ),
+                ),
+            ),
+        )
         val persisted = engine.toPersisted(ownerId = "u1", active = true, cutoverRevision = null)
         val req = EventLogRuntime.buildSyncRequest(persisted, ::coreCall)
         assertTrue(req.includeFingerprint)
 
-        val resp = SyncV2Response(
-            serverTimeMs = now,
+        val mismatchResp = SyncV2Response(
+            serverTimeMs = now + 1_000L,
             logEpoch = 1L,
-            headSeq = 0L,
-            baseSeq = 0L,
+            headSeq = 1L,
+            baseSeq = 1L,
             fingerprint = "0.65.0:deadbeef",
         )
-        val (healed, outcome) = EventLogRuntime.applySyncResponse(persisted, resp, req, ::coreCall)
+        val (healing, outcome) = EventLogRuntime.applySyncResponse(persisted, mismatchResp, req, ::coreCall)
         assertNotNull(outcome.divergence)
-        assertTrue(healed.divergenceHealing)
-        assertEquals(0L, healed.lastSeq)
+        assertTrue(healing.divergenceHealing)
+        assertNotNull(healing.healingStaging)
+        assertEquals(1L, healing.lastSeq)
+        assertEquals(listOf("Keep Android"), outcome.projection.tasks.map { it.title })
         assertTrue(outcome.more)
 
-        val (afterSecond, secondOutcome) = EventLogRuntime.applySyncResponse(healed, resp, req, ::coreCall)
-        assertNotNull(secondOutcome.divergence)
-        assertFalse(secondOutcome.healTriggered)
-        assertFalse(secondOutcome.more)
-        assertFalse(afterSecond.divergenceHealing)
+        // Replacement pull fails, user toggles autoStart: live confirmed task MUST stay intact!
+        val (afterEdit, editProj) = EventLogRuntime.recordActions(
+            healing,
+            listOf(null to buildJsonObject { put("type", "pref.autoStart"); put("enabled", true) }),
+            now + 2_000L,
+            ::coreCall,
+        )
+        assertEquals(listOf("Keep Android"), editProj.tasks.map { it.title })
+        assertTrue(afterEdit.divergenceHealing)
+        assertNotNull(afterEdit.healingStaging)
+
+        // Next sync request fetches from afterSeq = 0 via staging while live tasks remain intact.
+        val healReq = EventLogRuntime.buildSyncRequest(afterEdit, ::coreCall)
+        assertEquals(0L, healReq.afterSeq)
     }
 
     @Test

@@ -85,13 +85,23 @@ internal object EventLogRuntime {
         coreCall: CoreJsonCaller,
         includeFingerprint: Boolean = persisted.active && persisted.pendingEventCount == 0,
     ): SyncV2Request {
-        val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall, wireJson)
+        val source = persistedForSyncRequest(persisted)
+        val engine = EventLogSyncEngine.fromPersisted(source, coreCall, wireJson)
         val cutover = if (persisted.active) null else {
             persisted.cutoverRevision ?: throw SyncProtocolException("Missing cutover revision.")
         }
         return engine.buildSyncRequest(
             cutoverRevision = cutover,
             includeFingerprint = includeFingerprint,
+        )
+    }
+
+    private fun persistedForSyncRequest(persisted: PersistedEventLogState): PersistedEventLogState {
+        val staging = persisted.healingStaging ?: return persisted
+        return persisted.copy(
+            lastSeq = staging.lastSeq,
+            snapshot = staging.snapshot,
+            syncedEvents = staging.syncedEvents,
         )
     }
 
@@ -124,15 +134,28 @@ internal object EventLogRuntime {
         coreCall: CoreJsonCaller,
     ): Pair<PersistedEventLogState, EventLogSyncOutcome> {
         validatePage(response, request)
+        if (persisted.healingStaging != null) {
+            return applyHealingSyncResponse(persisted, response, coreCall)
+        }
+        return applyNormalSyncResponse(persisted, response, coreCall)
+    }
+
+    private fun applyNormalSyncResponse(
+        persisted: PersistedEventLogState,
+        response: SyncV2Response,
+        coreCall: CoreJsonCaller,
+    ): Pair<PersistedEventLogState, EventLogSyncOutcome> {
         val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall, wireJson)
         val apply = engine.applySyncResponse(response)
-        // Compute projection BEFORE resetting confirmed cursor for heal so UI/alarms stay intact if offline.
         val projection = decodeProjection(engine.reduce(response.serverTimeMs))
         val divergence = apply.fingerprintMismatch
         val healTriggered = divergence != null && !persisted.divergenceHealing
+        var nextStaging: HealingStagingState? = null
         if (healTriggered) {
-            engine.resetConfirmedCursorForHeal()
-        } else if (!apply.hasMore) {
+            // Keep live confirmed snapshot/events intact while replacement catch-up stages.
+            engine.startDivergenceHealing()
+            nextStaging = HealingStagingState()
+        } else if (divergence == null && !apply.hasMore && response.fingerprint != null) {
             engine.clearDivergenceHealing()
         }
         val nowActive = persisted.active || !apply.hasMore
@@ -140,21 +163,72 @@ internal object EventLogRuntime {
             ownerId = persisted.ownerId,
             active = nowActive,
             cutoverRevision = persisted.cutoverRevision,
+            healingStaging = nextStaging,
         )
-        return nextPersisted to EventLogSyncOutcome(
-            hasMore = apply.hasMore,
-            pendingCount = engine.pendingEventCount(),
-            activated = !persisted.active && nowActive,
-            logEpoch = engine.logEpoch,
-            lastSeq = engine.lastSeq,
-            rejected = apply.rejected,
-            projection = projection,
-            restampedCount = apply.restampedCount,
-            retrySuggested = apply.retrySuggested,
-            divergence = divergence,
-            healTriggered = healTriggered,
-        )
+        return nextPersisted to buildOutcome(persisted, engine, apply, nowActive, projection, healTriggered)
     }
+
+    private fun applyHealingSyncResponse(
+        persisted: PersistedEventLogState,
+        response: SyncV2Response,
+        coreCall: CoreJsonCaller,
+    ): Pair<PersistedEventLogState, EventLogSyncOutcome> {
+        val stagingEngine = EventLogSyncEngine.fromPersisted(persistedForSyncRequest(persisted), coreCall, wireJson)
+        val apply = stagingEngine.applySyncResponse(response)
+        val nowActive = persisted.active || !apply.hasMore
+        if (!apply.hasMore) {
+            val projection = decodeProjection(stagingEngine.reduce(response.serverTimeMs))
+            if (apply.fingerprintMismatch == null && response.fingerprint != null) {
+                stagingEngine.clearDivergenceHealing()
+            } else {
+                stagingEngine.startDivergenceHealing()
+            }
+            val nextPersisted = stagingEngine.toPersisted(
+                ownerId = persisted.ownerId,
+                active = nowActive,
+                cutoverRevision = persisted.cutoverRevision,
+                healingStaging = null,
+            )
+            return nextPersisted to buildOutcome(persisted, stagingEngine, apply, nowActive, projection, false)
+        }
+        val stagingPersisted = stagingEngine.toPersisted(persisted.ownerId, nowActive, persisted.cutoverRevision)
+        val nextStaging = HealingStagingState(
+            lastSeq = stagingPersisted.lastSeq,
+            snapshot = stagingPersisted.snapshot,
+            syncedEvents = stagingPersisted.syncedEvents,
+        )
+        val preserved = stagingPersisted.copy(
+            lastSeq = persisted.lastSeq,
+            snapshot = persisted.snapshot,
+            syncedEvents = persisted.syncedEvents,
+            divergenceHealing = true,
+            healingStaging = nextStaging,
+        )
+        val liveEngine = EventLogSyncEngine.fromPersisted(preserved, coreCall, wireJson)
+        val projection = decodeProjection(liveEngine.reduce(response.serverTimeMs))
+        return preserved to buildOutcome(persisted, liveEngine, apply, nowActive, projection, true)
+    }
+
+    private fun buildOutcome(
+        persisted: PersistedEventLogState,
+        engine: EventLogSyncEngine,
+        apply: SyncV2ApplyOutcome,
+        nowActive: Boolean,
+        projection: EventLogReduceProjection,
+        healTriggered: Boolean,
+    ): EventLogSyncOutcome = EventLogSyncOutcome(
+        hasMore = apply.hasMore,
+        pendingCount = engine.pendingEventCount(),
+        activated = !persisted.active && nowActive,
+        logEpoch = engine.logEpoch,
+        lastSeq = engine.lastSeq,
+        rejected = apply.rejected,
+        projection = projection,
+        restampedCount = apply.restampedCount,
+        retrySuggested = apply.retrySuggested,
+        divergence = apply.fingerprintMismatch,
+        healTriggered = healTriggered,
+    )
 
     fun restoreRejectedEdit(
         persisted: PersistedEventLogState,
@@ -165,7 +239,9 @@ internal object EventLogRuntime {
         val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall, wireJson)
         val restored = engine.restoreRejectedEdit(eventId, wallNowMs)
         val projection = decodeProjection(engine.reduce(restored.atMs))
-        return engine.toPersisted(persisted.ownerId, persisted.active, persisted.cutoverRevision) to projection
+        return engine.toPersisted(
+            persisted.ownerId, persisted.active, persisted.cutoverRevision, persisted.healingStaging,
+        ) to projection
     }
 
     fun dismissRejectedEdit(
@@ -175,7 +251,9 @@ internal object EventLogRuntime {
     ): PersistedEventLogState {
         val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall, wireJson)
         engine.dismissRejectedEdit(eventId)
-        return engine.toPersisted(persisted.ownerId, persisted.active, persisted.cutoverRevision)
+        return engine.toPersisted(
+            persisted.ownerId, persisted.active, persisted.cutoverRevision, persisted.healingStaging,
+        )
     }
 
     fun rotateDeviceId(
@@ -185,7 +263,9 @@ internal object EventLogRuntime {
     ): Pair<PersistedEventLogState, Int> {
         val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall, wireJson)
         val rewritten = engine.rotateDeviceId(newDeviceId)
-        return engine.toPersisted(persisted.ownerId, persisted.active, persisted.cutoverRevision) to rewritten
+        return engine.toPersisted(
+            persisted.ownerId, persisted.active, persisted.cutoverRevision, persisted.healingStaging,
+        ) to rewritten
     }
 
     fun recordActions(
@@ -212,7 +292,12 @@ internal object EventLogRuntime {
             }
         }
         val projection = decodeProjection(rawProjection)
-        val nextPersisted = engine.toPersisted(persisted.ownerId, active = true, cutoverRevision = null)
+        val nextPersisted = engine.toPersisted(
+            persisted.ownerId,
+            active = true,
+            cutoverRevision = null,
+            healingStaging = persisted.healingStaging,
+        )
         return nextPersisted to projection
     }
 
