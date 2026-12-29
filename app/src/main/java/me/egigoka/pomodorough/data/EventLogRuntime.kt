@@ -332,6 +332,16 @@ internal object EventLogRuntime {
         return decoded.copy(taskPlans = decoded.taskPlans.map(::normalizePlanEditId))
     }
 
+    fun reduceProjection(
+        persisted: PersistedEventLogState,
+        coreCall: (String, String) -> String,
+        nowMs: Long,
+    ): EventLogReduceProjection {
+        val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall)
+        val raw = engine.reduce(maxOf(nowMs, persisted.maxAtMs, 1L))
+        return decodeProjection(raw)
+    }
+
     fun normalizePlanEditId(record: TaskPlanRecord): TaskPlanRecord {
         if (isCanonicalUuidV4(record.editId)) return record
         val digest = MessageDigest.getInstance("SHA-256").digest(record.editId.toByteArray(Charsets.UTF_8))
