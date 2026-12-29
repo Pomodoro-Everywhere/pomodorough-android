@@ -4570,6 +4570,7 @@ class TimerRepository(
             }
             val nextLocal = nextEventLogAuthLocal(profile)
             timerStore.saveState(nextLocal)
+            if (pendingBootstrapResolution != null) timerStore.discardBootstrapResolution()
             installEventLogAuthStateLocked(nextLocal, profile)
             true
         }
@@ -4599,6 +4600,8 @@ class TimerRepository(
         authStatus = AuthStatus.SignedIn
         accountWorkspaceController.advanceGeneration(AccountWorkspaceReason.AuthenticationCompleted)
         accountWorkspaceController.clearAccountSwitch(AccountWorkspaceReason.AuthenticationCompleted)
+        accountWorkspaceController.clearBootstrap(AccountWorkspaceReason.AuthenticationCompleted)
+        pendingBootstrapResolution = null
         accountSwitch = null
         historyResolution = null
         conflict = null
@@ -4612,17 +4615,25 @@ class TimerRepository(
     }
 
     private suspend fun restoreEventLogBoardProjectionLocked() {
-        val persisted = currentEventLogState() ?: return
-        if (!persisted.active || replicationMode() == ReplicationMode.IROH) return
-        val projection = EventLogRuntime.reduceProjection(persisted, coreJsonCaller, currentTimeMillis())
-        val liveIds = projection.tasks.mapTo(mutableSetOf()) { it.id }
-        taskCompletions.installEventLogCompletions(projection.taskCompletions, liveIds)
-        taskPlans.installEventLogPlans(
-            projection.taskPlans,
-            currentLocalDay(),
-            projection.tasks,
-            taskCompletions.journal.completed,
-        )
+        try {
+            val persisted = currentEventLogState() ?: return
+            if (!persisted.active || replicationMode() == ReplicationMode.IROH) return
+            val projection = EventLogRuntime.reduceProjection(persisted, coreJsonCaller, currentTimeMillis())
+            val liveIds = projection.tasks.mapTo(mutableSetOf()) { it.id }
+            taskCompletions.installEventLogCompletions(projection.taskCompletions, liveIds)
+            taskPlans.installEventLogPlans(
+                projection.taskPlans,
+                currentLocalDay(),
+                projection.tasks,
+                taskCompletions.journal.completed,
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            CrashReporter.report(error)
+            completionSyncError = true
+            planSyncError = true
+        }
     }
 
     private suspend fun adoptEventLog(identity: SyncAttemptIdentity): Boolean {

@@ -124,6 +124,7 @@ class CrashReportingSilenceTest {
         "me/egigoka/pomodorough/timer/BootReceiver.kt" to "fun onReceive(",
         "me/egigoka/pomodorough/data/iroh/IrohRoomOrchestration.kt" to "fun readStartupRoute(",
         "me/egigoka/pomodorough/data/TimerRepository.kt" to "fun reloadStartupWorkspace(",
+        "me/egigoka/pomodorough/data/TimerRepository.kt" to "fun restoreEventLogBoardProjectionLocked(",
         "me/egigoka/pomodorough/data/ProjectionCheckpointFolder.kt" to "fun foldOnce(",
         "me/egigoka/pomodorough/data/ProjectionCheckpointFolder.kt" to "fun commit(",
         "me/egigoka/pomodorough/data/ProjectionCheckpointFolder.kt" to "fun discard(",
