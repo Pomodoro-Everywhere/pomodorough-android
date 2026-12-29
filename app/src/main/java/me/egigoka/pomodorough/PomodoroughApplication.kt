@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonElement
 import me.egigoka.pomodorough.core.SharedCore
 import me.egigoka.pomodorough.crash.CrashReportingConsent
 import me.egigoka.pomodorough.crash.CrashReportingRuntime
+import me.egigoka.pomodorough.data.BackgroundSyncScheduler
 import me.egigoka.pomodorough.data.TimerRepository
 import me.egigoka.pomodorough.data.api.PomodoroughApi
 import me.egigoka.pomodorough.data.auth.AuthRepository
@@ -39,6 +40,7 @@ class PomodoroughApplication : Application() {
         widgetRefresh = WidgetRefresh(this)
         widgetRefresh.start(widgetRefreshScope, timerRepository.state)
         widgetRefresh.redrawOnMeasurementChange(widgetRefreshScope)
+        BackgroundSyncScheduler.schedulePeriodic(this)
     }
 
     private fun startCrashReporting() {

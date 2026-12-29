@@ -1,0 +1,201 @@
+package me.egigoka.pomodorough.data
+
+import java.io.File
+import java.util.Base64
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import me.egigoka.pomodorough.core.SharedCore
+import me.egigoka.pomodorough.data.iroh.IrohInviteV3
+import me.egigoka.pomodorough.data.iroh.IrohRoomMembershipState
+import me.egigoka.pomodorough.data.iroh.IrohRoomState
+import me.egigoka.pomodorough.data.iroh.IrohV3Codec
+import me.egigoka.pomodorough.data.iroh.IrohV3RoomSession
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class EventLogSyncImprovementsTest {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val core by lazy {
+        val candidates = listOf(
+            File("src/main/assets/pomodorough_core.wasm"),
+            File("app/src/main/assets/pomodorough_core.wasm"),
+        )
+        val wasmFile = candidates.firstOrNull { it.exists() }
+            ?: error("pomodorough_core.wasm not found in assets")
+        SharedCore.load(wasmFile.inputStream())
+    }
+
+    private fun coreCall(operation: String, inputJson: String): String =
+        core.dispatch(operation, inputJson).toString()
+
+    @Test
+    fun clockSkewRejectionRestampsAndResetsMaxAtMsWithoutDroppingEdit() {
+        val engine = EventLogSyncEngine("and-skew", ::coreCall, json)
+        val serverNow = 1_766_728_800_000L
+        val skewedNow = serverNow + 600_000L
+        val ev = engine.recordLocalAction(
+            buildJsonObject { put("type", "pref.autoStart"); put("enabled", true) },
+            skewedNow,
+        )
+        assertEquals(skewedNow, ev.atMs)
+
+        val outcome = engine.applySyncResponse(
+            SyncV2Response(
+                serverTimeMs = serverNow,
+                logEpoch = 1L,
+                headSeq = 0L,
+                baseSeq = 0L,
+                acks = listOf(
+                    SyncV2Ack(
+                        id = ev.id,
+                        status = "rejected",
+                        reason = "event timestamp outside allowed bounds",
+                        code = "clock_skew",
+                    ),
+                ),
+            ),
+        )
+        assertEquals(1, outcome.restampedCount)
+        assertTrue(outcome.retrySuggested)
+        assertEquals(1, engine.pendingEventCount())
+        assertTrue(engine.rejectedEvents().isEmpty())
+        val retried = engine.buildSyncRequest().push.single()
+        assertEquals(ev.id, retried.id)
+        assertTrue(retried.atMs <= serverNow + 10_000L)
+        assertTrue(engine.maxAtMs <= serverNow + 10_000L)
+    }
+
+    @Test
+    fun unverifiedCompactedArchivesEditAndSupportsRestoreAndDismiss() {
+        val engine = EventLogSyncEngine("and-restore", ::coreCall, json)
+        val now = 1_766_728_800_000L
+        val ev = engine.recordLocalAction(
+            buildJsonObject { put("type", "pref.autoStart"); put("enabled", true) },
+            now,
+        )
+        val outcome = engine.applySyncResponse(
+            SyncV2Response(
+                serverTimeMs = now + 1_000L,
+                logEpoch = 1L,
+                headSeq = 5L,
+                baseSeq = 0L,
+                originHead = 5L,
+                acks = listOf(
+                    SyncV2Ack(
+                        id = ev.id,
+                        status = "unverified_compacted",
+                        reason = "already compacted beyond receipt window",
+                        code = "compacted_unverified",
+                    ),
+                ),
+            ),
+        )
+        assertEquals(1, outcome.rejected.size)
+        assertEquals(0, engine.pendingEventCount())
+        assertEquals(1, engine.rejectedEvents().size)
+        assertEquals("compacted_unverified", engine.rejectedEvents().single().code)
+
+        val restored = engine.restoreRejectedEdit(ev.id, now + 2_000L)
+        assertEquals(1, engine.pendingEventCount())
+        assertTrue(engine.rejectedEvents().isEmpty())
+        assertEquals(6L, restored.originSeq)
+
+        val rotated = engine.rotateDeviceId("and-fresh-install")
+        assertEquals(1, rotated)
+        assertEquals("and-fresh-install", engine.deviceId)
+        assertEquals(1L, engine.buildSyncRequest().push.single().originSeq)
+    }
+
+    @Test
+    fun divergenceDetectionTriggersOneShotHealAndPreservesPendingEdits() {
+        val now = 1_766_728_800_000L
+        val engine = EventLogSyncEngine("and-div", ::coreCall, json)
+        val persisted = engine.toPersisted(ownerId = "u1", active = true, cutoverRevision = null)
+        val req = EventLogRuntime.buildSyncRequest(persisted, ::coreCall)
+        assertTrue(req.includeFingerprint)
+
+        val resp = SyncV2Response(
+            serverTimeMs = now,
+            logEpoch = 1L,
+            headSeq = 0L,
+            baseSeq = 0L,
+            fingerprint = "0.65.0:deadbeef",
+        )
+        val (healed, outcome) = EventLogRuntime.applySyncResponse(persisted, resp, req, ::coreCall)
+        assertNotNull(outcome.divergence)
+        assertTrue(healed.divergenceHealing)
+        assertEquals(0L, healed.lastSeq)
+        assertTrue(outcome.more)
+
+        val (afterSecond, secondOutcome) = EventLogRuntime.applySyncResponse(healed, resp, req, ::coreCall)
+        assertNull(secondOutcome.divergence)
+        assertFalse(afterSecond.divergenceHealing)
+    }
+
+    @Test
+    fun irohV3CodecAndMemberRevocationKeyRotation() {
+        val secret1 = ByteArray(32) { (it + 1).toByte() }
+        val secret1B64 = Base64.getEncoder().encodeToString(secret1)
+        val invite = IrohInviteV3(
+            roomId = "room-v3",
+            keyEpoch = 1L,
+            secretBase64 = secret1B64,
+            ticket = "endpoint-test",
+            roomName = "Focus",
+        )
+        val encodedInvite = IrohV3Codec.encodeInviteV3(invite)
+        assertTrue(encodedInvite.startsWith("pomodorough3."))
+        assertEquals(invite, IrohV3Codec.decodeInviteV3(encodedInvite))
+
+        val body = """{"hello":"world"}""".toByteArray(Charsets.UTF_8)
+        val frame = IrohV3Codec.encodeEpochFrame(1L, secret1, body)
+        val (epoch, decoded) = IrohV3Codec.decodeEpochFrame(frame) { if (it == 1L) secret1 else null }
+        assertEquals(1L, epoch)
+        assertArrayEquals(body, decoded)
+
+        val room = IrohRoomState(
+            membership = IrohRoomMembershipState(
+                roomId = "room-v3",
+                keyEpoch = 1L,
+                activePeerIds = listOf("peer-a", "peer-b", "peer-c"),
+            ),
+            secretBase64 = secret1B64,
+        )
+        val sessionA = IrohV3RoomSession(room, EventLogSyncEngine("dev-a", ::coreCall, json), ::coreCall)
+        val sessionB = IrohV3RoomSession(room, EventLogSyncEngine("dev-b", ::coreCall, json), ::coreCall)
+        val sessionC = IrohV3RoomSession(room, EventLogSyncEngine("dev-c", ::coreCall, json), ::coreCall)
+
+        val now = 1_766_728_800_000L
+        sessionA.engine.recordLocalAction(
+            buildJsonObject { put("type", "pref.autoStart"); put("enabled", true) },
+            now,
+        )
+        val delta1 = sessionA.buildDelta(sessionB.buildHello())
+        sessionB.applyDelta("peer-a", delta1, now + 100L)
+        assertEquals(mapOf("dev-a" to 1L), sessionB.engine.vectorClock())
+
+        val rotation = sessionA.planRotation("peer-c", now + 200L)
+        assertEquals(2L, rotation.toKeyEpoch)
+        assertTrue(sessionA.applyRotation(rotation, "peer-a"))
+        assertTrue(sessionB.applyRotation(rotation, "peer-b"))
+        assertFalse(sessionC.applyRotation(rotation, "peer-c"))
+        assertFalse(sessionA.authorizePeer("peer-c", 2L))
+        assertFalse(sessionA.authorizePeer("peer-b", 1L))
+        assertTrue(sessionA.authorizePeer("peer-b", 2L))
+
+        val staleDelta = sessionC.buildDelta(sessionA.buildHello())
+        try {
+            sessionA.applyDelta("peer-c", staleDelta, now + 300L)
+            fail("Revoked peer delta should have been rejected")
+        } catch (_: SecurityException) {
+            // Expected
+        }
+    }
+}

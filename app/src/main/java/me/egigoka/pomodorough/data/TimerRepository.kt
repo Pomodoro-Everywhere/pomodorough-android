@@ -4401,6 +4401,10 @@ class TimerRepository(
         centralizedSyncRuntime.requestSync(force)
     }
 
+    internal fun requestBackgroundSync() {
+        centralizedSyncRuntime.requestSync(force = true)
+    }
+
     // The repository scope outlives the cancelled caller.
     private fun handOffIrohFollowUp(captured: Boolean) {
         scope.launch { afterLocalMutation(captured) }
@@ -4723,6 +4727,31 @@ class TimerRepository(
             centralizedSyncRuntime.closeRevisionStream()
             centralizedSyncRuntime.requestRevisionOpen()
         }
+        outcome.divergence?.let { mismatch ->
+            scope.launch {
+                try {
+                    auth.authorized { token ->
+                        api.reportSyncDivergence(
+                            token,
+                            me.egigoka.pomodorough.data.api.SyncDivergenceReportRequest(
+                                deviceId = local.deviceId,
+                                logEpoch = mismatch.logEpoch,
+                                headSeq = mismatch.headSeq,
+                                serverFingerprint = mismatch.expected,
+                                clientFingerprint = mismatch.actual,
+                            ),
+                        )
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    CrashReporter.report(error)
+                }
+            }
+        }
+        if (outcome.retrySuggested || outcome.divergence != null) {
+            centralizedSyncRuntime.requestSync(force = true)
+        }
     }
 
     private suspend fun commitEventLogActionsLocked(
@@ -4732,8 +4761,12 @@ class TimerRepository(
     ) {
         val persisted = currentEventLogState()
             ?: throw SyncProtocolException("Event log not initialized.")
+        val wallNowMs = trustedClock.now(
+            baseLocal,
+            retainedWallMs = maxOf(baseLocal.hlcWallMs, persisted.maxAtMs),
+        )
         val (nextPersisted, projection) = EventLogRuntime.recordActions(
-            persisted, actions, currentTimeMillis(), coreJsonCaller,
+            persisted, actions, wallNowMs, coreJsonCaller,
         )
         val (nextLocal, nextSettings) = EventLogRuntime.applyProjectionToLocal(
             baseLocal, nextPersisted, projection, baseSettings, json,

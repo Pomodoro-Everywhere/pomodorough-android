@@ -41,8 +41,11 @@ internal data class EventLogSyncOutcome(
     val lastSeq: Long,
     val rejected: List<SyncV2Ack>,
     val projection: EventLogReduceProjection,
+    val restampedCount: Int = 0,
+    val retrySuggested: Boolean = false,
+    val divergence: EventLogFingerprintMismatch? = null,
 ) {
-    val more: Boolean get() = hasMore || pendingCount > 0
+    val more: Boolean get() = hasMore || pendingCount > 0 || retrySuggested || divergence != null
 }
 
 internal object EventLogRuntime {
@@ -79,12 +82,16 @@ internal object EventLogRuntime {
     fun buildSyncRequest(
         persisted: PersistedEventLogState,
         coreCall: CoreJsonCaller,
+        includeFingerprint: Boolean = persisted.active && persisted.pendingEventCount == 0,
     ): SyncV2Request {
         val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall, wireJson)
         val cutover = if (persisted.active) null else {
             persisted.cutoverRevision ?: throw SyncProtocolException("Missing cutover revision.")
         }
-        return engine.buildSyncRequest(cutoverRevision = cutover)
+        return engine.buildSyncRequest(
+            cutoverRevision = cutover,
+            includeFingerprint = includeFingerprint,
+        )
     }
 
     fun validatePage(response: SyncV2Response, request: SyncV2Request) {
@@ -118,6 +125,13 @@ internal object EventLogRuntime {
         validatePage(response, request)
         val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall, wireJson)
         val apply = engine.applySyncResponse(response)
+        var divergence = apply.fingerprintMismatch
+        if (divergence != null && !persisted.divergenceHealing) {
+            engine.resetConfirmedCursorForHeal()
+        } else {
+            engine.clearDivergenceHealing()
+            if (persisted.divergenceHealing) divergence = null
+        }
         val rawProjection = engine.reduce(response.serverTimeMs)
         val projection = decodeProjection(rawProjection)
         val nowActive = persisted.active || !apply.hasMore
@@ -134,7 +148,42 @@ internal object EventLogRuntime {
             lastSeq = engine.lastSeq,
             rejected = apply.rejected,
             projection = projection,
+            restampedCount = apply.restampedCount,
+            retrySuggested = apply.retrySuggested,
+            divergence = divergence,
         )
+    }
+
+    fun restoreRejectedEdit(
+        persisted: PersistedEventLogState,
+        eventId: String,
+        wallNowMs: Long,
+        coreCall: CoreJsonCaller,
+    ): Pair<PersistedEventLogState, EventLogReduceProjection> {
+        val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall, wireJson)
+        val restored = engine.restoreRejectedEdit(eventId, wallNowMs)
+        val projection = decodeProjection(engine.reduce(restored.atMs))
+        return engine.toPersisted(persisted.ownerId, persisted.active, persisted.cutoverRevision) to projection
+    }
+
+    fun dismissRejectedEdit(
+        persisted: PersistedEventLogState,
+        eventId: String,
+        coreCall: CoreJsonCaller,
+    ): PersistedEventLogState {
+        val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall, wireJson)
+        engine.dismissRejectedEdit(eventId)
+        return engine.toPersisted(persisted.ownerId, persisted.active, persisted.cutoverRevision)
+    }
+
+    fun rotateDeviceId(
+        persisted: PersistedEventLogState,
+        newDeviceId: String,
+        coreCall: CoreJsonCaller,
+    ): Pair<PersistedEventLogState, Int> {
+        val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall, wireJson)
+        val rewritten = engine.rotateDeviceId(newDeviceId)
+        return engine.toPersisted(persisted.ownerId, persisted.active, persisted.cutoverRevision) to rewritten
     }
 
     fun recordActions(
@@ -319,8 +368,9 @@ internal object EventLogRuntime {
             throw SyncProtocolException("Inconsistent hasMore flag.")
         }
         val expectedIds = request.push.mapTo(mutableSetOf()) { it.id }
+        val validStatuses = setOf("accepted", "duplicate", "rejected", "unverified_compacted")
         for (ack in response.acks) {
-            if (ack.status !in setOf("accepted", "duplicate", "rejected") || !expectedIds.remove(ack.id)) {
+            if (ack.status !in validStatuses || !expectedIds.remove(ack.id)) {
                 throw SyncProtocolException("Unexpected event log ack ${ack.id}.")
             }
         }

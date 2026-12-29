@@ -4,6 +4,7 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -58,6 +59,28 @@ class BootstrapConflictException(
     message: String,
 ) : ApiException(409, message)
 
+@Serializable
+data class SyncDivergenceReportRequest(
+    val deviceId: String,
+    val logEpoch: Long,
+    val headSeq: Long,
+    val serverFingerprint: String,
+    val clientFingerprint: String,
+    val coreVersion: String = "0.65.0",
+)
+
+@Serializable
+data class PushRegistrationRequest(
+    val deviceId: String,
+    val platform: String = "android",
+    val token: String,
+)
+
+@Serializable
+data class PushUnregisterRequest(
+    val deviceId: String,
+)
+
 interface PomodoroughService {
     suspend fun createChallenge(): NativeChallenge
     suspend fun exchange(request: NativeExchangeRequest): TokenPair
@@ -72,6 +95,9 @@ interface PomodoroughService {
     suspend fun syncV2(accessToken: String, request: SyncV2Request): SyncV2Response {
         throw UnsupportedOperationException("Sync v2 is not implemented")
     }
+    suspend fun reportSyncDivergence(accessToken: String, report: SyncDivergenceReportRequest) = Unit
+    suspend fun registerPushToken(accessToken: String, request: PushRegistrationRequest) = Unit
+    suspend fun unregisterPushToken(accessToken: String, deviceId: String) = Unit
     suspend fun taskCompletions(
         accessToken: String,
         incarnation: String,
@@ -165,6 +191,36 @@ class PomodoroughApi private constructor(
             .post(v2Json.encodeToString(request).toRequestBody(jsonMediaType))
             .build()
         return executeJson(call)
+    }
+
+    override suspend fun reportSyncDivergence(
+        accessToken: String,
+        report: SyncDivergenceReportRequest,
+    ) {
+        val v2Json = Json(from = json) { encodeDefaults = true }
+        val call = v2RequestBuilder("sync/divergence", accessToken)
+            .post(v2Json.encodeToString(report).toRequestBody(jsonMediaType))
+            .build()
+        execute(call).use(::requireSuccess)
+    }
+
+    override suspend fun registerPushToken(
+        accessToken: String,
+        request: PushRegistrationRequest,
+    ) {
+        val v2Json = Json(from = json) { encodeDefaults = true }
+        val call = v2RequestBuilder("push/register", accessToken)
+            .post(v2Json.encodeToString(request).toRequestBody(jsonMediaType))
+            .build()
+        execute(call).use(::requireSuccess)
+    }
+
+    override suspend fun unregisterPushToken(accessToken: String, deviceId: String) {
+        val v2Json = Json(from = json) { encodeDefaults = true }
+        val call = v2RequestBuilder("push/register", accessToken)
+            .delete(v2Json.encodeToString(PushUnregisterRequest(deviceId)).toRequestBody(jsonMediaType))
+            .build()
+        execute(call).use(::requireSuccess)
     }
 
     private fun decodeSyncResponse(response: Response): SyncResponse {
