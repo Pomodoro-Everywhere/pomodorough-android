@@ -161,10 +161,10 @@ internal class CentralizedSyncRuntime(
         syncSignals.trySend(Unit)
     }
 
-    suspend fun runBackgroundSyncPass() {
-        if (!host.snapshot().centralized) return
+    suspend fun runBackgroundSyncPass(): Boolean {
+        if (!host.snapshot().centralized) return true
         forceSync.set(true)
-        runSyncSignal()
+        return runSyncSignal()
     }
 
     fun markForeground(value: Boolean) {
@@ -220,12 +220,15 @@ internal class CentralizedSyncRuntime(
         for (signal in syncSignals) runSyncSignal()
     }
 
-    private suspend fun runSyncSignal() {
+    private suspend fun runSyncSignal(): Boolean {
         initialized.await()
         var forced = forceSync.getAndSet(false)
         var retryDelay = initialRetryDelayMs
         while (syncContextActive()) {
-            if (!syncMayRun(forced)) break
+            if (!syncMayRun(forced)) {
+                val state = host.snapshot()
+                return !(state.signedIn && state.centralized && !state.terminalSyncError && !online)
+            }
             val identity = SyncAttemptIdentity(host.accountGeneration(), newAttemptId())
             when (val result = runSyncIteration(identity, retryDelay)) {
                 SyncIterationResult.Success -> {
@@ -233,15 +236,16 @@ internal class CentralizedSyncRuntime(
                     forced = false
                     // A held legacy queue prepares no attempt, so only an outside trigger retries it.
                     val state = host.snapshot()
-                    if (state.pendingQueuesEmpty || state.legacyAdoptionPending) break
+                    if (state.pendingQueuesEmpty || state.legacyAdoptionPending) return true
                 }
-                SyncIterationResult.Stop -> break
+                SyncIterationResult.Stop -> return true
                 is SyncIterationResult.Retry -> {
                     retryDelay = result.delayMs
                     forced = true
                 }
             }
         }
+        return true
     }
 
     private fun syncContextActive(): Boolean {

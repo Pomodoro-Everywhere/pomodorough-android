@@ -197,10 +197,14 @@ internal object EventLogRuntime {
             snapshot = stagingPersisted.snapshot,
             syncedEvents = stagingPersisted.syncedEvents,
         )
+        val mergedSynced = LinkedHashMap(persisted.syncedEvents)
+        for (id in persisted.pendingEvents.keys) {
+            stagingPersisted.syncedEvents[id]?.let { mergedSynced[id] = it }
+        }
         val preserved = stagingPersisted.copy(
             lastSeq = persisted.lastSeq,
             snapshot = persisted.snapshot,
-            syncedEvents = persisted.syncedEvents,
+            syncedEvents = mergedSynced,
             divergenceHealing = true,
             healingStaging = nextStaging,
         )

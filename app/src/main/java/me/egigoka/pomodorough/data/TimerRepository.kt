@@ -3606,7 +3606,7 @@ class TimerRepository(
 
     private suspend fun restoreProfile() {
         connectivityRestoredDuringRestore.set(false)
-        lastRestoreTransientFailure = false
+        lastRestoreTransientGeneration = null
         val identity = actionMutex.withLock { currentAttemptIdentity() }
         try {
             val profile = fetchValidatedProfile()
@@ -3624,7 +3624,9 @@ class TimerRepository(
             throw error
         } catch (error: IOException) {
             // expected-silent: offline failure surfaces as a bootstrap notice, not a crash.
-            lastRestoreTransientFailure = true
+            if (error !is ApiException || error.isRetryable()) {
+                lastRestoreTransientGeneration = identity.accountGeneration
+            }
             failProfileRestore(identity, accountRestoreFailureNotice(error))
         } catch (_: AuthenticationRequired) {
             // expected-silent: session expiry surfaces as a bootstrap notice, not a crash.
@@ -4407,13 +4409,20 @@ class TimerRepository(
         centralizedSyncRuntime.requestSync(force = true)
     }
 
-    @Volatile private var lastRestoreTransientFailure = false
+    @Volatile private var lastRestoreTransientGeneration: Long? = null
 
     internal suspend fun performBackgroundSync(): Boolean {
         initialize()
-        if (!initialized.isCompleted || lastRestoreTransientFailure) return false
-        centralizedSyncRuntime.runBackgroundSyncPass()
-        return !lastRestoreTransientFailure
+        if (!initialized.isCompleted) return false
+        val currentGeneration = accountWorkspaceController.generation
+        if (replicationMode() == ReplicationMode.CENTRALIZED && lastRestoreTransientGeneration == currentGeneration) {
+            return false
+        }
+        val passSucceeded = centralizedSyncRuntime.runBackgroundSyncPass()
+        if (replicationMode() == ReplicationMode.CENTRALIZED && lastRestoreTransientGeneration == accountWorkspaceController.generation) {
+            return false
+        }
+        return passSucceeded
     }
 
     // The repository scope outlives the cancelled caller.
@@ -5191,6 +5200,9 @@ class TimerRepository(
     }
 
     private fun timerForLocalRtc(timer: CanonicalTimer?): CanonicalTimer? {
+        // Legacy Sync v1 already localizes local Start/Resume anchors via localizedProjectedTimer;
+        // only translate Sync v2 timers whose anchorAt is always in server-calibrated trusted time.
+        if (currentEventLogState()?.active != true) return timer
         val offsetMs = local.serverClockOffsetMs ?: return timer
         if (timer == null || offsetMs == 0L) return timer
         val trustedAnchor = runCatching { Instant.parse(timer.anchorAt).toEpochMilli() }.getOrNull() ?: return timer
