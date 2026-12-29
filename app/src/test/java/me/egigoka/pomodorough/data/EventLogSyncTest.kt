@@ -76,6 +76,25 @@ class EventLogSyncTest {
         assertEquals(0, peer.pendingEventCount())
     }
 
+    @Test
+    fun peerRequestsMissingOriginAfterReceivingNewerEvent() {
+        val sender = EventLogSyncEngine("origin", ::coreCall, json)
+        val receiver = EventLogSyncEngine("other", ::coreCall, json)
+        val now = 1_766_728_800_000L
+        val first = sender.recordLocalAction(buildJsonObject { put("type", "pref.autoStart"); put("enabled", true) }, now)
+        val second = sender.recordLocalAction(buildJsonObject { put("type", "pref.autoStart"); put("enabled", false) }, now + 1)
+        receiver.applyIrohDelta(
+            IrohEventLogDelta(roomId = "room", deviceId = "relay", events = listOf(second), vectorClock = emptyMap(), compactedClock = emptyMap()),
+            now + 2,
+        )
+        assertEquals(emptyMap<String, Long>(), receiver.vectorClock())
+        val delta = sender.buildIrohDelta("room", receiver.buildIrohHello("room"))
+        assertEquals(listOf(first, second), delta.events)
+        receiver.applyIrohDelta(delta, now + 3)
+        assertEquals(mapOf("origin" to 2L), receiver.vectorClock())
+        assertTrue(sender.buildIrohDelta("room", receiver.buildIrohHello("room")).events.isEmpty())
+    }
+
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val core by lazy {
         val candidates = listOf(
