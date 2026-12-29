@@ -161,6 +161,12 @@ internal class CentralizedSyncRuntime(
         syncSignals.trySend(Unit)
     }
 
+    suspend fun runBackgroundSyncPass() {
+        if (!host.snapshot().centralized) return
+        forceSync.set(true)
+        runSyncSignal()
+    }
+
     fun markForeground(value: Boolean) {
         revisionLifecycle.markForeground(value)
     }

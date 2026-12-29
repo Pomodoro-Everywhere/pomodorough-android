@@ -44,8 +44,9 @@ internal data class EventLogSyncOutcome(
     val restampedCount: Int = 0,
     val retrySuggested: Boolean = false,
     val divergence: EventLogFingerprintMismatch? = null,
+    val healTriggered: Boolean = false,
 ) {
-    val more: Boolean get() = hasMore || pendingCount > 0 || retrySuggested || divergence != null
+    val more: Boolean get() = hasMore || pendingCount > 0 || retrySuggested || healTriggered
 }
 
 internal object EventLogRuntime {
@@ -125,15 +126,15 @@ internal object EventLogRuntime {
         validatePage(response, request)
         val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall, wireJson)
         val apply = engine.applySyncResponse(response)
-        var divergence = apply.fingerprintMismatch
-        if (divergence != null && !persisted.divergenceHealing) {
+        // Compute projection BEFORE resetting confirmed cursor for heal so UI/alarms stay intact if offline.
+        val projection = decodeProjection(engine.reduce(response.serverTimeMs))
+        val divergence = apply.fingerprintMismatch
+        val healTriggered = divergence != null && !persisted.divergenceHealing
+        if (healTriggered) {
             engine.resetConfirmedCursorForHeal()
-        } else {
+        } else if (!apply.hasMore) {
             engine.clearDivergenceHealing()
-            if (persisted.divergenceHealing) divergence = null
         }
-        val rawProjection = engine.reduce(response.serverTimeMs)
-        val projection = decodeProjection(rawProjection)
         val nowActive = persisted.active || !apply.hasMore
         val nextPersisted = engine.toPersisted(
             ownerId = persisted.ownerId,
@@ -151,6 +152,7 @@ internal object EventLogRuntime {
             restampedCount = apply.restampedCount,
             retrySuggested = apply.retrySuggested,
             divergence = divergence,
+            healTriggered = healTriggered,
         )
     }
 
@@ -225,7 +227,11 @@ internal object EventLogRuntime {
         val nextSettings = currentSettings.withDurations(durations).copy(
             autoStartBreaks = projection.autoStartBreaks,
         )
-        val nextHlcWallMs = maxOf(local.hlcWallMs, persisted.maxAtMs)
+        val nextHlcWallMs = if (persisted.restampAttempts.isNotEmpty()) {
+            persisted.maxAtMs
+        } else {
+            maxOf(local.hlcWallMs, persisted.maxAtMs)
+        }
         val nextLocal = local.copy(
             revision = 0L,
             canonicalTimerJson = projection.canonicalTimer?.let { json.encodeToString(it) },

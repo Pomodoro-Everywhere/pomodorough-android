@@ -7,7 +7,6 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -26,7 +25,7 @@ class BackgroundSyncWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as? PomodoroughApplication ?: return Result.success()
         return try {
-            app.timerRepository.requestBackgroundSync()
+            app.timerRepository.performBackgroundSync()
             Result.success()
         } catch (error: CancellationException) {
             throw error
@@ -56,9 +55,9 @@ object BackgroundSyncScheduler {
 
     fun enqueueImmediateWake(context: Context) {
         val manager = workManagerOrNull(context) ?: return
+        // Standard OneTimeWorkRequest runs promptly on API 26-36 without requiring ForegroundInfo on API 26-30.
         val request = OneTimeWorkRequestBuilder<BackgroundSyncWorker>()
             .setConstraints(connectedConstraints())
-            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .build()
         manager.enqueueUniqueWork(
             IMMEDIATE_SYNC_WORK_NAME,

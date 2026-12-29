@@ -135,19 +135,21 @@ class EventLogSyncImprovementsTest {
         assertTrue(outcome.more)
 
         val (afterSecond, secondOutcome) = EventLogRuntime.applySyncResponse(healed, resp, req, ::coreCall)
-        assertNull(secondOutcome.divergence)
+        assertNotNull(secondOutcome.divergence)
+        assertFalse(secondOutcome.healTriggered)
+        assertFalse(secondOutcome.more)
         assertFalse(afterSecond.divergenceHealing)
     }
 
     @Test
     fun irohV3CodecAndMemberRevocationKeyRotation() {
         val secret1 = ByteArray(32) { (it + 1).toByte() }
-        val secret1B64 = Base64.getEncoder().encodeToString(secret1)
+        val secret1B64 = IrohV3Codec.encodeSecret(secret1)
         val invite = IrohInviteV3(
             roomId = "room-v3",
             keyEpoch = 1L,
-            secretBase64 = secret1B64,
-            ticket = "endpoint-test",
+            roomSecret = secret1B64,
+            endpointTicket = "endpoint-test",
             roomName = "Focus",
         )
         val encodedInvite = IrohV3Codec.encodeInviteV3(invite)
@@ -156,8 +158,8 @@ class EventLogSyncImprovementsTest {
 
         val body = """{"hello":"world"}""".toByteArray(Charsets.UTF_8)
         val frame = IrohV3Codec.encodeEpochFrame(1L, secret1, body)
-        val (epoch, decoded) = IrohV3Codec.decodeEpochFrame(frame) { if (it == 1L) secret1 else null }
-        assertEquals(1L, epoch)
+        assertEquals(36 + body.size, frame.size)
+        val decoded = IrohV3Codec.decodeEpochFrame(frame, 1L, secret1)
         assertArrayEquals(body, decoded)
 
         val room = IrohRoomState(
@@ -166,7 +168,7 @@ class EventLogSyncImprovementsTest {
                 keyEpoch = 1L,
                 activePeerIds = listOf("peer-a", "peer-b", "peer-c"),
             ),
-            secretBase64 = secret1B64,
+            roomSecret = secret1B64,
         )
         val sessionA = IrohV3RoomSession(room, EventLogSyncEngine("dev-a", ::coreCall, json), ::coreCall)
         val sessionB = IrohV3RoomSession(room, EventLogSyncEngine("dev-b", ::coreCall, json), ::coreCall)
@@ -177,20 +179,23 @@ class EventLogSyncImprovementsTest {
             buildJsonObject { put("type", "pref.autoStart"); put("enabled", true) },
             now,
         )
-        val delta1 = sessionA.buildDelta(sessionB.buildHello())
+        val delta1 = sessionA.buildDelta("peer-b", sessionB.buildHello())
         sessionB.applyDelta("peer-a", delta1, now + 100L)
         assertEquals(mapOf("dev-a" to 1L), sessionB.engine.vectorClock())
 
-        val rotation = sessionA.planRotation("peer-c", now + 200L)
+        val planned = sessionA.planRotation("peer-c", now + 200L)
+        val rotation = planned.rotation
         assertEquals(2L, rotation.toKeyEpoch)
+        assertEquals(listOf("peer-a", "peer-b"), planned.retainedPeerIds)
         assertTrue(sessionA.applyRotation(rotation, "peer-a"))
         assertTrue(sessionB.applyRotation(rotation, "peer-b"))
         assertFalse(sessionC.applyRotation(rotation, "peer-c"))
+        assertEquals(32, sessionA.currentSecret().size)
         assertFalse(sessionA.authorizePeer("peer-c", 2L))
         assertFalse(sessionA.authorizePeer("peer-b", 1L))
         assertTrue(sessionA.authorizePeer("peer-b", 2L))
 
-        val staleDelta = sessionC.buildDelta(sessionA.buildHello())
+        val staleDelta = sessionC.engine.buildIrohDelta("room-v3", sessionA.buildHello(), keyEpoch = 1L)
         try {
             sessionA.applyDelta("peer-c", staleDelta, now + 300L)
             fail("Revoked peer delta should have been rejected")

@@ -64,15 +64,14 @@ data class SyncDivergenceReportRequest(
     val deviceId: String,
     val logEpoch: Long,
     val headSeq: Long,
-    val serverFingerprint: String,
-    val clientFingerprint: String,
-    val coreVersion: String = "0.65.0",
+    val expectedFingerprint: String,
+    val localFingerprint: String,
 )
 
 @Serializable
 data class PushRegistrationRequest(
     val deviceId: String,
-    val platform: String = "android",
+    val platform: String = "fcm",
     val token: String,
 )
 

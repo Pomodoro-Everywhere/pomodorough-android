@@ -5,8 +5,12 @@ import java.util.UUID
 
 /**
  * Non-backed-up installation identity. Stored in dedicated SharedPreferences excluded
- * by `backup_rules.xml` and `data_extraction_rules.xml` so restoring a database backup
- * onto a new or wiped install detects the mismatch and rotates `deviceId` before syncing.
+ * by `backup_rules.xml` and `data_extraction_rules.xml`.
+ *
+ * On first run after an upgrade (`recordedDevice == null`), seeds the existing `persisted.deviceId`
+ * so existing signed-in devices keep their token-bound device identity. When a foreign or restored
+ * state arrives with a `deviceId` differing from the recorded device for this install, rotates
+ * `deviceId` via Core so compacted `originSeq` slots cannot silently collide.
  */
 object DeviceInstallIdentity {
     private const val PREFS_NAME = "pomodorough_install_identity"
@@ -30,13 +34,10 @@ object DeviceInstallIdentity {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val installId = currentInstallId(context)
         val recordedDevice = prefs.getString(KEY_RECORDED_DEVICE_ID, null)
-        if (recordedDevice == persisted.deviceId) {
-            return persisted to false
-        }
-        val restoredFromBackup = recordedDevice == null &&
-            (persisted.lastSeq > 0L || persisted.nextOriginSeq > 1L || persisted.snapshot != null)
-        if (!restoredFromBackup) {
-            prefs.edit().putString(KEY_RECORDED_DEVICE_ID, persisted.deviceId).apply()
+        if (recordedDevice == null || recordedDevice == persisted.deviceId) {
+            if (recordedDevice == null) {
+                prefs.edit().putString(KEY_RECORDED_DEVICE_ID, persisted.deviceId).apply()
+            }
             return persisted to false
         }
         val (rotated, _) = EventLogRuntime.rotateDeviceId(persisted, installId, coreCall)

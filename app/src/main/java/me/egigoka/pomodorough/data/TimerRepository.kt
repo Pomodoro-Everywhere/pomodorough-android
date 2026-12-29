@@ -4405,6 +4405,11 @@ class TimerRepository(
         centralizedSyncRuntime.requestSync(force = true)
     }
 
+    internal suspend fun performBackgroundSync() {
+        initialize()
+        centralizedSyncRuntime.runBackgroundSyncPass()
+    }
+
     // The repository scope outlives the cancelled caller.
     private fun handOffIrohFollowUp(captured: Boolean) {
         scope.launch { afterLocalMutation(captured) }
@@ -4704,7 +4709,11 @@ class TimerRepository(
                 local, nextPersisted, result.projection, settings, json,
             )
             val nextLocal = projectedLocal.copy(
-                hlcWallMs = maxOf(projectedLocal.hlcWallMs, event.response.serverTimeMs),
+                hlcWallMs = if (result.restampedCount > 0) {
+                    maxOf(nextPersisted.maxAtMs, event.response.serverTimeMs)
+                } else {
+                    maxOf(projectedLocal.hlcWallMs, event.response.serverTimeMs)
+                },
                 serverClockOffsetMs = clockSample.offsetMs,
                 serverClockUncertaintyMs = clockSample.uncertaintyMs,
                 serverClockSamplePhysicalMs = clockSample.midpointPhysicalMs,
@@ -4723,6 +4732,7 @@ class TimerRepository(
             installEventLogProjectionLocked(nextLocal, nextSettings, result.projection)
             result
         } ?: return
+        val reportDeviceId = event.attempt.request.deviceId
         if (outcome.activated) {
             centralizedSyncRuntime.closeRevisionStream()
             centralizedSyncRuntime.requestRevisionOpen()
@@ -4734,11 +4744,11 @@ class TimerRepository(
                         api.reportSyncDivergence(
                             token,
                             me.egigoka.pomodorough.data.api.SyncDivergenceReportRequest(
-                                deviceId = local.deviceId,
+                                deviceId = reportDeviceId,
                                 logEpoch = mismatch.logEpoch,
                                 headSeq = mismatch.headSeq,
-                                serverFingerprint = mismatch.expected,
-                                clientFingerprint = mismatch.actual,
+                                expectedFingerprint = mismatch.expected,
+                                localFingerprint = mismatch.actual,
                             ),
                         )
                     }
@@ -4749,7 +4759,7 @@ class TimerRepository(
                 }
             }
         }
-        if (outcome.retrySuggested || outcome.divergence != null) {
+        if (outcome.retrySuggested || outcome.healTriggered) {
             centralizedSyncRuntime.requestSync(force = true)
         }
     }
@@ -4761,10 +4771,10 @@ class TimerRepository(
     ) {
         val persisted = currentEventLogState()
             ?: throw SyncProtocolException("Event log not initialized.")
-        val wallNowMs = trustedClock.now(
+        val wallNowMs = trustedClock.sampledNowOrNull(
             baseLocal,
             retainedWallMs = maxOf(baseLocal.hlcWallMs, persisted.maxAtMs),
-        )
+        ) ?: currentTimeMillis()
         val (nextPersisted, projection) = EventLogRuntime.recordActions(
             persisted, actions, wallNowMs, coreJsonCaller,
         )
