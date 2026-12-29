@@ -347,6 +347,7 @@ private fun LocalStateEntity.withoutIrohAccount(preserveDomain: Boolean): LocalS
         safeBaseSelectedTaskId = safeBaseSelectedTaskId.takeIf { preserveDomain },
         safeCanonicalHeadWallMs = safeCanonicalHeadWallMs.takeIf { preserveDomain },
         safeCanonicalHeadCounter = safeCanonicalHeadCounter.takeIf { preserveDomain },
+        eventLogStateJson = null,
         // The markers describe the retained queue, so they go with it.
         legacyDependencyInputJson = legacyDependencyInputJson.takeIf { preserveDomain },
         legacyDependencyResultJson = legacyDependencyResultJson.takeIf { preserveDomain },

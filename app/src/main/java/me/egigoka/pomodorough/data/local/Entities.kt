@@ -45,6 +45,7 @@ data class LocalStateEntity(
     @ColumnInfo(defaultValue = "'commands'") val syncNextDomain: String = "commands",
     val legacyDependencyInputJson: String? = null,
     val legacyDependencyResultJson: String? = null,
+    val eventLogStateJson: String? = null,
 )
 
 @Entity(tableName = "pending_bootstrap_resolution")

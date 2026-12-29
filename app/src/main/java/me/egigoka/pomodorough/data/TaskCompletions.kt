@@ -120,6 +120,12 @@ internal class TaskCompletionStore(private val preferences: SharedPreferences) {
         journal = value
     }
 
+    fun installEventLogCompletions(completions: List<TaskCompletion>, liveTaskIds: Set<String>) {
+        if (key.isEmpty()) return
+        val flags = completions.filter { it.taskId in liveTaskIds }.associateBy { it.taskId }
+        save(journal.copy(flags = flags, waiting = emptySet()))
+    }
+
     fun clear() {
         if (!preferences.edit().remove(key).remove("completed").commit()) {
             throw IOException("Could not clear task completions")

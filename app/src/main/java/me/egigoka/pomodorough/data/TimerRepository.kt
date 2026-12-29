@@ -381,6 +381,10 @@ class TimerRepository(
         openRevisionStream = { listener: EventSourceListener ->
             auth.authorized { api.revisionStream(it, listener) }
         },
+        executeSyncV2 = { request -> auth.authorized { api.syncV2(it, request) } },
+        openEventLogStream = { listener: EventSourceListener ->
+            auth.authorized { api.eventLogStream(it, listener) }
+        },
     )
 
     private val online: Boolean get() = centralizedSyncRuntime.online
@@ -598,6 +602,7 @@ class TimerRepository(
         }
         installStoredWorkspace(stored)
         openTaskPlans()
+        restoreEventLogBoardProjectionLocked()
         true
     }
 
@@ -677,6 +682,7 @@ class TimerRepository(
         installCoreProjection(initialProjection)
         openTaskCompletions()
         openTaskPlans()
+        restoreEventLogBoardProjectionLocked()
         finishLocalInitialization()
     }
 
@@ -1072,8 +1078,12 @@ class TimerRepository(
             identity = beginSignInAttempt()
             auth.signIn(credentialProvider, local.deviceId)
             val profile = fetchValidatedProfile()
-            val bootstrap = fetchTimedBootstrap()
-            finishAuthenticatedSession(profile, bootstrap, identity)
+            val bootstrap = fetchBootstrapOrNullForV2(profile)
+            if (bootstrap == null) {
+                completeEventLogAuthentication(profile, identity)
+            } else {
+                finishAuthenticatedSession(profile, bootstrap, identity)
+            }
         } catch (error: CancellationException) {
             cancelSignInAttempt()
             throw error
@@ -1515,6 +1525,7 @@ class TimerRepository(
             syncNextDomain = CoreBatchPlanDispatcher.InitialCursor,
             legacyDependencyInputJson = null,
             legacyDependencyResultJson = null,
+            eventLogStateJson = null,
         )
         return if (resetSequence) cleared.copy(
             deviceSequence = 0,
@@ -2024,9 +2035,17 @@ class TimerRepository(
             } ?: return@withLock
             try {
                 mutationLock.commitAndInstall {
-                    val event = transitionCommitter.commit(RepositoryTimerCommandBatchTransition(mutation))
-                    clearMutationStorageNotice()
-                    installTimerMutation(event.plan)
+                    if (currentEventLogState() != null) {
+                        commitEventLogActionsLocked(
+                            EventLogRuntime.commandActions(mutation.commands, mutation.dependencies),
+                            baseLocal = mutation.local,
+                            baseSettings = mutation.settings,
+                        )
+                    } else {
+                        val event = transitionCommitter.commit(RepositoryTimerCommandBatchTransition(mutation))
+                        clearMutationStorageNotice()
+                        installTimerMutation(event.plan)
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -2183,9 +2202,17 @@ class TimerRepository(
             } ?: return@withLock
             try {
                 mutationLock.commitAndInstall {
-                    val event = transitionCommitter.commit(RepositoryDurationTransition(mutation))
-                    clearMutationStorageNotice()
-                    installDurationMutation(event.plan)
+                    if (currentEventLogState() != null) {
+                        commitEventLogActionsLocked(
+                            listOf(EventLogRuntime.durationAction(mutation.operation)),
+                            baseLocal = mutation.local,
+                            baseSettings = mutation.settings,
+                        )
+                    } else {
+                        val event = transitionCommitter.commit(RepositoryDurationTransition(mutation))
+                        clearMutationStorageNotice()
+                        installDurationMutation(event.plan)
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -2220,14 +2247,22 @@ class TimerRepository(
             } ?: return@withLock
             try {
                 mutationLock.commitAndInstall {
-                    val event = transitionCommitter.commit(RepositoryAutoStartTransition(mutation))
-                    clearMutationStorageNotice()
-                    local = event.plan.local
-                    settings = event.plan.settings
-                    pendingAutoStartOperations = event.plan.operations
-                    neverSentProof = neverSentProof.copy(autoStartOperations = neverSentProof.autoStartOperations + event.plan.operation.id)
-                    installCoreProjection(event.plan.projection)
-                    publish()
+                    if (currentEventLogState() != null) {
+                        commitEventLogActionsLocked(
+                            listOf(EventLogRuntime.autoStartAction(mutation.operation)),
+                            baseLocal = mutation.local,
+                            baseSettings = mutation.settings,
+                        )
+                    } else {
+                        val event = transitionCommitter.commit(RepositoryAutoStartTransition(mutation))
+                        clearMutationStorageNotice()
+                        local = event.plan.local
+                        settings = event.plan.settings
+                        pendingAutoStartOperations = event.plan.operations
+                        neverSentProof = neverSentProof.copy(autoStartOperations = neverSentProof.autoStartOperations + event.plan.operation.id)
+                        installCoreProjection(event.plan.projection)
+                        publish()
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -2330,13 +2365,33 @@ class TimerRepository(
     }
 
     private suspend fun applyDayPlanLocked(action: DayPlanAction): Boolean = try {
-        taskPlans.applyAction(
-            today = currentLocalDay(),
-            tasks = tasks,
-            completedTaskIds = taskCompletions.journal.completed,
-            action = action,
-            nowMs = currentTimeMillis(),
-        )
+        if (currentEventLogState() != null) {
+            if (completionSyncError || planSyncError) {
+                restoreEventLogBoardProjectionLocked()
+                if (completionSyncError || planSyncError) return false
+            }
+            val edits = taskPlans.planEdits(
+                today = currentLocalDay(),
+                tasks = tasks,
+                completedTaskIds = taskCompletions.journal.completed,
+                action = action,
+                nowMs = currentTimeMillis(),
+            )
+            if (edits.isNotEmpty()) {
+                mutationLock.commitAndInstall {
+                    commitEventLogActionsLocked(EventLogRuntime.taskPlanActions(edits))
+                }
+            }
+            edits.isNotEmpty()
+        } else {
+            taskPlans.applyAction(
+                today = currentLocalDay(),
+                tasks = tasks,
+                completedTaskIds = taskCompletions.journal.completed,
+                action = action,
+                nowMs = currentTimeMillis(),
+            )
+        }
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
@@ -2348,6 +2403,21 @@ class TimerRepository(
         initialize()
         actionMutex.withLock {
             if (mutationsBlocked() || tasks.none { it.id == taskId } || taskScope.isEmpty()) return@withLock
+            if (currentEventLogState() != null) {
+                try {
+                    mutationLock.commitAndInstall {
+                        commitEventLogActionsLocked(listOf(EventLogRuntime.taskCompletionAction(taskId, done)))
+                    }
+                    if (authStatus == AuthStatus.SignedIn && replicationMode() == ReplicationMode.CENTRALIZED) {
+                        requestSync(force = true)
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    publishMutationCommitFailure(error) // CrashReporter via MutationPersistenceReporter
+                }
+                return@withLock
+            }
             val journal = taskCompletions.journal
             try {
                 taskCompletions.save(journal.edit(taskId, done, currentTimeMillis()))
@@ -2408,15 +2478,22 @@ class TimerRepository(
         } ?: return false
         try {
             mutationLock.commitAndInstall {
-                val event = transitionCommitter.commit(RepositorySelectedTaskTransition(mutation))
-                clearMutationStorageNotice()
-                local = event.plan.local
-                pendingSelectedTaskOperations = event.plan.operations
-                neverSentProof = neverSentProof.copy(
-                    selectedTaskOperations = neverSentProof.selectedTaskOperations + event.plan.operation.id,
-                )
-                installCoreProjection(event.plan.projection)
-                publish()
+                if (currentEventLogState() != null) {
+                    commitEventLogActionsLocked(
+                        listOf(EventLogRuntime.selectedTaskAction(mutation.operation)),
+                        baseLocal = mutation.local,
+                    )
+                } else {
+                    val event = transitionCommitter.commit(RepositorySelectedTaskTransition(mutation))
+                    clearMutationStorageNotice()
+                    local = event.plan.local
+                    pendingSelectedTaskOperations = event.plan.operations
+                    neverSentProof = neverSentProof.copy(
+                        selectedTaskOperations = neverSentProof.selectedTaskOperations + event.plan.operation.id,
+                    )
+                    installCoreProjection(event.plan.projection)
+                    publish()
+                }
             }
         } catch (error: CancellationException) {
             throw error
@@ -2435,8 +2512,16 @@ class TimerRepository(
         } ?: return false
         try {
             mutationLock.commitAndInstall {
-                val event = transitionCommitter.commit(RepositoryTimerCommandTransition(mutation))
-                installRetargetMutation(event.plan)
+                if (currentEventLogState() != null) {
+                    commitEventLogActionsLocked(
+                        EventLogRuntime.commandActions(mutation.commands, mutation.dependencies),
+                        baseLocal = mutation.local,
+                        baseSettings = mutation.settings,
+                    )
+                } else {
+                    val event = transitionCommitter.commit(RepositoryTimerCommandTransition(mutation))
+                    installRetargetMutation(event.plan)
+                }
             }
         } catch (error: CancellationException) {
             throw error
@@ -2469,8 +2554,14 @@ class TimerRepository(
         } ?: return false
         try {
             mutationLock.commitAndInstall {
-                val event = transitionCommitter.commit(RepositorySelectedTaskRetargetTransition(mutation))
-                installSelectedTaskRetargetMutation(event.plan)
+                if (currentEventLogState() != null) {
+                    val actions = listOf(EventLogRuntime.selectedTaskAction(mutation.selectionOperation)) +
+                        EventLogRuntime.commandActions(mutation.commands, mutation.dependencies)
+                    commitEventLogActionsLocked(actions, baseLocal = mutation.local)
+                } else {
+                    val event = transitionCommitter.commit(RepositorySelectedTaskRetargetTransition(mutation))
+                    installSelectedTaskRetargetMutation(event.plan)
+                }
             }
         } catch (error: CancellationException) {
             throw error
@@ -2848,7 +2939,7 @@ class TimerRepository(
             current,
             renamedTitle = renamed.title,
         )
-        if (renamedCommitted && taskScope.isNotEmpty()) {
+        if (renamedCommitted && taskScope.isNotEmpty() && currentEventLogState() == null) {
             applyDayPlanLocked(DayPlanAction.Rename(current.id, renamed.id))
             publish()
         }
@@ -3518,8 +3609,13 @@ class TimerRepository(
         val identity = actionMutex.withLock { currentAttemptIdentity() }
         try {
             val profile = fetchValidatedProfile()
-            val bootstrap = fetchTimedBootstrap()
-            if (!completeAuthentication(profile, bootstrap.response, identity, bootstrap.clockSample)) {
+            val bootstrap = fetchBootstrapOrNullForV2(profile)
+            val completed = if (bootstrap == null) {
+                completeEventLogAuthentication(profile, identity)
+            } else {
+                completeAuthentication(profile, bootstrap.response, identity, bootstrap.clockSample)
+            }
+            if (!completed) {
                 rearmHeldRestore(identity)
             }
         } catch (error: CancellationException) {
@@ -3825,13 +3921,18 @@ class TimerRepository(
                 projectionNow = Instant.ofEpochMilli(trustedClock.now(local, clockSample)),
             ),
         )
+        val effectiveApplication = if (clearLocal) {
+            application.copy(local = application.local.copy(eventLogStateJson = null))
+        } else {
+            application
+        }
         val event = transitionCommitter.commit(
             RepositoryBootstrapInstallationTransition(
-                application = application,
+                application = effectiveApplication,
                 response = effectiveResponse,
                 clearLocal = clearLocal,
                 clockSample = clockSample,
-                retainedNeverSent = neverSentProof.filteredTo(application.pending.queues),
+                retainedNeverSent = neverSentProof.filteredTo(effectiveApplication.pending.queues),
             ),
         )
         installBootstrapState(
@@ -3908,9 +4009,17 @@ class TimerRepository(
         } ?: return false
         try {
             mutationLock.commitAndInstall {
-                val event = transitionCommitter.commit(RepositoryTimerCommandBatchTransition(mutation))
-                clearMutationStorageNotice()
-                installTimerMutation(event.plan)
+                if (currentEventLogState() != null) {
+                    commitEventLogActionsLocked(
+                        EventLogRuntime.commandActions(mutation.commands, mutation.dependencies),
+                        baseLocal = mutation.local,
+                        baseSettings = mutation.settings,
+                    )
+                } else {
+                    val event = transitionCommitter.commit(RepositoryTimerCommandBatchTransition(mutation))
+                    clearMutationStorageNotice()
+                    installTimerMutation(event.plan)
+                }
             }
         } catch (error: CancellationException) {
             throw error
@@ -4002,9 +4111,17 @@ class TimerRepository(
         } ?: return false
         try {
             mutationLock.commitAndInstall {
-                val event = transitionCommitter.commit(RepositoryTimerCommandTransition(mutation))
-                clearMutationStorageNotice()
-                installTimerMutation(event.plan)
+                if (currentEventLogState() != null) {
+                    commitEventLogActionsLocked(
+                        EventLogRuntime.commandActions(mutation.commands, mutation.dependencies),
+                        baseLocal = mutation.local,
+                        baseSettings = mutation.settings,
+                    )
+                } else {
+                    val event = transitionCommitter.commit(RepositoryTimerCommandTransition(mutation))
+                    clearMutationStorageNotice()
+                    installTimerMutation(event.plan)
+                }
             }
         } catch (error: CancellationException) {
             throw error
@@ -4055,10 +4172,19 @@ class TimerRepository(
             .takeIf { type == TaskOperationType.Upsert && pendingTaskDeletionWindow.beginSupersede(it) }
         try {
             mutationLock.commitAndInstall {
-                val event = transitionCommitter.commit(RepositoryTaskTransition(mutation))
-                superseded?.let(pendingTaskDeletionWindow::supersede)
-                clearMutationStorageNotice()
-                installTaskMutation(event.plan)
+                if (currentEventLogState() != null) {
+                    val actions = listOfNotNull(
+                        EventLogRuntime.taskOperationAction(mutation.operation, coreJsonCaller),
+                        mutation.selectedOperation?.let(EventLogRuntime::selectedTaskAction),
+                    )
+                    commitEventLogActionsLocked(actions, baseLocal = mutation.local)
+                    superseded?.let(pendingTaskDeletionWindow::supersede)
+                } else {
+                    val event = transitionCommitter.commit(RepositoryTaskTransition(mutation))
+                    superseded?.let(pendingTaskDeletionWindow::supersede)
+                    clearMutationStorageNotice()
+                    installTaskMutation(event.plan)
+                }
             }
         } catch (error: CancellationException) {
             throw error
@@ -4144,12 +4270,19 @@ class TimerRepository(
 
     // R52-A03: internal so the repo-boundary claim-persistence leg drives the real host.
     internal fun centralizedSyncRuntimeHost() = object : CentralizedSyncRuntimeHost {
-        override fun snapshot(): CentralizedSyncRuntimeSnapshot = centralizedAccountSync.runtimeSnapshot(
-            centralized = replicationMode() == ReplicationMode.CENTRALIZED,
-            pendingQueuesEmpty = pendingQueuesEmpty(),
-            localRevision = if (::local.isInitialized) local.revision else 0L,
-            legacyAdoptionPending = ::local.isInitialized && LegacyDependencyStartup.pending(local),
-        )
+        override fun snapshot(): CentralizedSyncRuntimeSnapshot {
+            val eventLog = currentEventLogState()
+            return centralizedAccountSync.runtimeSnapshot(
+                centralized = replicationMode() == ReplicationMode.CENTRALIZED,
+                pendingQueuesEmpty = pendingQueuesEmpty(),
+                localRevision = if (::local.isInitialized) local.revision else 0L,
+                legacyAdoptionPending = ::local.isInitialized && LegacyDependencyStartup.pending(local),
+                eventLogPresent = eventLog != null,
+                eventLogActive = eventLog?.active == true,
+                eventLogEpoch = eventLog?.logEpoch ?: 1L,
+                eventLogLastSeq = eventLog?.lastSeq ?: 0L,
+            )
+        }
 
         override fun accountGeneration(): Long = accountWorkspaceController.generation
 
@@ -4166,6 +4299,12 @@ class TimerRepository(
         override suspend fun prepareSyncAttempt(identity: SyncAttemptIdentity): SyncAttempt? =
             actionMutex.withLock { this@TimerRepository.prepareSyncAttempt(identity) }
 
+        override suspend fun prepareEventLogSyncAttempt(identity: SyncAttemptIdentity): EventLogSyncAttempt? =
+            actionMutex.withLock { this@TimerRepository.prepareEventLogSyncAttempt(identity) }
+
+        override suspend fun adoptEventLog(identity: SyncAttemptIdentity): Boolean =
+            actionMutex.withLock { this@TimerRepository.adoptEventLog(identity) }
+
         override suspend fun accept(event: CentralizedSyncRuntimeEvent) {
             acceptCentralizedSyncRuntimeEvent(event)
         }
@@ -4179,6 +4318,7 @@ class TimerRepository(
                 }
             }
             is CentralizedSyncRuntimeEvent.SyncResponseReady -> acceptSyncSnapshot(event)
+            is CentralizedSyncRuntimeEvent.EventLogSyncResponseReady -> acceptEventLogSyncSnapshot(event)
             is CentralizedSyncRuntimeEvent.AuthenticationExpired -> expireSyncAuthentication(event.identity)
             is CentralizedSyncRuntimeEvent.RevisionAuthenticationExpired ->
                 expireRevisionAuthentication(event.accountGeneration)
@@ -4316,6 +4456,7 @@ class TimerRepository(
     private fun checkpointEligible(): Boolean =
         ::local.isInitialized && replicationMode() != ReplicationMode.IROH &&
             local.ownerUserId == null && user == null && safeHeadOrNull() == null &&
+            local.eventLogStateJson == null &&
             !localMutationCorrupted && local.accountDeletionState == null &&
             pendingBootstrapResolution == null && legacyDependencyGate() == LegacyDependencyGate.Open
 
@@ -4382,12 +4523,269 @@ class TimerRepository(
         }
     }
 
-    private fun pendingQueuesEmpty(): Boolean =
-        pending.isEmpty() &&
+    private fun pendingQueuesEmpty(): Boolean {
+        val eventLog = currentEventLogState()
+        if (eventLog != null) return eventLog.active && eventLog.pendingEventCount == 0
+        return pending.isEmpty() &&
             pendingTaskOperations.isEmpty() &&
             pendingDurationOperations.isEmpty() &&
             pendingAutoStartOperations.isEmpty() &&
             pendingSelectedTaskOperations.isEmpty()
+    }
+
+    private val coreJsonCaller: CoreJsonCaller = { operation, input ->
+        coreDispatch(operation, input).toString()
+    }
+
+    @Volatile private var cachedEventLog: Pair<String, PersistedEventLogState>? = null
+
+    private fun currentEventLogState(): PersistedEventLogState? {
+        if (!::local.isInitialized || replicationMode() == ReplicationMode.IROH) return null
+        val raw = local.eventLogStateJson ?: return null
+        val cached = cachedEventLog
+        val parsed = if (cached != null && cached.first == raw) {
+            cached.second
+        } else {
+            EventLogRuntime.parseState(local)?.also { cachedEventLog = raw to it }
+        } ?: return null
+        val owner = local.ownerUserId
+        if (owner != null && parsed.ownerId != null && parsed.ownerId != owner) return null
+        return parsed
+    }
+
+    private suspend fun fetchBootstrapOrNullForV2(profile: User): TimedBootstrap? {
+        val existing = actionMutex.withLock { currentEventLogState() }
+        if (existing != null && existing.ownerId == profile.id) return null
+        return try {
+            fetchTimedBootstrap()
+        } catch (error: ApiException) {
+            if (error.statusCode == 409 && error.message == "sync v2 required") null else throw error
+        }
+    }
+
+    private suspend fun completeEventLogAuthentication(
+        profile: User,
+        identity: AccountAttemptIdentity,
+    ): Boolean {
+        val adopted = actionMutex.withLock {
+            if (!isCurrent(identity) || localMutationCorrupted || accountNetworkBlocked()) {
+                return@withLock false
+            }
+            TimerSyncValidation.validateUser(profile)
+            val boundOwnerId = local.ownerUserId ?: pendingBootstrapResolution?.ownerUserId
+            if (boundOwnerId != null && boundOwnerId != profile.id) {
+                throw ProfileProtocolException("Sign out before switching accounts.")
+            }
+            val nextLocal = nextEventLogAuthLocal(profile)
+            timerStore.saveState(nextLocal)
+            if (pendingBootstrapResolution != null) timerStore.discardBootstrapResolution()
+            installEventLogAuthStateLocked(nextLocal, profile)
+            true
+        }
+        if (adopted) {
+            centralizedSyncRuntime.requestSync(force = true)
+            centralizedSyncRuntime.requestRevisionOpen()
+        }
+        return adopted
+    }
+
+    private fun nextEventLogAuthLocal(profile: User): LocalStateEntity {
+        val profileJson = json.encodeToString(profile)
+        if (currentEventLogState() != null) {
+            return local.copy(ownerUserId = profile.id, userJson = profileJson)
+        }
+        val hasPendingBoard = taskCompletions.journal.waiting.isNotEmpty() || taskPlans.pending.isNotEmpty()
+        return EventLogRuntime.beginAdoption(
+            local = local.copy(ownerUserId = profile.id, userJson = profileJson),
+            queuesEmpty = legacyQueuesEmpty(),
+            hasPendingBoardEdits = hasPendingBoard,
+        )
+    }
+
+    private suspend fun installEventLogAuthStateLocked(nextLocal: LocalStateEntity, profile: User) {
+        local = nextLocal
+        user = profile
+        authStatus = AuthStatus.SignedIn
+        accountWorkspaceController.advanceGeneration(AccountWorkspaceReason.AuthenticationCompleted)
+        accountWorkspaceController.clearAccountSwitch(AccountWorkspaceReason.AuthenticationCompleted)
+        accountWorkspaceController.clearBootstrap(AccountWorkspaceReason.AuthenticationCompleted)
+        pendingBootstrapResolution = null
+        accountSwitch = null
+        historyResolution = null
+        conflict = null
+        terminalSyncError = null
+        notice = null
+        openTaskCompletions(adoptLocal = false, reset = false)
+        openTaskPlans(adoptLocal = false, reset = false)
+        restoreEventLogBoardProjectionLocked()
+        publish()
+        scheduleAlarm()
+    }
+
+    private suspend fun restoreEventLogBoardProjectionLocked() {
+        try {
+            val persisted = currentEventLogState() ?: return
+            if (!persisted.active || replicationMode() == ReplicationMode.IROH) return
+            val projection = EventLogRuntime.reduceProjection(persisted, coreJsonCaller, currentTimeMillis())
+            val liveIds = projection.tasks.mapTo(mutableSetOf()) { it.id }
+            taskCompletions.installEventLogCompletions(projection.taskCompletions, liveIds)
+            completionSyncError = false
+            taskPlans.installEventLogPlans(
+                projection.taskPlans,
+                currentLocalDay(),
+                projection.tasks,
+                taskCompletions.journal.completed,
+            )
+            planSyncError = false
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            CrashReporter.report(error)
+            completionSyncError = true
+            planSyncError = true
+        }
+    }
+
+    private suspend fun adoptEventLog(identity: SyncAttemptIdentity): Boolean {
+        if (!currentSyncAttempt(identity)) return false
+        val hasPendingBoardEdits = taskCompletions.journal.waiting.isNotEmpty() || taskPlans.pending.isNotEmpty()
+        val adopted = EventLogRuntime.beginAdoption(
+            local = local,
+            queuesEmpty = legacyQueuesEmpty(),
+            hasPendingBoardEdits = hasPendingBoardEdits,
+        )
+        timerStore.saveState(adopted)
+        local = adopted
+        return true
+    }
+
+    private fun legacyQueuesEmpty(): Boolean =
+        pending.isEmpty() && pendingTaskOperations.isEmpty() &&
+            pendingDurationOperations.isEmpty() && pendingAutoStartOperations.isEmpty() &&
+            pendingSelectedTaskOperations.isEmpty()
+
+    private fun prepareEventLogSyncAttempt(identity: SyncAttemptIdentity): EventLogSyncAttempt? {
+        if (historyResolution != null || accountSwitch != null) return null
+        if (identity.accountGeneration != accountWorkspaceController.generation ||
+            authStatus != AuthStatus.SignedIn || replicationMode() != ReplicationMode.CENTRALIZED
+        ) return null
+        val persisted = currentEventLogState() ?: return null
+        activeSyncAttempt = identity
+        val request = EventLogRuntime.buildSyncRequest(persisted, coreJsonCaller)
+        val sentPhysicalMs = currentTimeMillis()
+        val sentElapsedRealtimeMs = elapsedRealtimeMillis()
+        syncing = true
+        retrying = false
+        publish()
+        return EventLogSyncAttempt(identity, request, sentPhysicalMs, sentElapsedRealtimeMs)
+    }
+
+    private suspend fun acceptEventLogSyncSnapshot(
+        event: CentralizedSyncRuntimeEvent.EventLogSyncResponseReady,
+    ) {
+        val outcome = actionMutex.withLock {
+            if (!currentSyncAttempt(event.attempt.identity)) return@withLock null
+            val persisted = currentEventLogState() ?: return@withLock null
+            val (nextPersisted, result) = EventLogRuntime.applySyncResponse(
+                persisted, event.response, event.attempt.request, coreJsonCaller,
+            )
+            val clockSample = trustedClock.sampleServerTimeMs(
+                serverMs = event.response.serverTimeMs,
+                sentPhysicalMs = event.attempt.sentPhysicalMs,
+                sentElapsedRealtimeMs = event.attempt.sentElapsedRealtimeMs,
+                receivedPhysicalMs = event.receivedPhysicalMs,
+                receivedElapsedRealtimeMs = event.receivedElapsedRealtimeMs,
+            )
+            val (projectedLocal, nextSettings) = EventLogRuntime.applyProjectionToLocal(
+                local, nextPersisted, result.projection, settings, json,
+            )
+            val nextLocal = projectedLocal.copy(
+                hlcWallMs = maxOf(projectedLocal.hlcWallMs, event.response.serverTimeMs),
+                serverClockOffsetMs = clockSample.offsetMs,
+                serverClockUncertaintyMs = clockSample.uncertaintyMs,
+                serverClockSamplePhysicalMs = clockSample.midpointPhysicalMs,
+                serverClockSampleElapsedRealtimeMs = clockSample.midpointElapsedRealtimeMs,
+                serverClockBootId = trustedClock.bootId(),
+            )
+            timerStore.saveMutationState(nextLocal, emptyLegacyQueues(), emptyMap())
+            trustedClock.install(clockSample)
+            activeSyncAttempt = null
+            syncing = false
+            retrying = false
+            lastSyncAtMs = currentTimeMillis()
+            if (result.rejected.isNotEmpty()) {
+                conflict = "Server rejected ${result.rejected.size} queued changes."
+            }
+            installEventLogProjectionLocked(nextLocal, nextSettings, result.projection)
+            result
+        } ?: return
+        if (outcome.activated) {
+            centralizedSyncRuntime.closeRevisionStream()
+            centralizedSyncRuntime.requestRevisionOpen()
+        }
+    }
+
+    private suspend fun commitEventLogActionsLocked(
+        actions: List<Pair<String?, kotlinx.serialization.json.JsonObject>>,
+        baseLocal: LocalStateEntity = local,
+        baseSettings: TimerSettings = settings,
+    ) {
+        val persisted = currentEventLogState()
+            ?: throw SyncProtocolException("Event log not initialized.")
+        val (nextPersisted, projection) = EventLogRuntime.recordActions(
+            persisted, actions, currentTimeMillis(), coreJsonCaller,
+        )
+        val (nextLocal, nextSettings) = EventLogRuntime.applyProjectionToLocal(
+            baseLocal, nextPersisted, projection, baseSettings, json,
+        )
+        timerStore.saveMutationState(nextLocal, emptyLegacyQueues(), emptyMap())
+        clearMutationStorageNotice()
+        installEventLogProjectionLocked(nextLocal, nextSettings, projection)
+    }
+
+    private fun emptyLegacyQueues() = PendingSyncQueues(
+        commands = emptyList(),
+        taskOperations = emptyList(),
+        durationOperations = emptyList(),
+        autoStartOperations = emptyList(),
+        selectedTaskOperations = emptyList(),
+    )
+
+    private suspend fun installEventLogProjectionLocked(
+        nextLocal: LocalStateEntity,
+        nextSettings: TimerSettings,
+        eventProjection: EventLogReduceProjection,
+    ) {
+        local = nextLocal
+        if (nextSettings.selectedPhase != settings.selectedPhase) selectedPhaseGeneration += 1L
+        settings = nextSettings
+        pending = emptyList()
+        pendingTaskOperations = emptyList()
+        pendingDurationOperations = emptyList()
+        pendingAutoStartOperations = emptyList()
+        pendingSelectedTaskOperations = emptyList()
+        commandDependencies = emptyMap()
+        neverSentProof = CoreNeverSentProof()
+        canonicalTimer = eventProjection.canonicalTimer
+        canonicalHistory = eventProjection.history
+        canonicalTasks = eventProjection.tasks
+        canonicalAutoStartBreaks = eventProjection.autoStartBreaks
+        knownTasks = eventProjection.tasks.associateBy(FocusTask::id)
+        val projected = projectSynchronizedState(now = Instant.ofEpochMilli(currentTimeMillis()))
+        installCoreProjection(projected, commands = emptyList())
+        val liveIds = eventProjection.tasks.mapTo(mutableSetOf()) { it.id }
+        taskCompletions.installEventLogCompletions(eventProjection.taskCompletions, liveIds)
+        completionSyncError = false
+        taskPlans.installEventLogPlans(
+            eventProjection.taskPlans,
+            currentLocalDay(),
+            eventProjection.tasks,
+            taskCompletions.journal.completed,
+        )
+        planSyncError = false
+        publish()
+        scheduleAlarm()
+    }
 
     private suspend fun prepareSyncAttempt(identity: SyncAttemptIdentity): SyncAttempt? {
         if (historyResolution != null || accountSwitch != null) return null
@@ -5572,7 +5970,8 @@ class TimerRepository(
             replication?.state?.value?.transitioning == true ||
             (replicationMode() == ReplicationMode.IROH && networkState.conflict != null) ||
             historyResolution != null ||
-            accountSwitch != null
+            accountSwitch != null ||
+            currentEventLogState()?.active == false
     }
 
     private fun PendingBootstrapResolutionEntity.toRequestStrict(): BootstrapResolutionRequest {
@@ -5772,6 +6171,7 @@ class TimerRepository(
 
     private fun publishedPendingCounts(accountQuarantined: Boolean): List<Int> {
         if (accountQuarantined) return List(7) { 0 }
+        currentEventLogState()?.let { return listOf(it.pendingEventCount) }
         return listOf(
             pending.size,
             pendingTaskOperations.size,
@@ -5783,14 +6183,19 @@ class TimerRepository(
         )
     }
 
-    private fun oldestPendingAtMs(): Long? = listOfNotNull(
-        pending.minOfOrNull { it.hlcWallMs },
-        pendingTaskOperations.minOfOrNull { it.hlcWallMs },
-        pendingDurationOperations.minOfOrNull { it.hlcWallMs },
-        pendingAutoStartOperations.minOfOrNull { it.hlcWallMs },
-        pendingSelectedTaskOperations.minOfOrNull { it.hlcWallMs },
-        uploadablePendingTaskPlans().minOfOrNull { it.updatedAtMs },
-    ).minOrNull()
+    private fun oldestPendingAtMs(): Long? {
+        currentEventLogState()?.let { eventLog ->
+            return eventLog.pendingEvents.values.minOfOrNull { it.atMs }
+        }
+        return listOfNotNull(
+            pending.minOfOrNull { it.hlcWallMs },
+            pendingTaskOperations.minOfOrNull { it.hlcWallMs },
+            pendingDurationOperations.minOfOrNull { it.hlcWallMs },
+            pendingAutoStartOperations.minOfOrNull { it.hlcWallMs },
+            pendingSelectedTaskOperations.minOfOrNull { it.hlcWallMs },
+            uploadablePendingTaskPlans().minOfOrNull { it.updatedAtMs },
+        ).minOrNull()
+    }
 
     private fun publishSnapshot(accountQuarantined: Boolean) {
         statePublisher.publish(RepositoryPublication(

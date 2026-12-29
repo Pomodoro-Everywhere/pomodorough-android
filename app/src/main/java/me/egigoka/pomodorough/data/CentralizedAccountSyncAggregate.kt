@@ -52,6 +52,10 @@ internal class CentralizedAccountSyncAggregate(
         pendingQueuesEmpty: Boolean,
         localRevision: Long,
         legacyAdoptionPending: Boolean,
+        eventLogPresent: Boolean = false,
+        eventLogActive: Boolean = false,
+        eventLogEpoch: Long = 1L,
+        eventLogLastSeq: Long = 0L,
     ) = CentralizedSyncRuntimeSnapshot(
         signedIn = authStatus == AuthStatus.SignedIn,
         centralized = centralized,
@@ -61,6 +65,10 @@ internal class CentralizedAccountSyncAggregate(
         pendingQueuesEmpty = pendingQueuesEmpty,
         localRevision = localRevision,
         legacyAdoptionPending = legacyAdoptionPending,
+        eventLogPresent = eventLogPresent,
+        eventLogActive = eventLogActive,
+        eventLogEpoch = eventLogEpoch,
+        eventLogLastSeq = eventLogLastSeq,
     )
 
     fun accept(transition: CentralizedAccountSyncTransition) {

@@ -74,6 +74,7 @@ private data class StoredLocalState(
     val legacyDependency: StoredLegacyDependency? = null,
     // Present only in return states. Room states and states written before it decode as null.
     val safeBase: StoredSafeBase? = null,
+    val eventLogStateJson: String? = null,
 )
 
 @Serializable
@@ -181,6 +182,7 @@ private fun LocalWorkspaceSnapshot.toStored(carrySafeBase: Boolean) = StoredWork
             StoredSafeBase(
                 safeBaseDurationsJson, safeBaseSelectedTaskId, safeCanonicalHeadWallMs, safeCanonicalHeadCounter,
             ).takeIf { carrySafeBase },
+            eventLogStateJson.takeIf { carrySafeBase },
         )
     },
     commands = commands.map { value -> value.run {
@@ -226,6 +228,7 @@ private fun StoredWorkspace.toEntity() = LocalWorkspaceSnapshot(
             safeBaseSelectedTaskId = safeBase?.selectedTaskId,
             safeCanonicalHeadWallMs = safeBase?.canonicalHeadWallMs,
             safeCanonicalHeadCounter = safeBase?.canonicalHeadCounter,
+            eventLogStateJson = eventLogStateJson,
         )
     },
     commands = commands.map { value -> value.run {

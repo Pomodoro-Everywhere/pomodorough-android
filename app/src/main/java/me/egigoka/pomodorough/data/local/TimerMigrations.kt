@@ -374,4 +374,10 @@ internal object TimerMigrations {
             )
         }
     }
+
+    val Migration21To22 = object : Migration(21, 22) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE local_state ADD COLUMN eventLogStateJson TEXT")
+        }
+    }
 }

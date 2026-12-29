@@ -21,6 +21,8 @@ import me.egigoka.pomodorough.data.NativeExchangeRequest
 import me.egigoka.pomodorough.data.RefreshRequest
 import me.egigoka.pomodorough.data.SyncRequest
 import me.egigoka.pomodorough.data.SyncResponse
+import me.egigoka.pomodorough.data.SyncV2Request
+import me.egigoka.pomodorough.data.SyncV2Response
 import me.egigoka.pomodorough.data.TokenPair
 import okhttp3.Call
 import okhttp3.Callback
@@ -67,6 +69,9 @@ interface PomodoroughService {
         request: BootstrapResolutionRequest,
     ): SyncResponse
     suspend fun sync(accessToken: String, request: SyncRequest): SyncResponse
+    suspend fun syncV2(accessToken: String, request: SyncV2Request): SyncV2Response {
+        throw UnsupportedOperationException("Sync v2 is not implemented")
+    }
     suspend fun taskCompletions(
         accessToken: String,
         incarnation: String,
@@ -83,6 +88,9 @@ interface PomodoroughService {
     }
     fun revisionStream(accessToken: String, listener: EventSourceListener): EventSource {
         throw UnsupportedOperationException("Revision streaming is not implemented")
+    }
+    fun eventLogStream(accessToken: String, listener: EventSourceListener): EventSource {
+        throw UnsupportedOperationException("Event log streaming is not implemented")
     }
 }
 
@@ -149,6 +157,14 @@ class PomodoroughApi private constructor(
             .post(json.encodeToString(request).toRequestBody(jsonMediaType))
             .build()
         return execute(call).use(::decodeSyncResponse)
+    }
+
+    override suspend fun syncV2(accessToken: String, request: SyncV2Request): SyncV2Response {
+        val v2Json = Json(from = json) { encodeDefaults = true }
+        val call = v2RequestBuilder("sync", accessToken)
+            .post(v2Json.encodeToString(request).toRequestBody(jsonMediaType))
+            .build()
+        return executeJson(call)
     }
 
     private fun decodeSyncResponse(response: Response): SyncResponse {
@@ -223,6 +239,16 @@ class PomodoroughApi private constructor(
         return eventSourceFactory.newEventSource(request, listener)
     }
 
+    override fun eventLogStream(
+        accessToken: String,
+        listener: EventSourceListener,
+    ): EventSource {
+        val request = v2RequestBuilder("stream", accessToken)
+            .header("Accept", "text/event-stream")
+            .build()
+        return eventSourceFactory.newEventSource(request, listener)
+    }
+
     private suspend inline fun <reified T> get(path: String, accessToken: String?): T {
         val request = requestBuilder(path, accessToken).get().build()
         return executeJson(request)
@@ -242,6 +268,23 @@ class PomodoroughApi private constructor(
     private fun requestBuilder(path: String, accessToken: String?): Request.Builder {
         return Request.Builder()
             .url("${baseUrl.trimEnd('/')}/${path.trimStart('/')}")
+            .header("Accept", "application/json")
+            .header("Cache-Control", "no-store")
+            .apply {
+                if (accessToken != null) header("Authorization", "Bearer $accessToken")
+            }
+    }
+
+    private fun v2RequestBuilder(path: String, accessToken: String?): Request.Builder {
+        val trimmed = baseUrl.trimEnd('/')
+        val v2Base = when {
+            trimmed.endsWith("/api/v1") -> trimmed.removeSuffix("/v1") + "/v2"
+            trimmed.endsWith("/v1") -> trimmed.removeSuffix("/v1") + "/v2"
+            trimmed.endsWith("/api") -> "$trimmed/v2"
+            else -> "$trimmed/api/v2"
+        }
+        return Request.Builder()
+            .url("$v2Base/${path.trimStart('/')}")
             .header("Accept", "application/json")
             .header("Cache-Control", "no-store")
             .apply {
