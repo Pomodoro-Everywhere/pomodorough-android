@@ -2366,6 +2366,10 @@ class TimerRepository(
 
     private suspend fun applyDayPlanLocked(action: DayPlanAction): Boolean = try {
         if (currentEventLogState() != null) {
+            if (completionSyncError || planSyncError) {
+                restoreEventLogBoardProjectionLocked()
+                if (completionSyncError || planSyncError) return false
+            }
             val edits = taskPlans.planEdits(
                 today = currentLocalDay(),
                 tasks = tasks,
@@ -2374,7 +2378,9 @@ class TimerRepository(
                 nowMs = currentTimeMillis(),
             )
             if (edits.isNotEmpty()) {
-                commitEventLogActionsLocked(EventLogRuntime.taskPlanActions(edits))
+                mutationLock.commitAndInstall {
+                    commitEventLogActionsLocked(EventLogRuntime.taskPlanActions(edits))
+                }
             }
             edits.isNotEmpty()
         } else {
@@ -2399,7 +2405,9 @@ class TimerRepository(
             if (mutationsBlocked() || tasks.none { it.id == taskId } || taskScope.isEmpty()) return@withLock
             if (currentEventLogState() != null) {
                 try {
-                    commitEventLogActionsLocked(listOf(EventLogRuntime.taskCompletionAction(taskId, done)))
+                    mutationLock.commitAndInstall {
+                        commitEventLogActionsLocked(listOf(EventLogRuntime.taskCompletionAction(taskId, done)))
+                    }
                     if (authStatus == AuthStatus.SignedIn && replicationMode() == ReplicationMode.CENTRALIZED) {
                         requestSync(force = true)
                     }
@@ -4621,12 +4629,14 @@ class TimerRepository(
             val projection = EventLogRuntime.reduceProjection(persisted, coreJsonCaller, currentTimeMillis())
             val liveIds = projection.tasks.mapTo(mutableSetOf()) { it.id }
             taskCompletions.installEventLogCompletions(projection.taskCompletions, liveIds)
+            completionSyncError = false
             taskPlans.installEventLogPlans(
                 projection.taskPlans,
                 currentLocalDay(),
                 projection.tasks,
                 taskCompletions.journal.completed,
             )
+            planSyncError = false
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -4662,10 +4672,12 @@ class TimerRepository(
         val persisted = currentEventLogState() ?: return null
         activeSyncAttempt = identity
         val request = EventLogRuntime.buildSyncRequest(persisted, coreJsonCaller)
+        val sentPhysicalMs = currentTimeMillis()
+        val sentElapsedRealtimeMs = elapsedRealtimeMillis()
         syncing = true
         retrying = false
         publish()
-        return EventLogSyncAttempt(identity, request)
+        return EventLogSyncAttempt(identity, request, sentPhysicalMs, sentElapsedRealtimeMs)
     }
 
     private suspend fun acceptEventLogSyncSnapshot(
@@ -4677,10 +4689,26 @@ class TimerRepository(
             val (nextPersisted, result) = EventLogRuntime.applySyncResponse(
                 persisted, event.response, event.attempt.request, coreJsonCaller,
             )
-            val (nextLocal, nextSettings) = EventLogRuntime.applyProjectionToLocal(
+            val clockSample = trustedClock.sampleServerTimeMs(
+                serverMs = event.response.serverTimeMs,
+                sentPhysicalMs = event.attempt.sentPhysicalMs,
+                sentElapsedRealtimeMs = event.attempt.sentElapsedRealtimeMs,
+                receivedPhysicalMs = event.receivedPhysicalMs,
+                receivedElapsedRealtimeMs = event.receivedElapsedRealtimeMs,
+            )
+            val (projectedLocal, nextSettings) = EventLogRuntime.applyProjectionToLocal(
                 local, nextPersisted, result.projection, settings, json,
             )
+            val nextLocal = projectedLocal.copy(
+                hlcWallMs = maxOf(projectedLocal.hlcWallMs, event.response.serverTimeMs),
+                serverClockOffsetMs = clockSample.offsetMs,
+                serverClockUncertaintyMs = clockSample.uncertaintyMs,
+                serverClockSamplePhysicalMs = clockSample.midpointPhysicalMs,
+                serverClockSampleElapsedRealtimeMs = clockSample.midpointElapsedRealtimeMs,
+                serverClockBootId = trustedClock.bootId(),
+            )
             timerStore.saveMutationState(nextLocal, emptyLegacyQueues(), emptyMap())
+            trustedClock.install(clockSample)
             activeSyncAttempt = null
             syncing = false
             retrying = false
@@ -4747,12 +4775,14 @@ class TimerRepository(
         installCoreProjection(projected, commands = emptyList())
         val liveIds = eventProjection.tasks.mapTo(mutableSetOf()) { it.id }
         taskCompletions.installEventLogCompletions(eventProjection.taskCompletions, liveIds)
+        completionSyncError = false
         taskPlans.installEventLogPlans(
             eventProjection.taskPlans,
             currentLocalDay(),
             eventProjection.tasks,
             taskCompletions.journal.completed,
         )
+        planSyncError = false
         publish()
         scheduleAlarm()
     }

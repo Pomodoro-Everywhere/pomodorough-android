@@ -29,6 +29,8 @@ internal data class EventLogReduceProjection(
 internal data class EventLogSyncAttempt(
     val identity: SyncAttemptIdentity,
     val request: SyncV2Request,
+    val sentPhysicalMs: Long = 0L,
+    val sentElapsedRealtimeMs: Long = 0L,
 )
 
 internal data class EventLogSyncOutcome(
