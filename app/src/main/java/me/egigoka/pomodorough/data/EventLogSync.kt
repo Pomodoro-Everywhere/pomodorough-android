@@ -208,8 +208,14 @@ class EventLogSyncEngine(
 
     fun vectorClock(): Map<String, Long> {
         val clock = snapshotVectorClock().toMutableMap()
-        for (ev in syncedEvents.values) clock[ev.deviceId] = maxOf(clock[ev.deviceId] ?: 0L, ev.originSeq)
-        for (ev in pendingEvents.values) clock[ev.deviceId] = maxOf(clock[ev.deviceId] ?: 0L, ev.originSeq)
+        val byDevice = HashMap<String, MutableSet<Long>>()
+        for (ev in syncedEvents.values) byDevice.getOrPut(ev.deviceId) { HashSet() }.add(ev.originSeq)
+        for (ev in pendingEvents.values) byDevice.getOrPut(ev.deviceId) { HashSet() }.add(ev.originSeq)
+        for ((dev, seqs) in byDevice) {
+            var head = clock[dev] ?: 0L
+            while (seqs.contains(head + 1L)) head += 1L
+            if (head > 0L) clock[dev] = head
+        }
         return clock
     }
 
@@ -236,7 +242,7 @@ class EventLogSyncEngine(
         val deltaEvents = all.values.filter { ev ->
             val floor = sendAfter[ev.deviceId]
             floor != null && ev.originSeq > floor
-        }
+        }.sortedWith(compareBy<SyncV2Event> { it.deviceId }.thenBy { it.originSeq }.thenBy { it.id })
         return IrohEventLogDelta(
             roomId = roomId,
             deviceId = deviceId,
