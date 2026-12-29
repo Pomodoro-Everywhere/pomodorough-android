@@ -24,6 +24,8 @@ import okhttp3.sse.EventSourceListener
 internal sealed interface RevisionStreamEvent {
     data class RevisionObserved(val revision: Long?) : RevisionStreamEvent
 
+    data class EventLogHeadObserved(val logEpoch: Long, val headSeq: Long) : RevisionStreamEvent
+
     data object Unauthorized : RevisionStreamEvent
 
     data class AuthenticationExpired(val accountGeneration: Long) : RevisionStreamEvent
@@ -157,6 +159,10 @@ internal class RevisionStreamLifecycle(
 
     private fun listener() = object : EventSourceListener() {
         override fun onEvent(source: EventSource, id: String?, type: String?, data: String) {
+            if (type == "head" || (type == null && data.contains("\"logEpoch\""))) {
+                parseEventLogHead(data)?.let(emit)
+                return
+            }
             emit(RevisionStreamEvent.RevisionObserved(parseRevision(data)))
         }
 
@@ -168,6 +174,14 @@ internal class RevisionStreamLifecycle(
             handleEnd(source, response?.code)
         }
     }
+
+    private fun parseEventLogHead(data: String): RevisionStreamEvent.EventLogHeadObserved? = runCatching {
+        val obj = json.parseToJsonElement(data).jsonObject
+        val epoch = obj["logEpoch"]?.jsonPrimitive?.takeIf { !it.isString }?.content?.toLongOrNull() ?: return null
+        val seq = obj["headSeq"]?.jsonPrimitive?.takeIf { !it.isString }?.content?.toLongOrNull() ?: return null
+        if (epoch < 1L || seq < 0L) return null
+        RevisionStreamEvent.EventLogHeadObserved(epoch, seq)
+    }.getOrNull()
 
     private fun parseRevision(data: String): Long? = data.toLongOrNull() ?: runCatching {
         json.parseToJsonElement(data).jsonObject["revision"]?.jsonPrimitive?.content?.toLong()

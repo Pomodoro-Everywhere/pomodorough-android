@@ -1,0 +1,335 @@
+package me.egigoka.pomodorough.data
+
+import java.util.UUID
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import me.egigoka.pomodorough.data.local.LocalStateEntity
+
+@Serializable
+internal data class EventLogReduceProjection(
+    val canonicalTimer: CanonicalTimer? = null,
+    val history: List<HistoryItem> = emptyList(),
+    val tasks: List<FocusTask> = emptyList(),
+    val taskCompletions: List<TaskCompletion> = emptyList(),
+    val taskPlans: List<TaskPlanRecord> = emptyList(),
+    val durationsMs: Map<String, Long> = emptyMap(),
+    val autoStartBreaks: Boolean = false,
+    val selectedTaskId: String? = null,
+)
+
+internal data class EventLogSyncAttempt(
+    val identity: SyncAttemptIdentity,
+    val request: SyncV2Request,
+)
+
+internal data class EventLogSyncOutcome(
+    val hasMore: Boolean,
+    val pendingCount: Int,
+    val activated: Boolean,
+    val logEpoch: Long,
+    val lastSeq: Long,
+    val rejected: List<SyncV2Ack>,
+    val projection: EventLogReduceProjection,
+) {
+    val more: Boolean get() = hasMore || pendingCount > 0
+}
+
+internal object EventLogRuntime {
+    private val wireJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        explicitNulls = false
+    }
+
+    fun parseState(local: LocalStateEntity): PersistedEventLogState? =
+        local.eventLogStateJson?.let { wireJson.decodeFromString<PersistedEventLogState>(it) }
+
+    fun encodeState(state: PersistedEventLogState): String = wireJson.encodeToString(state)
+
+    fun beginAdoption(
+        local: LocalStateEntity,
+        queuesEmpty: Boolean,
+        hasPendingBoardEdits: Boolean,
+    ): LocalStateEntity {
+        val existing = parseState(local)
+        if (existing?.active == true) return local
+        if (!queuesEmpty || hasPendingBoardEdits) {
+            throw SyncProtocolException("Drain pending changes before cutover.")
+        }
+        val initial = PersistedEventLogState(
+            ownerId = local.ownerUserId,
+            active = false,
+            cutoverRevision = local.revision,
+            deviceId = local.deviceId,
+        )
+        return local.copy(eventLogStateJson = encodeState(initial))
+    }
+
+    fun buildSyncRequest(
+        persisted: PersistedEventLogState,
+        coreCall: CoreJsonCaller,
+    ): SyncV2Request {
+        val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall, wireJson)
+        val cutover = if (persisted.active) null else {
+            persisted.cutoverRevision ?: throw SyncProtocolException("Missing cutover revision.")
+        }
+        return engine.buildSyncRequest(cutoverRevision = cutover)
+    }
+
+    fun validatePage(response: SyncV2Response, request: SyncV2Request) {
+        if (response.logEpoch < 1L || response.baseSeq < 0L ||
+            response.headSeq < response.baseSeq || response.serverTimeMs < 1L ||
+            response.reset != (response.logEpoch != request.expectedLogEpoch)
+        ) {
+            throw SyncProtocolException("Invalid event log page envelope.")
+        }
+        if (response.reset && response.originHead < 0L) {
+            throw SyncProtocolException("Invalid event log originHead.")
+        }
+        val hasSnap = response.snapshot != null
+        if (!response.reset && (response.baseSeq < request.afterSeq ||
+                (response.baseSeq > request.afterSeq && !hasSnap))
+        ) {
+            throw SyncProtocolException("Invalid event log page cursor.")
+        }
+        validateEventsAndAcks(response, request, hasSnap)
+    }
+
+    fun applySyncResponse(
+        persisted: PersistedEventLogState,
+        response: SyncV2Response,
+        request: SyncV2Request,
+        coreCall: CoreJsonCaller,
+    ): Pair<PersistedEventLogState, EventLogSyncOutcome> {
+        validatePage(response, request)
+        val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall, wireJson)
+        val apply = engine.applySyncResponse(response)
+        val rawProjection = engine.reduce(response.serverTimeMs)
+        val projection = decodeProjection(rawProjection)
+        val nowActive = persisted.active || !apply.hasMore
+        val nextPersisted = engine.toPersisted(
+            ownerId = persisted.ownerId,
+            active = nowActive,
+            cutoverRevision = persisted.cutoverRevision,
+        )
+        return nextPersisted to EventLogSyncOutcome(
+            hasMore = apply.hasMore,
+            pendingCount = engine.pendingEventCount(),
+            activated = !persisted.active && nowActive,
+            logEpoch = engine.logEpoch,
+            lastSeq = engine.lastSeq,
+            rejected = apply.rejected,
+            projection = projection,
+        )
+    }
+
+    fun recordActions(
+        persisted: PersistedEventLogState,
+        actions: List<Pair<String?, JsonObject>>,
+        wallNowMs: Long,
+        coreCall: CoreJsonCaller,
+    ): Pair<PersistedEventLogState, EventLogReduceProjection> {
+        if (!persisted.active) {
+            throw SyncProtocolException("Event log cutover incomplete.")
+        }
+        val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall, wireJson)
+        val recorded = actions.map { (eventId, action) ->
+            engine.recordLocalAction(action, wallNowMs, eventId ?: UUID.randomUUID().toString())
+        }
+        val nowMs = recorded.lastOrNull()?.atMs ?: maxOf(wallNowMs, 1L)
+        val rawProjection = engine.reduce(nowMs)
+        val outcomes = rawProjection["outcomes"]?.jsonObject ?: JsonObject(emptyMap())
+        for (ev in recorded) {
+            val outcome = outcomes[ev.id]?.jsonObject
+            if (outcome?.get("status")?.jsonPrimitive?.content != "applied") {
+                val reason = outcome?.get("reason")?.jsonPrimitive?.content ?: "Event was not applied."
+                throw SyncProtocolException(reason)
+            }
+        }
+        val projection = decodeProjection(rawProjection)
+        val nextPersisted = engine.toPersisted(persisted.ownerId, active = true, cutoverRevision = null)
+        return nextPersisted to projection
+    }
+
+    fun applyProjectionToLocal(
+        local: LocalStateEntity,
+        persisted: PersistedEventLogState,
+        projection: EventLogReduceProjection,
+        currentSettings: TimerSettings,
+        json: Json,
+    ): Pair<LocalStateEntity, TimerSettings> {
+        val durations = normalizeDurations(projection.durationsMs, currentSettings.effectiveDurationsMs())
+        val nextSettings = currentSettings.withDurations(durations).copy(
+            autoStartBreaks = projection.autoStartBreaks,
+        )
+        val nextHlcWallMs = maxOf(local.hlcWallMs, persisted.maxAtMs)
+        val nextLocal = local.copy(
+            revision = 0L,
+            canonicalTimerJson = projection.canonicalTimer?.let { json.encodeToString(it) },
+            historyJson = json.encodeToString(projection.history),
+            tasksJson = json.encodeToString(projection.tasks),
+            knownTasksJson = json.encodeToString(projection.tasks),
+            selectedTaskId = projection.selectedTaskId,
+            canonicalAutoStartBreaks = projection.autoStartBreaks,
+            settingsJson = json.encodeToString(nextSettings),
+            safeBaseDurationsJson = json.encodeToString(durations),
+            safeBaseSelectedTaskId = projection.selectedTaskId,
+            hlcWallMs = nextHlcWallMs,
+            hlcCounter = if (nextHlcWallMs > local.hlcWallMs) 0L else local.hlcCounter,
+            eventLogStateJson = encodeState(persisted),
+        )
+        return nextLocal to nextSettings
+    }
+
+    fun commandActions(
+        commands: List<TimerCommand>,
+        dependencies: Map<String, String>,
+    ): List<Pair<String?, JsonObject>> {
+        val finishTimerByCmd = commands.filter { it.type == CommandType.Finish }
+            .associate { it.id to it.timerId }
+        return commands.map { cmd ->
+            val afterTimerId = dependencies[cmd.id]?.let { finishTimerByCmd[it] }
+            cmd.id to commandToAction(cmd, afterTimerId)
+        }
+    }
+
+    fun taskOperationAction(op: TaskOperation, coreCall: CoreJsonCaller): Pair<String?, JsonObject> {
+        val action = when (op.type) {
+            "upsert" -> buildJsonObject {
+                put("type", "task.upsert")
+                put("taskId", op.taskId)
+                put("title", op.title ?: throw SyncProtocolException("Missing task title."))
+            }
+            "delete" -> buildJsonObject {
+                put("type", "task.delete")
+                put("taskId", op.taskId)
+            }
+            "rename" -> {
+                val title = op.title ?: throw SyncProtocolException("Missing rename title.")
+                val identity = wireJson.parseToJsonElement(
+                    coreCall("task.identity.v1", buildJsonObject { put("title", title) }.toString()),
+                ).jsonObject
+                val newTaskId = identity["id"]?.jsonPrimitive?.content
+                    ?: throw SyncProtocolException("Missing renamed task id.")
+                buildJsonObject {
+                    put("type", "task.rename")
+                    put("taskId", op.taskId)
+                    put("newTaskId", newTaskId)
+                    put("title", title)
+                }
+            }
+            else -> throw SyncProtocolException("Unsupported task operation type: ${op.type}")
+        }
+        return op.id to action
+    }
+
+    fun durationAction(op: DurationOperation): Pair<String?, JsonObject> = op.id to buildJsonObject {
+        put("type", "pref.duration")
+        put("phase", op.phase)
+        put("durationMs", op.durationMs)
+    }
+
+    fun autoStartAction(op: AutoStartOperation): Pair<String?, JsonObject> = op.id to buildJsonObject {
+        put("type", "pref.autoStart")
+        put("enabled", op.enabled)
+    }
+
+    fun selectedTaskAction(op: SelectedTaskOperation): Pair<String?, JsonObject> = op.id to buildJsonObject {
+        put("type", "pref.selectedTask")
+        put("taskId", op.taskId?.let(::JsonPrimitive) ?: JsonNull)
+    }
+
+    fun taskCompletionAction(taskId: String, done: Boolean): Pair<String?, JsonObject> = null to buildJsonObject {
+        put("type", "task.complete")
+        put("taskId", taskId)
+        put("done", done)
+    }
+
+    fun taskPlanActions(edits: List<TaskPlanRecord>): List<Pair<String?, JsonObject>> = edits.map { edit ->
+        edit.editId to buildJsonObject {
+            put("type", "task.plan")
+            put("taskId", edit.taskId)
+            put("day", edit.day?.let(::JsonPrimitive) ?: JsonNull)
+            put("rank", edit.rank)
+            put("estimate", edit.estimate?.let(::JsonPrimitive) ?: JsonNull)
+        }
+    }
+
+    private fun commandToAction(cmd: TimerCommand, afterTimerId: String?): JsonObject = when (cmd.type) {
+        CommandType.Start -> buildJsonObject {
+            put("type", "timer.start")
+            put("timerId", cmd.timerId)
+            put("phase", cmd.phase)
+            put("plannedDurationMs", cmd.plannedDurationMs)
+            cmd.taskId?.let { put("taskId", it) }
+            if (cmd.openEnded == true) put("openEnded", true)
+            afterTimerId?.let { put("afterTimerId", it) }
+        }
+        CommandType.Pause, CommandType.Resume, CommandType.Cancel -> buildJsonObject {
+            put("type", "timer.${cmd.type}")
+            put("timerId", cmd.timerId)
+            put("observedElapsedMs", cmd.observedElapsedMs)
+        }
+        CommandType.Finish, CommandType.Clear -> buildJsonObject {
+            put("type", "timer.${cmd.type}")
+            put("timerId", cmd.timerId)
+        }
+        CommandType.Retarget -> buildJsonObject {
+            put("type", "timer.retarget")
+            put("timerId", cmd.timerId)
+            put("taskId", cmd.taskId?.let(::JsonPrimitive) ?: JsonNull)
+        }
+        else -> throw SyncProtocolException("Unsupported timer command type: ${cmd.type}")
+    }
+
+    private fun validateEventsAndAcks(
+        response: SyncV2Response,
+        request: SyncV2Request,
+        hasSnap: Boolean,
+    ) {
+        var cursor = response.baseSeq
+        for (ev in response.events) {
+            val seq = ev.seq ?: throw SyncProtocolException("Missing event seq.")
+            if (seq < 1L || seq > response.headSeq ||
+                (seq <= cursor && !(hasSnap && seq <= response.baseSeq))
+            ) {
+                throw SyncProtocolException("Out-of-order event seq $seq.")
+            }
+            if (seq > cursor) cursor = seq
+        }
+        val madeProgress = cursor > response.baseSeq ||
+            (hasSnap && (response.reset || response.baseSeq > request.afterSeq))
+        if (response.hasMore != (cursor < response.headSeq) ||
+            (response.hasMore && !madeProgress)
+        ) {
+            throw SyncProtocolException("Inconsistent hasMore flag.")
+        }
+        val expectedIds = request.push.mapTo(mutableSetOf()) { it.id }
+        for (ack in response.acks) {
+            if (ack.status !in setOf("accepted", "duplicate", "rejected") || !expectedIds.remove(ack.id)) {
+                throw SyncProtocolException("Unexpected event log ack ${ack.id}.")
+            }
+        }
+        if (expectedIds.isNotEmpty()) {
+            throw SyncProtocolException("Missing event log acks: $expectedIds")
+        }
+    }
+
+    private fun decodeProjection(raw: JsonObject): EventLogReduceProjection =
+        wireJson.decodeFromJsonElement(EventLogReduceProjection.serializer(), raw)
+
+    private fun normalizeDurations(raw: Map<String, Long>, fallback: DurationsMs): DurationsMs =
+        DurationsMs(
+            focus = raw[TimerPhase.Focus]?.takeIf { it > 0L } ?: fallback.focus,
+            shortBreak = raw[TimerPhase.ShortBreak]?.takeIf { it > 0L } ?: fallback.shortBreak,
+            longBreak = raw[TimerPhase.LongBreak]?.takeIf { it > 0L } ?: fallback.longBreak,
+        )
+}

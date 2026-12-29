@@ -74,6 +74,13 @@ interface TaskPlanDao {
     }
 
     @Transaction
+    suspend fun replaceEventLogPlans(scope: String, plans: List<TaskPlanEntity>) {
+        deleteTaskPlans(scope)
+        if (plans.isNotEmpty()) upsertTaskPlans(plans)
+        deletePendingTaskPlans(scope)
+    }
+
+    @Transaction
     suspend fun adoptDevicePlanScope(fromScope: String, toScope: String) {
         val plans = taskPlans(fromScope).map { it.copy(scope = toScope) }
         val pending = pendingTaskPlans(fromScope).map { it.copy(scope = toScope) }

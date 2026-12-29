@@ -40,6 +40,7 @@ data class SyncV2Request(
     val expectedLogEpoch: Long = 1,
     val limit: Int = 500,
     val push: List<SyncV2Event> = emptyList(),
+    val cutoverRevision: Long? = null,
 )
 
 @Serializable
@@ -83,10 +84,29 @@ data class EventLogCompactionPolicy(
     val activeWindowMs: Long = 30L * 24L * 60L * 60L * 1000L,
 )
 
+@Serializable
 data class PeerCursorRecord(
     val vectorClock: Map<String, Long>,
     val lastSeenAtMs: Long,
 )
+
+@Serializable
+data class PersistedEventLogState(
+    val ownerId: String? = null,
+    val active: Boolean = false,
+    val cutoverRevision: Long? = null,
+    val deviceId: String,
+    val logEpoch: Long = 1L,
+    val lastSeq: Long = 0L,
+    val nextOriginSeq: Long = 1L,
+    val maxAtMs: Long = 0L,
+    val snapshot: JsonObject? = null,
+    val syncedEvents: Map<String, SyncV2Event> = emptyMap(),
+    val pendingEvents: Map<String, SyncV2Event> = emptyMap(),
+    val peerCursors: Map<String, PeerCursorRecord> = emptyMap(),
+) {
+    val pendingEventCount: Int get() = pendingEvents.size
+}
 
 data class SyncV2ApplyOutcome(
     val rejected: List<SyncV2Ack>,
@@ -139,13 +159,54 @@ class EventLogSyncEngine(
         return event
     }
 
-    fun buildSyncRequest(limit: Int = 500): SyncV2Request = SyncV2Request(
+    fun buildSyncRequest(limit: Int = 500, cutoverRevision: Long? = null): SyncV2Request = SyncV2Request(
         deviceId = deviceId,
         afterSeq = lastSeq,
         expectedLogEpoch = logEpoch,
         limit = limit,
         push = pendingEvents.values.sortedBy { it.originSeq }.take(500),
+        cutoverRevision = cutoverRevision,
     )
+
+    fun toPersisted(
+        ownerId: String?,
+        active: Boolean,
+        cutoverRevision: Long?,
+    ): PersistedEventLogState = PersistedEventLogState(
+        ownerId = ownerId,
+        active = active,
+        cutoverRevision = if (active) null else cutoverRevision,
+        deviceId = deviceId,
+        logEpoch = logEpoch,
+        lastSeq = lastSeq,
+        nextOriginSeq = nextOriginSeq,
+        maxAtMs = maxAtMs,
+        snapshot = snapshot,
+        syncedEvents = syncedEvents.toMap(),
+        pendingEvents = pendingEvents.toMap(),
+        peerCursors = peerCursors.toMap(),
+    )
+
+    companion object {
+        fun fromPersisted(
+            persisted: PersistedEventLogState,
+            coreCall: CoreJsonCaller,
+            json: Json = Json {
+                ignoreUnknownKeys = true
+                encodeDefaults = true
+                explicitNulls = false
+            },
+        ): EventLogSyncEngine = EventLogSyncEngine(persisted.deviceId, coreCall, json).apply {
+            logEpoch = persisted.logEpoch
+            lastSeq = persisted.lastSeq
+            nextOriginSeq = persisted.nextOriginSeq
+            maxAtMs = persisted.maxAtMs
+            snapshot = persisted.snapshot
+            syncedEvents.putAll(persisted.syncedEvents)
+            pendingEvents.putAll(persisted.pendingEvents)
+            peerCursors.putAll(persisted.peerCursors)
+        }
+    }
 
     fun applySyncResponse(response: SyncV2Response): SyncV2ApplyOutcome {
         val rejected = mutableListOf<SyncV2Ack>()

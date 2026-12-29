@@ -32,6 +32,10 @@ internal data class CentralizedSyncRuntimeSnapshot(
     val localRevision: Long,
     // The retained queue still waits for its Core decision, so it cannot sync yet.
     val legacyAdoptionPending: Boolean = false,
+    val eventLogPresent: Boolean = false,
+    val eventLogActive: Boolean = false,
+    val eventLogEpoch: Long = 1L,
+    val eventLogLastSeq: Long = 0L,
 )
 
 internal enum class SyncPauseReason { WorkspaceTransition, Unavailable, NoPending }
@@ -45,6 +49,13 @@ internal sealed interface CentralizedSyncRuntimeEvent {
     data class SyncResponseReady(
         val attempt: SyncAttempt,
         val response: SyncResponse,
+        val receivedPhysicalMs: Long,
+        val receivedElapsedRealtimeMs: Long,
+    ) : CentralizedSyncRuntimeEvent
+
+    data class EventLogSyncResponseReady(
+        val attempt: EventLogSyncAttempt,
+        val response: SyncV2Response,
         val receivedPhysicalMs: Long,
         val receivedElapsedRealtimeMs: Long,
     ) : CentralizedSyncRuntimeEvent
@@ -80,6 +91,10 @@ internal interface CentralizedSyncRuntimeHost {
 
     suspend fun prepareSyncAttempt(identity: SyncAttemptIdentity): SyncAttempt?
 
+    suspend fun prepareEventLogSyncAttempt(identity: SyncAttemptIdentity): EventLogSyncAttempt? = null
+
+    suspend fun adoptEventLog(identity: SyncAttemptIdentity): Boolean = false
+
     suspend fun accept(event: CentralizedSyncRuntimeEvent) {
         throw UnsupportedOperationException("Centralized sync runtime events require a host")
     }
@@ -104,6 +119,8 @@ internal class CentralizedSyncRuntime(
     openRevisionStream: suspend (EventSourceListener) -> EventSource,
     revisionReconnectDelayMs: Long = 5_000,
     private val newAttemptId: () -> String = { UUID.randomUUID().toString() },
+    private val executeSyncV2: (suspend (SyncV2Request) -> SyncV2Response)? = null,
+    private val openEventLogStream: (suspend (EventSourceListener) -> EventSource)? = null,
 ) {
     private val runtimeJob: Job = SupervisorJob()
     private val scope = CoroutineScope(runtimeJob + dispatcher)
@@ -116,7 +133,13 @@ internal class CentralizedSyncRuntime(
         reconnectDelayMs = revisionReconnectDelayMs,
         initialOnline = initialOnline,
         admission = host::revisionStreamAdmission,
-        open = openRevisionStream,
+        open = { listener ->
+            if (host.snapshot().eventLogActive && openEventLogStream != null) {
+                openEventLogStream.invoke(listener)
+            } else {
+                openRevisionStream(listener)
+            }
+        },
         emit = ::acceptRevisionEvent,
         expireAuthentication = { accountGeneration ->
             host.accept(CentralizedSyncRuntimeEvent.RevisionAuthenticationExpired(accountGeneration))
@@ -281,8 +304,22 @@ internal class CentralizedSyncRuntime(
     }
 
     private suspend fun syncOnce(identity: SyncAttemptIdentity) {
+        if (host.snapshot().eventLogPresent) {
+            syncOnceV2(identity)
+            return
+        }
         val attempt = host.prepareSyncAttempt(identity) ?: return
-        val response = executeSync(attempt.request)
+        val response = try {
+            executeSync(attempt.request)
+        } catch (error: ApiException) {
+            if (error.statusCode == 409 && error.message == "sync v2 required" &&
+                executeSyncV2 != null && host.adoptEventLog(identity)
+            ) {
+                syncOnceV2(identity)
+                return
+            }
+            throw error
+        }
         host.accept(
             CentralizedSyncRuntimeEvent.SyncResponseReady(
                 attempt = attempt,
@@ -293,10 +330,33 @@ internal class CentralizedSyncRuntime(
         )
     }
 
+    private suspend fun syncOnceV2(identity: SyncAttemptIdentity) {
+        val exec = executeSyncV2 ?: throw SyncProtocolException("Sync v2 executor is unavailable")
+        while (syncContextActive()) {
+            val attempt = host.prepareEventLogSyncAttempt(identity) ?: return
+            val response = exec(attempt.request)
+            host.accept(
+                CentralizedSyncRuntimeEvent.EventLogSyncResponseReady(
+                    attempt = attempt,
+                    response = response,
+                    receivedPhysicalMs = currentTimeMillis(),
+                    receivedElapsedRealtimeMs = elapsedRealtimeMillis(),
+                ),
+            )
+            if (!response.hasMore) return
+        }
+    }
+
     private fun acceptRevisionEvent(event: RevisionStreamEvent) {
         when (event) {
             is RevisionStreamEvent.RevisionObserved -> {
                 if (event.revision == null || event.revision > host.snapshot().localRevision) {
+                    requestSync(force = true)
+                }
+            }
+            is RevisionStreamEvent.EventLogHeadObserved -> {
+                val state = host.snapshot()
+                if (event.logEpoch != state.eventLogEpoch || event.headSeq > state.eventLogLastSeq) {
                     requestSync(force = true)
                 }
             }

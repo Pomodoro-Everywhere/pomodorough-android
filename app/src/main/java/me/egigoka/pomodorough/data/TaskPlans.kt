@@ -267,6 +267,31 @@ internal class TaskPlanStore(
         return result.edits.isNotEmpty()
     }
 
+    fun planEdits(
+        today: String,
+        tasks: List<FocusTask>,
+        completedTaskIds: Set<String>,
+        action: DayPlanAction,
+        nowMs: Long,
+    ): List<TaskPlanRecord> {
+        if (scope.isEmpty()) return emptyList()
+        val change = DayPlanChange(UUID.randomUUID().toString(), nowMs, action)
+        return core.planDay(today, tasks, completedTaskIds, plans, change).edits
+    }
+
+    suspend fun installEventLogPlans(
+        nextPlans: List<TaskPlanRecord>,
+        today: String,
+        tasks: List<FocusTask>,
+        completedTaskIds: Set<String>,
+    ) {
+        if (scope.isEmpty()) return
+        dao.replaceEventLogPlans(scope, nextPlans.map { TaskPlanEntity.from(scope, it) })
+        plans = nextPlans
+        pending = emptyMap()
+        refreshLists(today, tasks, completedTaskIds)
+    }
+
     fun refreshLists(today: String, tasks: List<FocusTask>, completedTaskIds: Set<String>) {
         val result = core.planDay(today, tasks, completedTaskIds, plans, change = null)
         todayList = result.today

@@ -25,7 +25,7 @@ import androidx.room.RoomDatabase
         PendingTaskPlanEntity::class,
         TaskPlanMetaEntity::class,
     ],
-    version = 21,
+    version = 22,
     exportSchema = true,
 )
 abstract class PomodoroughDatabase : RoomDatabase() {
@@ -60,6 +60,7 @@ abstract class PomodoroughDatabase : RoomDatabase() {
         val Migration18To19 = TimerMigrations.Migration18To19
         val Migration19To20 = TimerMigrations.Migration19To20
         val Migration20To21 = TimerMigrations.Migration20To21
+        val Migration21To22 = TimerMigrations.Migration21To22
 
         val AllMigrations = arrayOf(
             Migration1To2,
@@ -82,6 +83,7 @@ abstract class PomodoroughDatabase : RoomDatabase() {
             Migration18To19,
             Migration19To20,
             Migration20To21,
+            Migration21To22,
         )
     }
 }
