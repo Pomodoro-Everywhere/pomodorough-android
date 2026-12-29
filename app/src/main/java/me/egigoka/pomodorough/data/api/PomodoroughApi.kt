@@ -279,6 +279,7 @@ class PomodoroughApi private constructor(
         val v2Base = when {
             trimmed.endsWith("/api/v1") -> trimmed.removeSuffix("/v1") + "/v2"
             trimmed.endsWith("/v1") -> trimmed.removeSuffix("/v1") + "/v2"
+            trimmed.endsWith("/api") -> "$trimmed/v2"
             else -> "$trimmed/api/v2"
         }
         return Request.Builder()

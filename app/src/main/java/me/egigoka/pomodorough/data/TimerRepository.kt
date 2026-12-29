@@ -4505,8 +4505,18 @@ class TimerRepository(
         coreDispatch(operation, input).toString()
     }
 
-    private fun currentEventLogState(): PersistedEventLogState? =
-        if (::local.isInitialized) EventLogRuntime.parseState(local) else null
+    @Volatile private var cachedEventLogJson: String? = null
+    @Volatile private var cachedEventLogState: PersistedEventLogState? = null
+
+    private fun currentEventLogState(): PersistedEventLogState? {
+        if (!::local.isInitialized || replicationMode() != ReplicationMode.CENTRALIZED) return null
+        val raw = local.eventLogStateJson ?: return null
+        if (raw == cachedEventLogJson) return cachedEventLogState
+        val parsed = EventLogRuntime.parseState(local)
+        cachedEventLogJson = raw
+        cachedEventLogState = parsed
+        return parsed
+    }
 
     private suspend fun adoptEventLog(identity: SyncAttemptIdentity): Boolean {
         if (!currentSyncAttempt(identity)) return false
