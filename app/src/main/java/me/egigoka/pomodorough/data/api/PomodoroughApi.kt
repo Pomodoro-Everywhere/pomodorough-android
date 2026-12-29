@@ -160,8 +160,9 @@ class PomodoroughApi private constructor(
     }
 
     override suspend fun syncV2(accessToken: String, request: SyncV2Request): SyncV2Response {
+        val v2Json = Json(from = json) { encodeDefaults = true }
         val call = v2RequestBuilder("sync", accessToken)
-            .post(json.encodeToString(request).toRequestBody(jsonMediaType))
+            .post(v2Json.encodeToString(request).toRequestBody(jsonMediaType))
             .build()
         return executeJson(call)
     }

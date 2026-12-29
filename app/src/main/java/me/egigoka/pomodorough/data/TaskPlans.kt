@@ -286,8 +286,9 @@ internal class TaskPlanStore(
         completedTaskIds: Set<String>,
     ) {
         if (scope.isEmpty()) return
-        dao.replaceEventLogPlans(scope, nextPlans.map { TaskPlanEntity.from(scope, it) })
-        plans = nextPlans
+        val normalized = nextPlans.map(EventLogRuntime::normalizePlanEditId)
+        dao.replaceEventLogPlans(scope, normalized.map { TaskPlanEntity.from(scope, it) })
+        plans = normalized
         pending = emptyMap()
         refreshLists(today, tasks, completedTaskIds)
     }

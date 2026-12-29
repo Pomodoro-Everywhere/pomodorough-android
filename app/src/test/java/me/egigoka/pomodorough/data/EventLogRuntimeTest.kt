@@ -255,6 +255,21 @@ class EventLogRuntimeTest {
         assertEquals(1_800_000L, nextSettings.durationMsFor(TimerPhase.Focus))
         assertTrue(nextSettings.autoStartBreaks)
         assertTrue(nextLocal.hlcWallMs >= updated.maxAtMs)
+
+        // Non-UUIDv4 legacy backfilled plan editId normalizes to canonical UUIDv4 accepted by task.planDay.v1.
+        val legacyPlan = TaskPlanRecord(
+            taskId = renamedId,
+            day = "2026-12-29",
+            rank = 1000L,
+            estimate = 2,
+            editId = "legacy:plan:$renamedId:old-edit",
+            updatedAtMs = 1_750_000_005_000L,
+        )
+        val normalized = EventLogRuntime.normalizePlanEditId(legacyPlan)
+        val parsedUuid = UUID.fromString(normalized.editId)
+        assertEquals(4, parsedUuid.version())
+        assertEquals(2, parsedUuid.variant())
+        assertEquals(normalized.editId, EventLogRuntime.normalizePlanEditId(legacyPlan).editId)
     }
 
     @Test

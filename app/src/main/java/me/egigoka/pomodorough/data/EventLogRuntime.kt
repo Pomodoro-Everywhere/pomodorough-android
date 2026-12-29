@@ -1,5 +1,6 @@
 package me.egigoka.pomodorough.data
 
+import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -95,6 +96,9 @@ internal object EventLogRuntime {
             throw SyncProtocolException("Invalid event log originHead.")
         }
         val hasSnap = response.snapshot != null
+        if (response.reset && response.baseSeq > 0L && !hasSnap) {
+            throw SyncProtocolException("Missing reset snapshot.")
+        }
         if (!response.reset && (response.baseSeq < request.afterSeq ||
                 (response.baseSeq > request.afterSeq && !hasSnap))
         ) {
@@ -323,8 +327,27 @@ internal object EventLogRuntime {
         }
     }
 
-    private fun decodeProjection(raw: JsonObject): EventLogReduceProjection =
-        wireJson.decodeFromJsonElement(EventLogReduceProjection.serializer(), raw)
+    private fun decodeProjection(raw: JsonObject): EventLogReduceProjection {
+        val decoded = wireJson.decodeFromJsonElement(EventLogReduceProjection.serializer(), raw)
+        return decoded.copy(taskPlans = decoded.taskPlans.map(::normalizePlanEditId))
+    }
+
+    fun normalizePlanEditId(record: TaskPlanRecord): TaskPlanRecord {
+        if (isCanonicalUuidV4(record.editId)) return record
+        val digest = MessageDigest.getInstance("SHA-256").digest(record.editId.toByteArray(Charsets.UTF_8))
+        val bytes = digest.copyOf(16)
+        bytes[6] = ((bytes[6].toInt() and 0x0F) or 0x40).toByte()
+        bytes[8] = ((bytes[8].toInt() and 0x3F) or 0x80).toByte()
+        var msb = 0L
+        var lsb = 0L
+        for (i in 0 until 8) msb = (msb shl 8) or (bytes[i].toLong() and 0xFFL)
+        for (i in 8 until 16) lsb = (lsb shl 8) or (bytes[i].toLong() and 0xFFL)
+        return record.copy(editId = UUID(msb, lsb).toString())
+    }
+
+    private fun isCanonicalUuidV4(value: String): Boolean = UUID_V4_REGEX.matches(value)
+
+    private val UUID_V4_REGEX = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 
     private fun normalizeDurations(raw: Map<String, Long>, fallback: DurationsMs): DurationsMs =
         DurationsMs(
