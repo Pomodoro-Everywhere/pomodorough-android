@@ -110,17 +110,29 @@ class QuietCompletionSyncTest {
     }
 
     @Test
-    fun unreadablePlansKeepTheNoticeWhenARequestFails() = runBlocking {
+    fun unreadablePlansKeepTheNoticeUntilTheyOpenAgain() = runBlocking {
         repository.shutdownForTest()
-        database.openHelper.writableDatabase.execSQL("DROP TABLE pending_task_plans")
-        service.planFailures.set(0)
-        service.completionFailures.set(0)
+        val file = database.openHelper.writableDatabase
+        val createTable = file.query("SELECT sql FROM sqlite_master WHERE name = 'pending_task_plans'")
+            .use { it.moveToFirst(); it.getString(0) }
+        file.execSQL("DROP TABLE pending_task_plans")
+        service.acceptsPlans = true
 
         repository = openRepository()
         assertTrue(repository.state.value.planSyncError)
-        awaitFailedRequests()
-
+        val before = service.completionFailures.get()
+        awaitSyncs { service.completionFailures.get() >= before + 2 }
         assertTrue(repository.state.value.planSyncError)
+
+        file.execSQL(createTable)
+        awaitSyncs { !repository.state.value.planSyncError }
+    }
+
+    private suspend fun awaitSyncs(done: () -> Boolean) = withTimeout(10_000) {
+        while (!done()) {
+            repository.refresh()
+            delay(50)
+        }
     }
 
     /** The second failure of each kind proves that the first one was published. */
@@ -147,6 +159,8 @@ class QuietCompletionSyncTest {
         val profile = User("account-1", "a1@example.test", "A", "")
         val completionFailures = AtomicInteger()
         val planFailures = AtomicInteger()
+
+        @Volatile var acceptsPlans = false
         private val tasks = ConcurrentHashMap<String, FocusTask>()
 
         @Volatile private var selectedTaskId: String? = null
@@ -198,6 +212,7 @@ class QuietCompletionSyncTest {
             incarnation: String,
             request: TaskPlanRequest,
         ): TaskPlanResponse {
+            if (acceptsPlans) return TaskPlanResponse(emptyList())
             planFailures.incrementAndGet()
             throw ApiException(503, "unavailable")
         }

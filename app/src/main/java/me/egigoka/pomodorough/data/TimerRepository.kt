@@ -210,7 +210,7 @@ class TimerRepository(
     private var completionSyncError = false
     private var completionSupported = false
     private var planSyncError = false
-    /** Saved plans that did not open can hold edits that [TaskPlanStore.pending] does not show. */
+    /** Saved plans that did not open can hold edits, so plans do not sync until they open. */
     private var savedPlansUnread = false
     private var planSupported = false
     @Volatile private var supportsOpenEnded: Boolean? = null
@@ -5182,6 +5182,11 @@ class TimerRepository(
         try {
             val sent = actionMutex.withLock {
                 if (!acceptsCompletions(generation)) return@withLock null
+                if (savedPlansUnread) {
+                    openTaskPlans()
+                    publish()
+                    if (savedPlansUnread) return@withLock null
+                }
                 taskPlans.bindIncarnation(incarnation)
                 taskPlans.uploadRequest(serverTaskIds)
             } ?: return
@@ -5212,8 +5217,7 @@ class TimerRepository(
             actionMutex.withLock {
                 if (!acceptsCompletions(generation)) return@withLock
                 planSupported = error !is ApiException || error.statusCode != 404
-                planSyncError = planSupported &&
-                    (savedPlansUnread || uploadablePendingTaskPlans().isNotEmpty())
+                planSyncError = planSupported && uploadablePendingTaskPlans().isNotEmpty()
                 publish()
             }
         }
