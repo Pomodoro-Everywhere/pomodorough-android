@@ -590,26 +590,42 @@ class TimerRepository(
 
     // R54-A07: a failed startup reload holds startup on the retry screen. Returns false after
     // that failure; the stored rows stay untouched for the next startup to read again.
-    private suspend fun reloadStartupWorkspace(mode: ReplicationMode): Boolean = actionMutex.withLock {
-        if (!workspaceReloadAdmitted(mode)) return@withLock true
-        val stored = try {
-            timerStore.loadWorkspace()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            // One bounded read report via CrashReporter (no persisted content or SQL).
-            CorruptStateReporter.report(CorruptStateCategory.StartupWorkspaceRead)
-            replicationStartupReadFailed = true
-            publish()
-            return@withLock false
+    private suspend fun reloadStartupWorkspace(mode: ReplicationMode): Boolean {
+        var savedBreak = false
+        val loaded = actionMutex.withLock {
+            if (!workspaceReloadAdmitted(mode)) return@withLock true
+            val stored = try {
+                timerStore.loadWorkspace()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // One bounded read report via CrashReporter (no persisted content or SQL).
+                CorruptStateReporter.report(CorruptStateCategory.StartupWorkspaceRead)
+                replicationStartupReadFailed = true
+                publish()
+                return@withLock false
+            }
+            val workspaceKey = workspaceReloadKey(mode)
+            val sameIrohRoom = mode == ReplicationMode.IROH && lastReloadedWorkspaceKey == workspaceKey
+            val previousTimer = pendingNaturalExpiryTimer ?: projection.timer
+            val previousCompletedIds = if (sameIrohRoom) {
+                lastReconciledCompletedIds
+            } else {
+                completedTimerIds(effectiveProjectedTimer(), projection.history)
+            }
+            installStoredWorkspace(stored)
+            lastReloadedWorkspaceKey = workspaceKey
+            openTaskPlans()
+            if (sameIrohRoom) {
+                savedBreak = reconcileReloadedIrohCompletionLocked(previousTimer, previousCompletedIds, null)
+            }
+            lastReconciledCompletedIds = completedTimerIds(effectiveProjectedTimer(), projection.history)
+            pendingNaturalExpiryTimer = null
+            restoreEventLogBoardProjectionLocked()
+            true
         }
-        installStoredWorkspace(stored)
-        lastReloadedWorkspaceKey = workspaceReloadKey(mode)
-        lastReconciledCompletedIds = completedTimerIds(effectiveProjectedTimer(), projection.history)
-        pendingNaturalExpiryTimer = null
-        openTaskPlans()
-        restoreEventLogBoardProjectionLocked()
-        true
+        if (savedBreak) afterLocalMutation()
+        return loaded
     }
 
     private suspend fun initializeCentralizedAccount() {
