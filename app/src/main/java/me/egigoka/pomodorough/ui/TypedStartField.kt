@@ -138,13 +138,15 @@ private fun handleTypedStartChange(
     setText: (String) -> Unit,
     submitText: (String) -> Unit,
 ) {
-    if (next.contains('\n') || next.contains('\r')) {
-        val cleaned = next.replace("\r", "").replace("\n", "")
-        setText(cleaned)
-        submitText(cleaned)
-    } else {
+    if (!next.contains('\n') && !next.contains('\r')) {
         setText(next)
+        return
     }
+    val withoutTrailing = next.trimEnd('\r', '\n')
+    val hasInternalBreak = withoutTrailing.contains('\n') || withoutTrailing.contains('\r')
+    val cleaned = withoutTrailing.replace(Regex("[\\r\\n]+"), " ")
+    setText(cleaned)
+    if (!hasInternalBreak) submitText(cleaned)
 }
 
 @Composable

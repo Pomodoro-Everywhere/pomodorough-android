@@ -167,7 +167,6 @@ internal fun TodayScreen(
     )
     BackHandler(enabled = typedStartExpanded) { typedStartExpanded = false }
     RevealSelectedTaskRow(ui.todayListState, selectedRowId)
-    CollapseTypedStartOnNewTimer(state.timer?.id) { typedStartExpanded = false }
     estimateTask?.let { task ->
         val current = state.todayPlan.firstOrNull { it.taskId == task.id }?.estimate
             ?: state.laterPlan.firstOrNull { it.taskId == task.id }?.estimate
@@ -205,15 +204,6 @@ private fun RevealSelectedTaskRow(listState: LazyListState, selectedRowId: Strin
             afterContentPadding = info.afterContentPadding,
         )
         if (delta != 0f) listState.animateScrollBy(delta)
-    }
-}
-
-@Composable
-private fun CollapseTypedStartOnNewTimer(timerId: String?, onCollapse: () -> Unit) {
-    var lastTimerId by remember { mutableStateOf(timerId) }
-    LaunchedEffect(timerId) {
-        if (timerId != null && timerId != lastTimerId) onCollapse()
-        lastTimerId = timerId
     }
 }
 

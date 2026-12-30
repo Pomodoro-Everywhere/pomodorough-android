@@ -95,15 +95,23 @@ internal class IrohPeerSynchronization(
     ) = coroutineScope {
         val pullFinished = AtomicBoolean(false)
         val serving = launch {
-            incomingRpc.serveAuthenticatedRequests(
-                connection = connection,
-                context = context,
-                owner = owner,
-                includeTaskPlans = includeTaskPlans,
-                idleTimeoutMs = if (drainAfterPull) IrohIncomingRpcHandler.DrainIdleTimeoutMs else
-                    IrohIncomingRpcHandler.DefaultServingTimeoutMs,
-                keepWaiting = { !pullFinished.get() },
-            )
+            try {
+                incomingRpc.serveAuthenticatedRequests(
+                    connection = connection,
+                    context = context,
+                    owner = owner,
+                    includeTaskPlans = includeTaskPlans,
+                    idleTimeoutMs = if (drainAfterPull) IrohIncomingRpcHandler.DrainIdleTimeoutMs else
+                        IrohIncomingRpcHandler.DefaultServingTimeoutMs,
+                    keepWaiting = { !pullFinished.get() },
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: IOException) {
+                // expected-silent: responder closed the connection during post-pull drain.
+            } catch (_: IllegalArgumentException) {
+                // expected-silent: responder sent a malformed reverse frame during drain.
+            }
         }
         try {
             pullUntilConverged(connection, context)
@@ -138,7 +146,7 @@ internal class IrohPeerSynchronization(
                 context = context,
                 owner = owner,
                 includeTaskPlans = includeTaskPlans,
-                idleTimeoutMs = IrohIncomingRpcHandler.DrainIdleTimeoutMs,
+                idleTimeoutMs = IrohIncomingRpcHandler.DefaultServingTimeoutMs,
                 keepWaiting = { !pullFinished.get() },
             )
             pulling.join()
@@ -502,6 +510,8 @@ internal class IrohPeerSynchronization(
         if (dependencies.upsertPeer == null) return
         try {
             pullPeers(connection, context)
+        } catch (_: TimeoutCancellationException) {
+            // expected-silent: peer gossip timeout is best-effort and must not fail record sync or join.
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -540,18 +550,19 @@ internal class IrohPeerSynchronization(
             val ticketId = runCatching { ticketIdentity.endpointId(peer.endpointTicket) }.getOrNull()
             if (ticketId != peer.endpointId) continue
             val existing = existingByEndpoint[peer.endpointId]
+            if (existing?.lastSeenAtMs != null) continue
             val merged = IrohPeerEntity(
                 roomId = roomId,
                 endpointId = peer.endpointId,
                 endpointTicket = peer.endpointTicket,
                 deviceId = peer.deviceId,
                 displayName = peer.displayName ?: existing?.displayName,
-                lastSeenAtMs = existing?.lastSeenAtMs,
+                lastSeenAtMs = null,
             )
-            // expected-silent: address-book cap (64 peers) stops gossip insertion without failing sync.
+            // expected-silent: address-book cap (64 peers) skips unknown peers without blocking updates to saved ones.
             runCatching { upsert(merged) }.onFailure { error ->
                 if (error is CancellationException) throw error
-                return
+                continue
             }
         }
     }

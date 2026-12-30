@@ -365,6 +365,8 @@ class TimerRepository(
     private var mutationFailure: String? = null
     private var selectedPhaseGeneration = 0L
     private var lastReloadedWorkspaceKey: String? = null
+    private var lastReconciledCompletedIds: Set<String> = emptySet()
+    private var pendingNaturalExpiryTimer: CanonicalTimer? = null
     private var networkState = IrohNetworkState()
     private var skipDestinationMemo: SkipDestinationMemo? = null
     private var breakLengthMemo: BreakLengthMemo? = null
@@ -603,6 +605,8 @@ class TimerRepository(
         }
         installStoredWorkspace(stored)
         lastReloadedWorkspaceKey = workspaceReloadKey(mode)
+        lastReconciledCompletedIds = completedTimerIds(effectiveProjectedTimer(), projection.history)
+        pendingNaturalExpiryTimer = null
         openTaskPlans()
         restoreEventLogBoardProjectionLocked()
         true
@@ -2961,7 +2965,7 @@ class TimerRepository(
         ) return false
         if (!initializeReplication()) return false
         if (replicationMode() != ReplicationMode.CENTRALIZED) {
-            reloadWorkspace(replicationMode(), handleCompletedTransition = false)
+            reloadWorkspace(replicationMode(), suppressExpiryTimerId = timer.id)
         }
         if (replicationMode() == ReplicationMode.IROH) return finishExpiredIrohTimer(timer)
         return finishLocalTimer(
@@ -2981,7 +2985,7 @@ class TimerRepository(
 
     private suspend fun finishExpiredIrohTimer(timer: CanonicalTimer): Boolean = try {
         replication?.refreshLocalProjection()
-        reloadWorkspace(ReplicationMode.IROH, handleCompletedTransition = false)
+        reloadWorkspace(ReplicationMode.IROH, suppressExpiryTimerId = timer.id)
         var savedBreak = false
         val expired = mutationLock.withLock {
             if (localWorkspaceAdmissionBlocked()) return@withLock false
@@ -4518,20 +4522,33 @@ class TimerRepository(
 
     suspend fun reloadWorkspace(
         mode: ReplicationMode = replicationMode(),
-        handleCompletedTransition: Boolean = true,
+        suppressExpiryTimerId: String? = null,
     ) {
         var savedBreak = false
         mutationLock.withLock {
             if (!workspaceReloadAdmitted(mode)) return@withLock
-            val previousTimer = projection.timer
-            val previousCompletedIds = completedTimerIds(effectiveProjectedTimer(), projection.history)
+            val previousTimer = pendingNaturalExpiryTimer ?: projection.timer
             val workspaceKey = workspaceReloadKey(mode)
             val sameIrohRoom = mode == ReplicationMode.IROH && lastReloadedWorkspaceKey == workspaceKey
+            val previousCompletedIds = if (sameIrohRoom) {
+                lastReconciledCompletedIds
+            } else {
+                completedTimerIds(effectiveProjectedTimer(), projection.history)
+            }
             installStoredWorkspace(timerStore.loadWorkspace())
             lastReloadedWorkspaceKey = workspaceKey
             openTaskPlans()
-            if (handleCompletedTransition && sameIrohRoom) {
-                savedBreak = reconcileReloadedIrohCompletionLocked(previousTimer, previousCompletedIds)
+            val current = effectiveProjectedTimer()
+            if (sameIrohRoom) {
+                savedBreak = reconcileReloadedIrohCompletionLocked(
+                    previousTimer,
+                    previousCompletedIds,
+                    suppressExpiryTimerId,
+                )
+            }
+            if (suppressExpiryTimerId == null || current?.id != suppressExpiryTimerId) {
+                lastReconciledCompletedIds = completedTimerIds(current, projection.history)
+                pendingNaturalExpiryTimer = null
             }
             publish()
             adoptReloadedLegacyDependencies()
@@ -4548,6 +4565,7 @@ class TimerRepository(
     private suspend fun reconcileReloadedIrohCompletionLocked(
         previousTimer: CanonicalTimer?,
         previousCompletedIds: Set<String>,
+        suppressExpiryTimerId: String?,
     ): Boolean {
         val current = effectiveProjectedTimer()
         if (previousTimer?.status == TimerStatus.Running &&
@@ -4555,9 +4573,16 @@ class TimerRepository(
             current.status == TimerStatus.Completed &&
             current.lastIntent?.type != CommandType.Finish
         ) {
+            if (current.id == suppressExpiryTimerId) return false
+            pendingNaturalExpiryTimer = previousTimer
             return applyIrohExpiryLocked(previousTimer).savedBreak
         }
-        nextPhaseAfterCompletion(previousCompletedIds, current, projection.history)
+        val filteredPrevious = if (suppressExpiryTimerId != null) {
+            previousCompletedIds + suppressExpiryTimerId
+        } else {
+            previousCompletedIds
+        }
+        nextPhaseAfterCompletion(filteredPrevious, current, projection.history)
             ?.let { persistSelectedPhaseLocked(it) }
         return false
     }
@@ -4823,7 +4848,13 @@ class TimerRepository(
         syncing = true
         retrying = false
         publish()
-        return EventLogSyncAttempt(identity, request, sentPhysicalMs, sentElapsedRealtimeMs)
+        return EventLogSyncAttempt(
+            identity,
+            request,
+            sentPhysicalMs,
+            sentElapsedRealtimeMs,
+            selectedPhaseGeneration,
+        )
     }
 
     private suspend fun acceptEventLogSyncSnapshot(
@@ -4855,7 +4886,14 @@ class TimerRepository(
             receivedPhysicalMs = event.receivedPhysicalMs,
             receivedElapsedRealtimeMs = event.receivedElapsedRealtimeMs,
         )
-        val (nextLocal, nextSettings) = eventLogSyncLocalState(persisted, nextPersisted, result, event.response.serverTimeMs, clockSample)
+        val (nextLocal, nextSettings) = eventLogSyncLocalState(
+            persisted,
+            nextPersisted,
+            result,
+            event.response.serverTimeMs,
+            clockSample,
+            event.attempt.selectedPhaseGeneration,
+        )
         timerStore.saveMutationState(nextLocal, emptyLegacyQueues(), emptyMap())
         trustedClock.install(clockSample)
         activeSyncAttempt = null
@@ -4875,12 +4913,13 @@ class TimerRepository(
         result: EventLogSyncOutcome,
         serverTimeMs: Long,
         clockSample: ServerClockSample,
+        attemptPhaseGeneration: Long,
     ): Pair<LocalStateEntity, TimerSettings> {
         val previousCompletedIds = completedTimerIds(canonicalTimer, canonicalHistory)
         val (projectedLocal, projectedSettings) = EventLogRuntime.applyProjectionToLocal(
             local, nextPersisted, result.projection, settings, json,
         )
-        val advancedPhase = if (previous.active) {
+        val advancedPhase = if (previous.active && attemptPhaseGeneration == selectedPhaseGeneration) {
             nextPhaseAfterCompletion(previousCompletedIds, result.projection.canonicalTimer, result.projection.history)
         } else {
             null

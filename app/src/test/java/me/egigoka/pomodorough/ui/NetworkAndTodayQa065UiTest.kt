@@ -146,7 +146,7 @@ class NetworkAndTodayQa065UiTest {
     }
 
     @Test
-    fun todayScreenCollapsesTypedStartWhenNewTimerStarts() {
+    fun todayScreenPreservesUnsubmittedTypedStartDraftWhenAnotherTimerStarts() {
         var currentState by mutableStateOf(
             AppState(ready = true, authStatus = AuthStatus.SignedOut),
         )
@@ -167,6 +167,6 @@ class NetworkAndTodayQa065UiTest {
             ),
         )
         compose.waitForIdle()
-        compose.onNodeWithTag(TypedStartFieldTag).assertDoesNotExist()
+        compose.onNodeWithTag(TypedStartFieldTag).assertIsDisplayed()
     }
 }
