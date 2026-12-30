@@ -3132,8 +3132,11 @@ class TimerRepository(
     }
 
     private suspend fun persistSelectedPhaseLocked(phase: String) {
-        if (phase !in TimerPhase.all || phase == settings.selectedPhase) return
+        if (phase !in TimerPhase.all) return
+        // Compare the settings, not the phase: an advance to the phase that the user chose
+        // earlier still ends that choice.
         val nextSettings = settings.advancingPhase(phase)
+        if (nextSettings == settings) return
         val nextLocal = local.copy(settingsJson = json.encodeToString(nextSettings))
         timerStore.saveState(nextLocal)
         settings = nextSettings

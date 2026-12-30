@@ -159,6 +159,21 @@ class SkipReachesRoomTest {
     }
 
     @Test
+    fun aSkipUndoesAnAdvanceToTheBreakChosenEarlier() = runBlocking {
+        val (store, _, repo) = createActiveIrohRepository()
+        repo.reloadWorkspace(ReplicationMode.IROH)
+        repo.selectPhase(TimerPhase.ShortBreak)
+        insertRemoteFinishedFocus(store)
+        repo.reloadWorkspace(ReplicationMode.IROH)
+        assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
+
+        insertRemoteClear(store, PEER_FOCUS)
+        repo.reloadWorkspace(ReplicationMode.IROH)
+
+        assertEquals(TimerPhase.Focus, repo.state.value.settings.selectedPhase)
+    }
+
+    @Test
     fun aFinishAndItsSkipBeforeOneReloadLeaveFocusSelected() = runBlocking {
         val (store, _, repo) = createActiveIrohRepository()
         repo.reloadWorkspace(ReplicationMode.IROH)
