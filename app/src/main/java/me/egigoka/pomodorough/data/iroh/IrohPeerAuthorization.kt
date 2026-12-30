@@ -7,8 +7,13 @@ internal fun interface IrohEndpointTicketIdentity {
 }
 
 internal class IrohPeerAuthorization(
+    private val capabilities: List<String>,
     private val ticketIdentity: IrohEndpointTicketIdentity,
 ) {
+    constructor(ticketIdentity: IrohEndpointTicketIdentity) : this(
+        IrohRetargetCapability.advertised(),
+        ticketIdentity,
+    )
     fun authorize(
         hello: IrohHello,
         context: IrohServiceContext,
@@ -54,7 +59,7 @@ internal class IrohPeerAuthorization(
             endpointTicket = endpointTicket,
             platform = "android",
             displayName = context.displayName,
-            capabilities = IrohRetargetCapability.advertised(),
+            capabilities = capabilities,
         ),
     )
 }

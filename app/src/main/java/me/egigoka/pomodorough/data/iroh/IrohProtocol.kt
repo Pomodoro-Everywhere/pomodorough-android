@@ -18,6 +18,9 @@ typealias IrohInventoryRequest = me.egigoka.pomodorough.data.iroh.protocol.IrohI
 typealias IrohInventoryResult = me.egigoka.pomodorough.data.iroh.protocol.IrohInventoryResult
 typealias IrohOperationsRequest = me.egigoka.pomodorough.data.iroh.protocol.IrohOperationsRequest
 typealias IrohOperationsResult = me.egigoka.pomodorough.data.iroh.protocol.IrohOperationsResult
+typealias IrohPeersRequest = me.egigoka.pomodorough.data.iroh.protocol.IrohPeersRequest
+typealias IrohPeerInfo = me.egigoka.pomodorough.data.iroh.protocol.IrohPeerInfo
+typealias IrohPeersResult = me.egigoka.pomodorough.data.iroh.protocol.IrohPeersResult
 typealias IrohErrorResponse = me.egigoka.pomodorough.data.iroh.protocol.IrohErrorResponse
 
 sealed interface IrohRpcMessage {
@@ -28,6 +31,8 @@ sealed interface IrohRpcMessage {
     data class InventoryResult(val value: IrohInventoryResult) : IrohRpcMessage { override val requestId = value.requestId }
     data class Operations(val value: IrohOperationsRequest) : IrohRpcMessage { override val requestId = value.requestId }
     data class OperationsResult(val value: IrohOperationsResult) : IrohRpcMessage { override val requestId = value.requestId }
+    data class Peers(val value: IrohPeersRequest) : IrohRpcMessage { override val requestId = value.requestId }
+    data class PeersResult(val value: IrohPeersResult) : IrohRpcMessage { override val requestId = value.requestId }
     data class Error(val value: IrohErrorResponse) : IrohRpcMessage { override val requestId = value.requestId }
 }
 

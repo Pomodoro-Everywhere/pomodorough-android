@@ -117,10 +117,12 @@ object IrohRetargetCapability {
     const val RetargetV1 = "timer-retarget-v1"
     const val RetargetAliasV1 = "retarget-v1"
     const val TaskPlansV1 = "task-plans-v1"
-    fun advertised(): List<String> = listOf(RetargetV1, RetargetAliasV1, TaskPlansV1)
+    const val PeerGossipV1 = "peer-gossip-v1"
+    fun advertised(): List<String> = listOf(RetargetV1, RetargetAliasV1, TaskPlansV1, PeerGossipV1)
     fun supportsRetarget(hello: IrohHello): Boolean =
         RetargetV1 in hello.capabilities || RetargetAliasV1 in hello.capabilities
     fun supportsTaskPlans(hello: IrohHello): Boolean = TaskPlansV1 in hello.capabilities
+    fun supportsPeerGossip(hello: IrohHello): Boolean = PeerGossipV1 in hello.capabilities
 }
 
 @Serializable
@@ -157,6 +159,31 @@ data class IrohOperationsResult(
     val roomId: String,
     val requestId: String,
     val records: List<IrohOperationRecord>,
+)
+
+@Serializable
+data class IrohPeersRequest(
+    val protocolVersion: Int,
+    val roomId: String,
+    val requestId: String,
+    val kind: String,
+)
+
+@Serializable
+data class IrohPeerInfo(
+    val endpointId: String,
+    val endpointTicket: String,
+    val deviceId: String,
+    val displayName: String? = null,
+)
+
+@Serializable
+data class IrohPeersResult(
+    val protocolVersion: Int,
+    val roomId: String,
+    val requestId: String,
+    val kind: String,
+    val peers: List<IrohPeerInfo>,
 )
 
 @Serializable

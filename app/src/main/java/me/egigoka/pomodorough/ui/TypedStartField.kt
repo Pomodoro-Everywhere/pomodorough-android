@@ -33,6 +33,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -95,31 +100,50 @@ internal fun TypedStartField(
     }
     val preview = parsed?.let { startParsePreview(it) }.orEmpty()
     val fieldLabel = stringResource(R.string.typed_start_label)
-    val submitValue: (String) -> Unit = { value ->
+    val closeField = {
         text = ""
-        focusManager.clearFocus()
+        focusManager.clearFocus(force = true)
         keyboardController?.hide()
+    }
+    val submitValue: (String) -> Unit = { value ->
+        closeField()
         onSubmit(value)
         onDismiss?.invoke()
     }
-    val submit = {
-        if (enabled && parsed != null && parsed.action != StartParseAction.None) submitValue(text)
+    val submitText: (String) -> Unit = { raw ->
+        if (enabled && isSubmittableStartText(raw, parse)) submitValue(raw)
     }
-    val dismiss = onDismiss?.let { close ->
-        {
-            text = ""
-            focusManager.clearFocus()
-            keyboardController?.hide()
-            close()
-        }
+    val onValueChange: (String) -> Unit = { next ->
+        handleTypedStartChange(next, { text = it }, submitText)
     }
+    val dismiss = onDismiss?.let { close -> { closeField(); close() } }
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        TypedStartPill(text, fieldLabel, enabled, focusRequester, { text = it }, submit, dismiss)
+        TypedStartPill(text, fieldLabel, enabled, focusRequester, onValueChange, { submitText(text) }, dismiss)
         if (preview.isNotEmpty()) TypedStartPreviewLine(preview)
         val matched = parsed?.matches.orEmpty().mapNotNull { id -> tasks.firstOrNull { it.id == id } }
         if (matched.isNotEmpty() && text.isNotBlank()) {
             TypedStartMatches(matched) { task -> submitValue(task.title) }
         }
+    }
+}
+
+private fun isSubmittableStartText(raw: String, parse: (String) -> StartParseResult?): Boolean {
+    if (raw.isBlank()) return false
+    val result = parse(raw)
+    return result != null && result.action != StartParseAction.None
+}
+
+private fun handleTypedStartChange(
+    next: String,
+    setText: (String) -> Unit,
+    submitText: (String) -> Unit,
+) {
+    if (next.contains('\n') || next.contains('\r')) {
+        val cleaned = next.replace("\r", "").replace("\n", "")
+        setText(cleaned)
+        submitText(cleaned)
+    } else {
+        setText(next)
     }
 }
 
@@ -201,9 +225,10 @@ private fun TypedStartInput(
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = textColor),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { onDone() }),
+        keyboardActions = KeyboardActions(onDone = { onDone() }, onGo = { onDone() }, onSend = { onDone() }),
         modifier = modifier
             .focusRequester(focusRequester)
+            .onPreviewKeyEvent { isEnterKeyDown(it).also { enter -> if (enter) onDone() } }
             .testTag(TypedStartFieldTag)
             .semantics { contentDescription = fieldLabel },
         decorationBox = { inner ->
@@ -220,6 +245,9 @@ private fun TypedStartInput(
         },
     )
 }
+
+private fun isEnterKeyDown(event: androidx.compose.ui.input.key.KeyEvent): Boolean =
+    event.type == KeyEventType.KeyDown && (event.key == Key.Enter || event.key == Key.NumPadEnter)
 
 @Composable
 private fun TypedStartMatches(matches: List<FocusTask>, onPick: (FocusTask) -> Unit) {

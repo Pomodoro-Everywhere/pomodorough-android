@@ -104,4 +104,32 @@ class SyncAttentionTest {
         assertNull(syncMessage(AppState(), SyncAttention.SignInExpired))
         assertNull(syncMessage(AppState(), null))
     }
+
+    @Test
+    fun offlineModeSuppressesSyncQueueSummary() {
+        assertFalse(
+            showsSyncQueueSummary(
+                AppState(
+                    network = IrohNetworkState(mode = ReplicationMode.OFFLINE),
+                    pendingCount = 6,
+                ),
+            ),
+        )
+        assertTrue(
+            showsSyncQueueSummary(
+                AppState(
+                    network = IrohNetworkState(mode = ReplicationMode.IROH),
+                    pendingCount = 6,
+                ),
+            ),
+        )
+        assertTrue(
+            showsSyncQueueSummary(
+                AppState(
+                    network = IrohNetworkState(mode = ReplicationMode.CENTRALIZED),
+                    pendingCount = 6,
+                ),
+            ),
+        )
+    }
 }

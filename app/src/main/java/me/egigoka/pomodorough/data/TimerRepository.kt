@@ -364,6 +364,7 @@ class TimerRepository(
     private var credentialRecoveryRequired = false
     private var mutationFailure: String? = null
     private var selectedPhaseGeneration = 0L
+    private var lastReloadedWorkspaceKey: String? = null
     private var networkState = IrohNetworkState()
     private var skipDestinationMemo: SkipDestinationMemo? = null
     private var breakLengthMemo: BreakLengthMemo? = null
@@ -601,6 +602,7 @@ class TimerRepository(
             return@withLock false
         }
         installStoredWorkspace(stored)
+        lastReloadedWorkspaceKey = workspaceReloadKey(mode)
         openTaskPlans()
         restoreEventLogBoardProjectionLocked()
         true
@@ -2955,10 +2957,12 @@ class TimerRepository(
             expirableTimer()?.takeIf { expectedTimerId == null || it.id == expectedTimerId }
         } ?: return false
         if (timer.status != TimerStatus.Running ||
-            TimerPresentation.elapsedAt(timer) < timer.elapsedLimitMs
+            TimerPresentation.elapsedAt(timer, currentTimeMillis()) < timer.elapsedLimitMs
         ) return false
         if (!initializeReplication()) return false
-        if (replicationMode() != ReplicationMode.CENTRALIZED) reloadWorkspace(replicationMode())
+        if (replicationMode() != ReplicationMode.CENTRALIZED) {
+            reloadWorkspace(replicationMode(), handleCompletedTransition = false)
+        }
         if (replicationMode() == ReplicationMode.IROH) return finishExpiredIrohTimer(timer)
         return finishLocalTimer(
             onlyIfExpired = true,
@@ -2973,32 +2977,19 @@ class TimerRepository(
             it.status == TimerStatus.Running && it.id == local.ownedTimerId && awaitingDurableLocalCompletion()
         }
 
+    private data class IrohExpiryOutcome(val expired: Boolean, val savedBreak: Boolean)
+
     private suspend fun finishExpiredIrohTimer(timer: CanonicalTimer): Boolean = try {
-        replication?.afterLocalMutation()
-        reloadWorkspace(ReplicationMode.IROH)
-        var saved = false
+        replication?.refreshLocalProjection()
+        reloadWorkspace(ReplicationMode.IROH, handleCompletedTransition = false)
+        var savedBreak = false
         val expired = mutationLock.withLock {
             if (localWorkspaceAdmissionBlocked()) return@withLock false
-            val expiry = coreCompletion.expiry(
-                CoreExpiryInput(
-                    beforeTimer = timer,
-                    projectedTimer = projection.timer,
-                    history = projection.history,
-                    selectedPhase = settings.selectedPhase,
-                    autoStartBreaks = settings.autoStartBreaks,
-                    localDeviceId = local.deviceId,
-                    ownedTimerId = local.ownedTimerId,
-                    reference = Instant.ofEpochMilli(currentTimeMillis()),
-                    zoneId = java.time.ZoneId.systemDefault(),
-                ),
-            )
-            expiry.generatedBreakPhase?.let { phase ->
-                saved = commitTimerCommand(CommandType.Start, phase)
-                if (!saved) return@withLock false
-            }
-            expiry.expired
+            val outcome = applyIrohExpiryLocked(timer)
+            savedBreak = outcome.savedBreak
+            outcome.expired
         }
-        if (saved) afterLocalMutation()
+        if (savedBreak) afterLocalMutation()
         expired
     } catch (error: CancellationException) {
         throw error
@@ -3007,6 +2998,42 @@ class TimerRepository(
         conflict = error.message ?: appContext.getString(R.string.iroh_room_projection_could_not_be_refreshed)
         publish()
         false
+    }
+
+    private fun effectiveProjectedTimer(): CanonicalTimer? =
+        projection.timer ?: canonicalTimer?.takeIf { pending.isEmpty() }
+
+    private suspend fun applyIrohExpiryLocked(beforeTimer: CanonicalTimer): IrohExpiryOutcome {
+        val projectedTimer = effectiveProjectedTimer()
+        val expiry = coreCompletion.expiry(
+            CoreExpiryInput(
+                beforeTimer = beforeTimer,
+                projectedTimer = projectedTimer,
+                history = projection.history,
+                selectedPhase = settings.selectedPhase,
+                autoStartBreaks = settings.autoStartBreaks,
+                localDeviceId = local.deviceId,
+                ownedTimerId = local.ownedTimerId,
+                reference = Instant.ofEpochMilli(currentTimeMillis()),
+                zoneId = ZoneId.systemDefault(),
+            ),
+        )
+        expiry.selectedPhase?.let { persistSelectedPhaseLocked(it) }
+        val breakPhase = expiry.generatedBreakPhase ?: return IrohExpiryOutcome(expiry.expired, savedBreak = false)
+        val savedBreak = commitTimerCommand(CommandType.Start, breakPhase)
+        if (!savedBreak) return IrohExpiryOutcome(expired = false, savedBreak = false)
+        return IrohExpiryOutcome(expiry.expired, savedBreak = true)
+    }
+
+    private suspend fun persistSelectedPhaseLocked(phase: String) {
+        if (phase !in TimerPhase.all || phase == settings.selectedPhase) return
+        val nextSettings = settings.copy(selectedPhase = phase)
+        val nextLocal = local.copy(settingsJson = json.encodeToString(nextSettings))
+        timerStore.saveState(nextLocal)
+        settings = nextSettings
+        local = nextLocal
+        selectedPhaseGeneration += 1L
+        publish()
     }
 
     suspend fun rescheduleAlarmFromLocal() {
@@ -4489,17 +4516,112 @@ class TimerRepository(
 
     private fun replicationMode(): ReplicationMode = replication?.mode ?: ReplicationMode.CENTRALIZED
 
-    suspend fun reloadWorkspace(mode: ReplicationMode = replicationMode()) {
-        actionMutex.withLock {
+    suspend fun reloadWorkspace(
+        mode: ReplicationMode = replicationMode(),
+        handleCompletedTransition: Boolean = true,
+    ) {
+        var savedBreak = false
+        mutationLock.withLock {
             if (!workspaceReloadAdmitted(mode)) return@withLock
+            val previousTimer = projection.timer
+            val previousCompletedIds = completedTimerIds(effectiveProjectedTimer(), projection.history)
+            val workspaceKey = workspaceReloadKey(mode)
+            val sameIrohRoom = mode == ReplicationMode.IROH && lastReloadedWorkspaceKey == workspaceKey
             installStoredWorkspace(timerStore.loadWorkspace())
+            lastReloadedWorkspaceKey = workspaceKey
             openTaskPlans()
+            if (handleCompletedTransition && sameIrohRoom) {
+                savedBreak = reconcileReloadedIrohCompletionLocked(previousTimer, previousCompletedIds)
+            }
             publish()
             adoptReloadedLegacyDependencies()
         }
+        if (savedBreak) afterLocalMutation()
         if (mode == ReplicationMode.CENTRALIZED && foreground) {
             centralizedSyncRuntime.requestRevisionOpen()
         }
+    }
+
+    private fun workspaceReloadKey(mode: ReplicationMode): String =
+        "${mode.name}:${networkState.roomId.orEmpty()}"
+
+    private suspend fun reconcileReloadedIrohCompletionLocked(
+        previousTimer: CanonicalTimer?,
+        previousCompletedIds: Set<String>,
+    ): Boolean {
+        val current = effectiveProjectedTimer()
+        if (previousTimer?.status == TimerStatus.Running &&
+            current?.id == previousTimer.id &&
+            current.status == TimerStatus.Completed &&
+            current.lastIntent?.type != CommandType.Finish
+        ) {
+            return applyIrohExpiryLocked(previousTimer).savedBreak
+        }
+        nextPhaseAfterCompletion(previousCompletedIds, current, projection.history)
+            ?.let { persistSelectedPhaseLocked(it) }
+        return false
+    }
+
+    private fun completedTimerIds(timer: CanonicalTimer?, history: List<HistoryItem>): Set<String> {
+        val ids = history.asSequence()
+            .filter { it.status == TimerStatus.Completed }
+            .map(HistoryItem::timerId)
+            .toMutableSet()
+        if (timer != null && timer.status == TimerStatus.Completed) ids += timer.id
+        return ids
+    }
+
+    private fun completedItems(timer: CanonicalTimer?, history: List<HistoryItem>): List<HistoryItem> {
+        val completed = history.filter { it.status == TimerStatus.Completed }
+        if (timer == null || timer.status != TimerStatus.Completed) return completed
+        if (completed.any { it.timerId == timer.id }) return completed
+        return completed + HistoryItem(
+            id = "canonical-completion:${timer.id}",
+            timerId = timer.id,
+            commandId = timer.lastIntent?.commandId ?: "remote-completion:${timer.id}",
+            phase = timer.phase,
+            status = timer.status,
+            plannedDurationMs = timer.plannedDurationMs,
+            completedAt = timer.anchorAt,
+            endedAt = timer.anchorAt,
+            taskId = timer.taskId,
+        )
+    }
+
+    private fun nextPhaseAfterCompletion(
+        previousCompletedIds: Set<String>,
+        nextTimer: CanonicalTimer?,
+        nextHistory: List<HistoryItem>,
+    ): String? {
+        val completions = completedItems(nextTimer, nextHistory)
+        val newest = completions
+            .filter { it.phase in TimerPhase.all }
+            .maxWithOrNull(compareBy({ completionInstant(it) }, { it.timerId }, { it.id }))
+            ?: return null
+        if (newest.timerId in previousCompletedIds) return null
+        val occurredAt = newest.completedAt ?: newest.endedAt
+            ?: Instant.ofEpochMilli(currentTimeMillis()).toString()
+        return coreCompletion.finishApplied(
+            CoreFinishAppliedInput(
+                commandId = newest.commandId?.takeIf(String::isNotEmpty)
+                    ?: "remote-completion:${newest.timerId}",
+                timerId = newest.timerId,
+                phase = newest.phase,
+                occurredAt = occurredAt,
+                history = completions,
+                autoStartBreaks = false,
+                localDeviceId = local.deviceId,
+                ownedTimerId = local.ownedTimerId,
+                reference = completionInstant(newest),
+                zoneId = ZoneId.systemDefault(),
+            ),
+        ).selectedPhase
+    }
+
+    private fun completionInstant(item: HistoryItem): Instant {
+        val raw = item.completedAt ?: item.endedAt
+        return raw?.let { runCatching { Instant.parse(it) }.getOrNull() }
+            ?: Instant.ofEpochMilli(currentTimeMillis())
     }
 
     private fun workspaceReloadAdmitted(mode: ReplicationMode): Boolean =
@@ -4707,80 +4829,104 @@ class TimerRepository(
     private suspend fun acceptEventLogSyncSnapshot(
         event: CentralizedSyncRuntimeEvent.EventLogSyncResponseReady,
     ) {
-        val outcome = actionMutex.withLock {
-            if (!currentSyncAttempt(event.attempt.identity)) return@withLock null
-            val persisted = currentEventLogState() ?: return@withLock null
-            val (nextPersisted, result) = EventLogRuntime.applySyncResponse(
-                persisted, event.response, event.attempt.request, coreJsonCaller,
-            )
-            val clockSample = trustedClock.sampleServerTimeMs(
-                serverMs = event.response.serverTimeMs,
-                sentPhysicalMs = event.attempt.sentPhysicalMs,
-                sentElapsedRealtimeMs = event.attempt.sentElapsedRealtimeMs,
-                receivedPhysicalMs = event.receivedPhysicalMs,
-                receivedElapsedRealtimeMs = event.receivedElapsedRealtimeMs,
-            )
-            val (projectedLocal, nextSettings) = EventLogRuntime.applyProjectionToLocal(
-                local, nextPersisted, result.projection, settings, json,
-            )
-            val nextLocal = projectedLocal.copy(
-                hlcWallMs = if (result.restampedCount > 0) {
-                    maxOf(nextPersisted.maxAtMs, event.response.serverTimeMs)
-                } else {
-                    maxOf(projectedLocal.hlcWallMs, event.response.serverTimeMs)
-                },
-                serverClockOffsetMs = clockSample.offsetMs,
-                serverClockUncertaintyMs = clockSample.uncertaintyMs,
-                serverClockSamplePhysicalMs = clockSample.midpointPhysicalMs,
-                serverClockSampleElapsedRealtimeMs = clockSample.midpointElapsedRealtimeMs,
-                serverClockBootId = trustedClock.bootId(),
-            )
-            timerStore.saveMutationState(nextLocal, emptyLegacyQueues(), emptyMap())
-            trustedClock.install(clockSample)
-            activeSyncAttempt = null
-            syncing = false
-            retrying = false
-            lastSyncAtMs = currentTimeMillis()
-            if (result.rejected.isNotEmpty()) {
-                conflict = "Server rejected ${result.rejected.size} queued changes."
-            }
-            installEventLogProjectionLocked(
-                nextLocal,
-                nextSettings,
-                result.projection,
-                projectionNowMs = trustedClock.now(nextLocal, clockSample),
-            )
-            result
-        } ?: return
-        val reportDeviceId = event.attempt.request.deviceId
+        val outcome = actionMutex.withLock { acceptEventLogSyncSnapshotLocked(event) } ?: return
         if (outcome.activated) {
             centralizedSyncRuntime.closeRevisionStream()
             centralizedSyncRuntime.requestRevisionOpen()
         }
-        outcome.divergence?.let { mismatch ->
-            scope.launch {
-                try {
-                    auth.authorized { token ->
-                        api.reportSyncDivergence(
-                            token,
-                            me.egigoka.pomodorough.data.api.SyncDivergenceReportRequest(
-                                deviceId = reportDeviceId,
-                                logEpoch = mismatch.logEpoch,
-                                headSeq = mismatch.headSeq,
-                                expectedFingerprint = mismatch.expected,
-                                localFingerprint = mismatch.actual,
-                            ),
-                        )
-                    }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    CrashReporter.report(error)
-                }
-            }
-        }
+        outcome.divergence?.let { reportSyncDivergenceAsync(event.attempt.request.deviceId, it) }
         if (outcome.retrySuggested || outcome.healTriggered) {
             centralizedSyncRuntime.requestSync(force = true)
+        }
+    }
+
+    private suspend fun acceptEventLogSyncSnapshotLocked(
+        event: CentralizedSyncRuntimeEvent.EventLogSyncResponseReady,
+    ): EventLogSyncOutcome? {
+        if (!currentSyncAttempt(event.attempt.identity)) return null
+        val persisted = currentEventLogState() ?: return null
+        val (nextPersisted, result) = EventLogRuntime.applySyncResponse(
+            persisted, event.response, event.attempt.request, coreJsonCaller,
+        )
+        val clockSample = trustedClock.sampleServerTimeMs(
+            serverMs = event.response.serverTimeMs,
+            sentPhysicalMs = event.attempt.sentPhysicalMs,
+            sentElapsedRealtimeMs = event.attempt.sentElapsedRealtimeMs,
+            receivedPhysicalMs = event.receivedPhysicalMs,
+            receivedElapsedRealtimeMs = event.receivedElapsedRealtimeMs,
+        )
+        val (nextLocal, nextSettings) = eventLogSyncLocalState(persisted, nextPersisted, result, event.response.serverTimeMs, clockSample)
+        timerStore.saveMutationState(nextLocal, emptyLegacyQueues(), emptyMap())
+        trustedClock.install(clockSample)
+        activeSyncAttempt = null
+        syncing = false
+        retrying = false
+        lastSyncAtMs = currentTimeMillis()
+        if (result.rejected.isNotEmpty()) {
+            conflict = "Server rejected ${result.rejected.size} queued changes."
+        }
+        installEventLogProjectionLocked(nextLocal, nextSettings, result.projection, trustedClock.now(nextLocal, clockSample))
+        return result
+    }
+
+    private fun eventLogSyncLocalState(
+        previous: PersistedEventLogState,
+        nextPersisted: PersistedEventLogState,
+        result: EventLogSyncOutcome,
+        serverTimeMs: Long,
+        clockSample: ServerClockSample,
+    ): Pair<LocalStateEntity, TimerSettings> {
+        val previousCompletedIds = completedTimerIds(canonicalTimer, canonicalHistory)
+        val (projectedLocal, projectedSettings) = EventLogRuntime.applyProjectionToLocal(
+            local, nextPersisted, result.projection, settings, json,
+        )
+        val advancedPhase = if (previous.active) {
+            nextPhaseAfterCompletion(previousCompletedIds, result.projection.canonicalTimer, result.projection.history)
+        } else {
+            null
+        }
+        val nextSettings = if (advancedPhase != null && advancedPhase != projectedSettings.selectedPhase) {
+            projectedSettings.copy(selectedPhase = advancedPhase)
+        } else {
+            projectedSettings
+        }
+        val hlcWallMs = if (result.restampedCount > 0) {
+            maxOf(nextPersisted.maxAtMs, serverTimeMs)
+        } else {
+            maxOf(projectedLocal.hlcWallMs, serverTimeMs)
+        }
+        val nextLocal = projectedLocal.copy(
+            settingsJson = json.encodeToString(nextSettings),
+            hlcWallMs = hlcWallMs,
+            serverClockOffsetMs = clockSample.offsetMs,
+            serverClockUncertaintyMs = clockSample.uncertaintyMs,
+            serverClockSamplePhysicalMs = clockSample.midpointPhysicalMs,
+            serverClockSampleElapsedRealtimeMs = clockSample.midpointElapsedRealtimeMs,
+            serverClockBootId = trustedClock.bootId(),
+        )
+        return nextLocal to nextSettings
+    }
+
+    private fun reportSyncDivergenceAsync(deviceId: String, mismatch: EventLogFingerprintMismatch) {
+        scope.launch {
+            try {
+                auth.authorized { token ->
+                    api.reportSyncDivergence(
+                        token,
+                        me.egigoka.pomodorough.data.api.SyncDivergenceReportRequest(
+                            deviceId = deviceId,
+                            logEpoch = mismatch.logEpoch,
+                            headSeq = mismatch.headSeq,
+                            expectedFingerprint = mismatch.expected,
+                            localFingerprint = mismatch.actual,
+                        ),
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                CrashReporter.report(error)
+            }
         }
     }
 

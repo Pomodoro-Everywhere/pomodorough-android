@@ -21,6 +21,7 @@ interface IrohReplicationController {
         throw UnsupportedOperationException("Iroh identity recovery is unavailable")
     }
     suspend fun afterLocalMutation()
+    suspend fun refreshLocalProjection() = afterLocalMutation()
     suspend fun quarantineAccount() {
         onBackground()
     }
@@ -113,6 +114,8 @@ class IrohReplicationRepository(
     override suspend fun confirmIdentityRecovery() = orchestration.confirmIdentityRecovery()
 
     override suspend fun afterLocalMutation() = orchestration.afterLocalMutation()
+
+    override suspend fun refreshLocalProjection() = orchestration.refreshLocalProjection()
 
     override suspend fun quarantineAccount() = orchestration.quarantineAccount()
 

@@ -296,6 +296,7 @@ private fun IdentityRecoveryCard(
     onReview: () -> Unit,
 ) {
     Surface(
+        modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
         shape = MaterialTheme.shapes.large,
@@ -399,6 +400,9 @@ private fun NetworkSectionHeader() {
     )
 }
 
+internal const val NetworkStatusCardTag = "network_status_card"
+internal const val RoomPassCardTag = "room_pass_card"
+
 @Composable
 private fun NetworkStatusCard(
     network: IrohNetworkState,
@@ -406,7 +410,12 @@ private fun NetworkStatusCard(
     onSyncNow: () -> Unit,
     onLeave: () -> Unit,
 ) {
-    Surface(color = panelSurface(), contentColor = panelInk(), shape = MaterialTheme.shapes.large) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().testTag(NetworkStatusCardTag),
+        color = panelSurface(),
+        contentColor = panelInk(),
+        shape = MaterialTheme.shapes.large,
+    ) {
         Column(
             Modifier.animateResize().fadeOnChange(network.status to network.failure).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -425,26 +434,35 @@ private fun NetworkStatusCard(
             )
             network.roomId?.let { NetworkRoomDetails(network, it) }
             if (network.mode == ReplicationMode.IROH && network.roomId != null) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilledTonalButton(
-                        onClick = onSyncNow,
-                        enabled = enabled,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text(stringResource(R.string.sync_now))
-                    }
-                    TextButton(
-                        onClick = onLeave,
-                        enabled = enabled,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text(stringResource(R.string.leave_room), color = dangerTextColor())
-                    }
-                }
+                NetworkStatusActions(enabled, onSyncNow, onLeave)
             }
+        }
+    }
+}
+
+@Composable
+private fun NetworkStatusActions(
+    enabled: Boolean,
+    onSyncNow: () -> Unit,
+    onLeave: () -> Unit,
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilledTonalButton(
+            onClick = onSyncNow,
+            enabled = enabled,
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+            Text(stringResource(R.string.sync_now))
+        }
+        TextButton(
+            onClick = onLeave,
+            enabled = enabled,
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+            Text(stringResource(R.string.leave_room), color = dangerTextColor())
         }
     }
 }
@@ -574,6 +592,7 @@ private fun JoinInviteFailure() {
 private fun RoomInviteCard(invite: String, enabled: Boolean, actions: NetworkActions) {
     val description = stringResource(R.string.iroh_room_invite_treat_as_full_read_and)
     Surface(
+        modifier = Modifier.fillMaxWidth().testTag(RoomPassCardTag),
         color = MaterialTheme.colorScheme.tertiaryContainer,
         contentColor = darkModeTextColor(Ink),
         shape = MaterialTheme.shapes.large,
@@ -614,6 +633,7 @@ private fun RoomInviteCard(invite: String, enabled: Boolean, actions: NetworkAct
 @Composable
 private fun NetworkPrivacyCard() {
     Surface(
+        modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
         shape = MaterialTheme.shapes.large,
