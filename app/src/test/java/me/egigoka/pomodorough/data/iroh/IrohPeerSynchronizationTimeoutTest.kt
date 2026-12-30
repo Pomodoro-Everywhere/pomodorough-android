@@ -51,19 +51,21 @@ class IrohPeerSynchronizationTimeoutTest {
 
     @Test
     fun cancellingPeriodicCallerSkipsHealthyPeerAndFurtherRetries() = runTest {
-        val fixture = PeerFixture { awaitCancellation() }
+        val stalledWave = listOf("stalled-1", "stalled-2", "stalled-3", "stalled-4")
+        val fixture = PeerFixture(peerIds = stalledWave + "healthy") { awaitCancellation() }
         val job = backgroundScope.launch { fixture.sync.periodicSyncLoop(1L) }
         runCurrent()
         job.cancelAndJoin()
         advanceTimeBy(240_000)
         assertTrue(job.isCancelled)
-        assertEquals(listOf("stalled"), fixture.attempts)
+        assertEquals(stalledWave, fixture.attempts)
         assertTrue(fixture.statuses.isEmpty())
     }
 
     @Test
     fun outerCallerTimeoutIsNotClassifiedAsPeerFailure() = runTest {
-        val fixture = PeerFixture { awaitCancellation() }
+        val stalledWave = listOf("stalled-1", "stalled-2", "stalled-3", "stalled-4")
+        val fixture = PeerFixture(peerIds = stalledWave + "healthy") { awaitCancellation() }
         var failure: Throwable? = null
         val job = launch {
             try {
@@ -77,18 +79,53 @@ class IrohPeerSynchronizationTimeoutTest {
         runCurrent()
         assertTrue(job.isCancelled)
         assertTrue(failure is TimeoutCancellationException)
-        assertEquals(listOf("stalled"), fixture.attempts)
+        assertEquals(stalledWave, fixture.attempts)
     }
 
     @Test
     fun syncNowDeadlineStillCancelsSecondPeer() = runTest {
-        val fixture = PeerFixture { awaitCancellation() }
+        val stalledWave = listOf("stalled-1", "stalled-2", "stalled-3", "stalled-4")
+        val fixture = PeerFixture(peerIds = stalledWave + "healthy") { awaitCancellation() }
         val job = launch { fixture.sync.syncNow() }
         advanceTimeBy(60_000)
         runCurrent()
         assertTrue(job.isCancelled)
-        assertEquals(listOf("stalled", "healthy"), fixture.attempts)
+        assertEquals(stalledWave + "healthy", fixture.attempts)
         assertTrue(fixture.statuses.isEmpty())
+    }
+
+    @Test
+    fun stalledPeerDoesNotBlockReachablePeerSync() = runTest {
+        val completed = mutableListOf<String>()
+        val fixture = PeerFixture(peerIds = listOf("stalled-1", "stalled-2", "stalled-3", "healthy")) { peer ->
+            if (peer.endpointId.startsWith("stalled")) awaitCancellation()
+            completed += peer.endpointId
+        }
+        val job = launch { fixture.sync.syncNow() }
+        advanceTimeBy(100)
+        runCurrent()
+        assertEquals(listOf("healthy"), completed)
+        assertTrue(job.isActive)
+        advanceTimeBy(45_000)
+        runCurrent()
+        job.join()
+        assertEquals(IrohConnectionStatus.LISTENING, fixture.statuses.last())
+    }
+
+    @Test
+    fun conflictingPeerWithStalledSiblingQuarantinesRoomInsteadOfRethrowingCancellation() = runTest {
+        var conflictSet = false
+        val fixture = PeerFixture(
+            peerIds = listOf("stalled", "conflicting"),
+            hasConflict = { conflictSet },
+        ) { peer ->
+            if (peer.endpointId == "stalled") awaitCancellation()
+            conflictSet = true
+            throw IOException("immutable conflict")
+        }
+        val result = runCatching { fixture.sync.syncNow() }
+        assertTrue("Expected conflict quarantine instead of ${result.exceptionOrNull()}", result.isSuccess)
+        assertTrue(fixture.conflictEvents.isNotEmpty())
     }
 
     @Test
@@ -125,14 +162,15 @@ class IrohPeerSynchronizationTimeoutTest {
 
     @Test
     fun generationChangeDuringTimedOutAttemptSkipsRemainingPeers() = runTest {
-        val fixture = PeerFixture { awaitCancellation() }
+        val stalledWave = listOf("stalled-1", "stalled-2", "stalled-3", "stalled-4")
+        val fixture = PeerFixture(peerIds = stalledWave + "healthy") { awaitCancellation() }
         val job = backgroundScope.launch { fixture.sync.periodicSyncLoop(1L) }
         runCurrent()
         fixture.owner += 1
         advanceTimeBy(120_000)
         runCurrent()
         assertTrue(job.isCompleted)
-        assertEquals(listOf("stalled"), fixture.attempts)
+        assertEquals(stalledWave, fixture.attempts)
     }
 
     @Test
@@ -250,6 +288,7 @@ class IrohPeerSynchronizationTimeoutTest {
 
 private class PeerFixture(
     private val peerIds: List<String> = listOf("stalled", "healthy"),
+    private val hasConflict: () -> Boolean = { false },
     exchange: suspend (IrohPeerEntity) -> Unit,
 ) : IrohEndpointSessionSource {
     var owner = 1L
@@ -260,6 +299,7 @@ private class PeerFixture(
     val attempts = mutableListOf<String>()
     val statuses = mutableListOf<IrohConnectionStatus>()
     val failures = mutableListOf<IrohRouteFailure?>()
+    val conflictEvents = mutableListOf<IrohPeerSyncEvent.Conflict>()
     private val endpoint = IrohSyncTestEndpoint()
     private val context = IrohServiceContext("room", ByteArray(32) { 42 }, "device", null)
     private val transport = IrohEndpointTransport()
@@ -274,9 +314,12 @@ private class PeerFixture(
     val sync = IrohPeerSynchronization(
         this, transport, authentication, incoming, dependencies(),
         { event ->
-            if (event is IrohPeerSyncEvent.Status) {
-                statuses += event.status
-                failures += event.failure
+            when (event) {
+                is IrohPeerSyncEvent.Status -> {
+                    statuses += event.status
+                    failures += event.failure
+                }
+                is IrohPeerSyncEvent.Conflict -> conflictEvents += event
             }
         },
         Random(1),
@@ -303,7 +346,19 @@ private class PeerFixture(
                 snapshotFailure?.let { throw it }
                 if (snapshotTimeout) withTimeout(1) { awaitCancellation() }
             }
-            IrohNetworkState()
+            IrohNetworkState(
+                conflict = if (hasConflict()) {
+                    IrohConflictEvidence(
+                        domain = IrohDomain.timer,
+                        id = "op-1",
+                        localDigest = "a".repeat(64),
+                        receivedDigest = "b".repeat(64),
+                        detectedAtMs = 1L,
+                    )
+                } else {
+                    null
+                },
+            )
         },
         hasGenesis = { true },
         missingReferences = { _, _ -> emptyList() },

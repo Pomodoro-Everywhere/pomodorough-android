@@ -18,6 +18,8 @@ object IrohMessageCodec {
             is IrohRpcMessage.InventoryResult -> IrohJson.strict.encodeToJsonElement(message.value)
                 .jsonObject.withRequiredNull("next", message.value.next)
             is IrohRpcMessage.Operations -> IrohJson.strict.encodeToJsonElement(message.value)
+            is IrohRpcMessage.Peers -> IrohJson.strict.encodeToJsonElement(message.value)
+            is IrohRpcMessage.PeersResult -> IrohJson.strict.encodeToJsonElement(message.value)
             is IrohRpcMessage.Error -> IrohJson.strict.encodeToJsonElement(message.value)
             is IrohRpcMessage.OperationsResult -> JsonObject(
                 mapOf(
@@ -40,6 +42,8 @@ object IrohMessageCodec {
             "inventoryResult" -> decodeInventoryResult(envelope.value)
             "operations" -> decodeOperations(envelope.value)
             "operationsResult" -> decodeOperationsResult(envelope)
+            "peers" -> decodePeers(envelope.value)
+            "peersResult" -> decodePeersResult(envelope.value)
             "error" -> decodeError(envelope.value)
             else -> throw SerializationException("Unknown Iroh message kind")
         }
@@ -143,6 +147,37 @@ object IrohMessageCodec {
             ),
         )
     }
+
+    private fun decodePeers(value: JsonObject): IrohRpcMessage.Peers {
+        requireExactKeys(value, setOf("protocolVersion", "roomId", "requestId", "kind"))
+        val request = IrohJson.strict.decodeFromJsonElement<IrohPeersRequest>(value)
+        require(request.kind == "peers") { "Iroh peers request is invalid" }
+        return IrohRpcMessage.Peers(request)
+    }
+
+    private fun decodePeersResult(value: JsonObject): IrohRpcMessage.PeersResult {
+        requireExactKeys(value, setOf("protocolVersion", "roomId", "requestId", "kind", "peers"))
+        val peers = value["peers"] as? JsonArray
+            ?: throw SerializationException("Peers list is invalid")
+        require(peers.size <= IrohProtocolV1.MaxPeers) { "Iroh peers result exceeds limit" }
+        peers.forEach { entry ->
+            val obj = entry.jsonObject
+            requireExactKeys(obj, setOf("endpointId", "endpointTicket", "deviceId"), setOf("displayName"))
+            requireOmittedNulls(obj, setOf("displayName"))
+        }
+        val result = IrohJson.strict.decodeFromJsonElement<IrohPeersResult>(value)
+        require(result.kind == "peersResult" && result.peers.all(::validPeerInfo)) {
+            "Iroh peers result is invalid"
+        }
+        return IrohRpcMessage.PeersResult(result)
+    }
+
+    private fun validPeerInfo(peer: IrohPeerInfo): Boolean =
+        peer.endpointId.isNotEmpty() &&
+            peer.endpointTicket.isNotEmpty() &&
+            peer.endpointTicket.encodeToByteArray().size <= IrohProtocolV1.MaxEndpointTicketBytes &&
+            IrohProtocolV1.isIdentifier(peer.deviceId) &&
+            IrohProtocolV1.isDisplayName(peer.displayName)
 
     private fun decodeError(value: JsonObject): IrohRpcMessage.Error {
         requireExactKeys(

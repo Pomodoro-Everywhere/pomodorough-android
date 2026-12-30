@@ -100,20 +100,25 @@ internal fun SyncAttentionCard(message: String, actionLabel: String, onAction: (
     }
 }
 
+internal fun showsSyncQueueSummary(state: AppState): Boolean =
+    state.network.mode != ReplicationMode.OFFLINE
+
 /** Settings → Sync: the calm states the main screen no longer shows. */
 @Composable
 internal fun SyncSummary(state: AppState, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth()) {
         Text(syncLabel(state), style = MaterialTheme.typography.titleMedium)
-        state.lastSyncAtMs?.let { at ->
-            val time = DateUtils.formatDateTime(
-                LocalContext.current,
-                at,
-                DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH,
-            )
-            Text(stringResource(R.string.last_synced_at, time), style = MaterialTheme.typography.bodyMedium)
+        if (showsSyncQueueSummary(state)) {
+            state.lastSyncAtMs?.let { at ->
+                val time = DateUtils.formatDateTime(
+                    LocalContext.current,
+                    at,
+                    DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH,
+                )
+                Text(stringResource(R.string.last_synced_at, time), style = MaterialTheme.typography.bodyMedium)
+            }
+            Text(queueSizeLabel(state.pendingCount), style = MaterialTheme.typography.bodyMedium)
         }
-        Text(queueSizeLabel(state.pendingCount), style = MaterialTheme.typography.bodyMedium)
     }
 }
 
