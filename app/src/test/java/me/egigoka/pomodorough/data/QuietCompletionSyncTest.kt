@@ -154,11 +154,35 @@ class QuietCompletionSyncTest {
 
     @Test
     fun aPlanEditAfterAFailedResetIsKept() = runBlocking {
-        openSignedOutRepositoryWithAPlannedTask()
         val remote = remoteTask("Remote")
+        keepRemoteWithAFailedPlanReset(remote)
+
+        repository.planTaskForToday(remote.id, "last", null)
+        assertTrue(repository.state.value.todayPlan.isEmpty())
+
+        allowThePlanReset()
+        repository.planTaskForToday(remote.id, "last", null)
+        awaitSyncs { remote.id in service.receivedPlans }
+        assertEquals(setOf(remote.id), service.receivedPlans)
+    }
+
+    @Test
+    fun anUnplanAfterAFailedResetClearsTheTaskFromToday() = runBlocking {
+        val remote = remoteTask("Alpha")
+        keepRemoteWithAFailedPlanReset(remote)
+        assertEquals(listOf(remote.id), repository.state.value.todayPlan.map { it.taskId })
+
+        allowThePlanReset()
+        repository.unplanTask(remote.id)
+
+        assertTrue(repository.state.value.todayPlan.isEmpty())
+    }
+
+    /** Signs in with a planned "Alpha" and keeps the server's history while the saved plans refuse the reset. */
+    private suspend fun keepRemoteWithAFailedPlanReset(remote: FocusTask) {
+        openSignedOutRepositoryWithAPlannedTask()
         service.addRemoteTaskWithSession(remote)
-        val file = database.openHelper.writableDatabase
-        file.execSQL(
+        database.openHelper.writableDatabase.execSQL(
             "CREATE TRIGGER refuse_account_meta BEFORE INSERT ON task_plan_meta " +
                 "WHEN NEW.scope LIKE 'account:%' BEGIN SELECT RAISE(ABORT, 'refused'); END",
         )
@@ -167,15 +191,10 @@ class QuietCompletionSyncTest {
         repository.resolveHistory(BootstrapStrategy.KeepRemote)
         assertNull(repository.state.value.historyResolution)
         withTimeout(5_000) { while (!repository.state.value.planSyncError) delay(10) }
-
-        repository.planTaskForToday(remote.id, "last", null)
-        assertTrue(repository.state.value.todayPlan.isEmpty())
-
-        file.execSQL("DROP TRIGGER refuse_account_meta")
-        repository.planTaskForToday(remote.id, "last", null)
-        awaitSyncs { remote.id in service.receivedPlans }
-        assertEquals(setOf(remote.id), service.receivedPlans)
     }
+
+    private fun allowThePlanReset() =
+        database.openHelper.writableDatabase.execSQL("DROP TRIGGER refuse_account_meta")
 
     /** The core refuses a task whose id does not come from its title. */
     private fun remoteTask(title: String): FocusTask {
