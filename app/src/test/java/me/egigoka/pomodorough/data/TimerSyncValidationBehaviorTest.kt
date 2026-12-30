@@ -68,7 +68,6 @@ class TimerSyncValidationBehaviorTest {
         val invalidHistories = listOf(
             listOf(completed, cancelled.copy(id = completed.id)),
             listOf(completed, cancelled.copy(timerId = completed.timerId)),
-            listOf(completed, cancelled.copy(commandId = completed.commandId)),
             listOf(completed.copy(pending = true), cancelled),
             listOf(completed.copy(completedAt = null), cancelled),
             listOf(completed.copy(endedAt = "invalid"), cancelled),
@@ -80,6 +79,21 @@ class TimerSyncValidationBehaviorTest {
         invalidHistories.forEach { history ->
             assertCanonicalRejected(response.copy(history = history))
         }
+    }
+
+    @Test
+    fun canonicalHistoryAcceptsOneCommandThatEndsTwoSessions() {
+        val response = completeResponse().withoutAcknowledgements()
+        val completed = response.history[0]
+        val superseded = response.history[1].copy(
+            commandId = completed.commandId,
+            status = TimerStatus.Superseded,
+        )
+
+        TimerSyncValidation.validateCanonicalResponse(
+            response.copy(history = listOf(completed, superseded)),
+            "sync",
+        )
     }
 
     @Test
