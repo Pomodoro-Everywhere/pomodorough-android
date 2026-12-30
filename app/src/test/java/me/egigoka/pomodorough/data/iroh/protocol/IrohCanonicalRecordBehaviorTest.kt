@@ -56,6 +56,30 @@ class IrohCanonicalRecordBehaviorTest {
     }
 
     @Test
+    fun genesisAcceptsOneCommandThatEndsTwoSessions() {
+        val completed = completedHistory(focusTask().id)
+        val superseded = cancelledHistory().copy(
+            commandId = completed.commandId,
+            status = TimerStatus.Superseded,
+        )
+        val genesis = IrohGenesis(
+            canonicalTimer = null,
+            history = listOf(completed, superseded),
+            tasks = listOf(focusTask()),
+            durationsMs = DurationsMs(),
+            autoStartBreaks = true,
+            selectedTaskId = null,
+            hlcWallMs = WallMs,
+            hlcCounter = 5L,
+        )
+
+        val record = IrohOperationRecord.genesis(DeviceId, genesis)
+
+        val decoded = IrohOperationRecord.fromJson(record.toJson()).decodeOperation<IrohGenesis>()
+        assertEquals(genesis.history, decoded.history)
+    }
+
+    @Test
     fun timerOperationsRejectIdentitySequenceStateDurationClockAndTaskViolations() {
         val valid = timerCommand()
         val invalid = listOf(
