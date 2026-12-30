@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -132,6 +133,9 @@ class QuietCompletionSyncTest {
         val profile = User("account-1", "a1@example.test", "A", "")
         val completionFailures = AtomicInteger()
         val planFailures = AtomicInteger()
+        private val tasks = ConcurrentHashMap<String, FocusTask>()
+
+        @Volatile private var selectedTaskId: String? = null
 
         private val empty = SyncResponse(
             acknowledgements = emptyList(),
@@ -152,9 +156,21 @@ class QuietCompletionSyncTest {
         override suspend fun me(accessToken: String) = MeResponse(profile, "")
         override suspend fun bootstrap(accessToken: String) = empty
         override suspend fun resolveBootstrap(accessToken: String, request: BootstrapResolutionRequest) = empty
-        override suspend fun sync(accessToken: String, request: SyncRequest) = empty.copy(
-            acknowledgements = request.commands.map { Acknowledgement(it.id, "applied") },
-        )
+
+        /** Accepts new tasks as the server does. The sync stops when an operation has no acknowledgement. */
+        override suspend fun sync(accessToken: String, request: SyncRequest): SyncResponse {
+            request.taskOperations.forEach { tasks[it.taskId] = FocusTask(it.taskId, checkNotNull(it.title)) }
+            request.selectedTaskOperations.lastOrNull()?.let { selectedTaskId = it.taskId }
+            return empty.copy(
+                taskAcknowledgements = request.taskOperations.map { TaskAcknowledgement(it.id, "applied") },
+                tasks = tasks.values.toList(),
+                selectedTaskAcknowledgements = request.selectedTaskOperations.map {
+                    SelectedTaskAcknowledgement(it.id, "applied")
+                },
+                selectedTaskId = selectedTaskId,
+            )
+        }
+
         override suspend fun taskCompletions(
             accessToken: String,
             incarnation: String,
