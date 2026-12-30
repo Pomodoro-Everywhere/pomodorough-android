@@ -14,6 +14,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.egigoka.pomodorough.core.SharedCore
 import me.egigoka.pomodorough.data.BootstrapResolutionRequest
+import me.egigoka.pomodorough.data.CanonicalTimer
 import me.egigoka.pomodorough.data.CommandType
 import me.egigoka.pomodorough.data.DurationsMs
 import me.egigoka.pomodorough.data.MeResponse
@@ -88,6 +89,20 @@ class SkipReachesRoomTest {
         assertEquals(listOf(focusId), clearedTimers())
         assertNull(requireNotNull(db.timerDao().localState()).canonicalTimerJson)
         assertTrue(repo.state.value.history.any { it.timerId == focusId && it.status == TimerStatus.Completed })
+    }
+
+    @Test
+    fun skipIntoTheBreakKeepsTheFinishedFocusForTheRoom() = runBlocking {
+        val (_, _, repo) = createActiveIrohRepository()
+        val focusId = finishFocus(repo)
+        repo.selectPhase(TimerPhase.Focus)
+
+        repo.skipPhase(TimerPhase.ShortBreak)
+
+        assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
+        assertEquals(emptyList<String>(), clearedTimers())
+        val stored = requireNotNull(db.timerDao().localState()).canonicalTimerJson
+        assertEquals(focusId, json.decodeFromString<CanonicalTimer>(requireNotNull(stored)).id)
     }
 
     @Test
