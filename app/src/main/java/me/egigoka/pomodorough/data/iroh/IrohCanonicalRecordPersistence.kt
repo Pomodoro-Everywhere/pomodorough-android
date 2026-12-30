@@ -44,7 +44,13 @@ internal class IrohCanonicalRecordPersistence(
             bootstrapResolution = null,
         )
         val newEntities = newRoomEntities(room.roomId, records)
-        val projected = projection.projectWithPending(room.roomId, newEntities, cleared)
+        val captured = projection.projectWithPending(room.roomId, newEntities, cleared)
+        // With no command of its own, only a peer can have cleared the timer this device still shows.
+        val projected = if (current.commands.isEmpty()) {
+            projection.followingPeerClear(current.local, captured)
+        } else {
+            captured
+        }
         persistCapturedProjection(room, records.isNotEmpty(), newEntities, projected, capturedPlanTaskIds)
         projection.maybeFoldCheckpoint(room.roomId, projected.snapshot)
         return if (projection.eligibleRoomCommands(projected.snapshot).isNotEmpty()) {
@@ -123,10 +129,9 @@ internal class IrohCanonicalRecordPersistence(
             val active = settings.mode == ReplicationMode.IROH.name && settings.activeRoomId == roomId
             val base = if (active) captureLocalOperationsLocked().snapshot else null
             val room = checkNotNull(dao.irohRoom(roomId)) { "Iroh room is missing" }
-            val projected = projection.projectWithPending(
-                roomId = roomId,
-                pendingEntities = newEntities,
-                baseSnapshot = base,
+            val before = base ?: WorkspaceCodec.decode(room.roomStateJson)
+            val projected = projection.followingPeerClear(
+                before.local, projection.projectWithPending(roomId, newEntities, base),
             )
             val updated = room.copy(roomStateJson = WorkspaceCodec.encodeRoomState(projected.snapshot))
             val mergedPlans = taskPlanSync?.prepareMergedPlans(roomId, records, projected.snapshot)

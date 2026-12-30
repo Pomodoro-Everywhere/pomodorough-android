@@ -7,12 +7,14 @@ import me.egigoka.pomodorough.data.CoreProjectionBase
 import me.egigoka.pomodorough.data.CoreProjectionDispatcher
 import me.egigoka.pomodorough.data.CoreProjectionPending
 import me.egigoka.pomodorough.data.CoreProjectionResult
+import me.egigoka.pomodorough.data.CoreSkipDestinationDispatcher
 import me.egigoka.pomodorough.data.DeviceOperation
 import me.egigoka.pomodorough.data.DurationOperation
 import me.egigoka.pomodorough.data.FocusTask
 import me.egigoka.pomodorough.data.SelectedTaskOperation
 import me.egigoka.pomodorough.data.TaskOperation
 import me.egigoka.pomodorough.data.TimerCommand
+import me.egigoka.pomodorough.data.TimerPhase
 import me.egigoka.pomodorough.data.TimerSettings
 import me.egigoka.pomodorough.data.local.IrohOperationEntity
 import me.egigoka.pomodorough.data.local.IrohRecordsDao
@@ -33,6 +35,7 @@ internal class IrohRoomProjectionPersistence(
     private val checkpoints: IrohRoomCheckpointsDao? = null,
 ) {
     private val coreProjection = CoreProjectionDispatcher(sharedCoreDispatch)
+    private val coreSkipDestination = CoreSkipDestinationDispatcher(sharedCoreDispatch)
     private val checkpointFolder = checkpoints?.let { IrohRoomCheckpointFolder(records, it, coreProjection) }
 
     suspend fun project(
@@ -97,6 +100,25 @@ internal class IrohRoomProjectionPersistence(
         )
         val totalCount = records.irohOperationCount(roomId) + pendingEntities.size
         return IrohRoomProjection(buildProjectedSnapshot(base, local, retained), totalCount)
+    }
+
+    // Another device skipped the break after the timer in [before] and cleared it. Shared Core
+    // decides whether this device follows; a break that the person chose here stays. The caller
+    // saves the phase together with the cleared timer, so neither is ever stored alone.
+    fun followingPeerClear(before: LocalStateEntity, projected: IrohRoomProjection): IrohRoomProjection {
+        val local = projected.snapshot.local
+        val timerBefore = before.canonicalTimerJson ?: return projected
+        val settings = IrohJson.strict.decodeFromString<TimerSettings>(local.settingsJson)
+        if (settings.selectedPhase == TimerPhase.Focus) return projected
+        val phase = coreSkipDestination.phaseAfterPeerClear(
+            settings = settings,
+            beforeTimer = IrohJson.strict.decodeFromString(timerBefore),
+            afterTimer = local.canonicalTimerJson?.let(IrohJson.strict::decodeFromString),
+            history = IrohJson.strict.decodeFromString(local.historyJson),
+        )
+        if (phase == settings.selectedPhase) return projected
+        val following = local.copy(settingsJson = IrohJson.strict.encodeToString(settings.advancingPhase(phase)))
+        return projected.copy(snapshot = projected.snapshot.copy(local = following))
     }
 
     suspend fun maybeFoldCheckpoint(

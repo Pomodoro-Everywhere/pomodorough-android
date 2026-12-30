@@ -2159,8 +2159,8 @@ class TimerRepository(
             if (mutationsBlocked() || phase !in TimerPhase.all ||
                 projection.timer?.status in activeStatuses
             ) return@withLock
-            if (phase == settings.selectedPhase) return@withLock
             val proposedSettings = settings.choosingPhase(phase)
+            if (proposedSettings == settings) return@withLock
             val proposedLocal = local.copy(settingsJson = json.encodeToString(proposedSettings))
             try {
                 mutationLock.commitAndInstall {
@@ -4578,9 +4578,7 @@ class TimerRepository(
     suspend fun reloadWorkspace(mode: ReplicationMode = replicationMode()) {
         actionMutex.withLock {
             if (!workspaceReloadAdmitted(mode)) return@withLock
-            val timerBefore = effectiveTimer().takeIf { mode == ReplicationMode.IROH }
             installStoredWorkspace(timerStore.loadWorkspace())
-            timerBefore?.let { returnToFocusAfterPeerClearLocked(it) }
             openTaskPlans()
             publish()
             adoptReloadedLegacyDependencies()
@@ -4588,16 +4586,6 @@ class TimerRepository(
         if (mode == ReplicationMode.CENTRALIZED && foreground) {
             centralizedSyncRuntime.requestRevisionOpen()
         }
-    }
-
-    // Another device skipped the break after [timerBefore] and cleared it. Shared Core decides
-    // whether this device follows; a break that the person chose here stays.
-    private suspend fun returnToFocusAfterPeerClearLocked(timerBefore: CanonicalTimer) {
-        if (settings.selectedPhase == TimerPhase.Focus) return
-        val phase = coreSkipDestination.phaseAfterPeerClear(
-            settings, timerBefore, effectiveTimer(), projection.history,
-        )
-        if (phase != settings.selectedPhase) commitPhaseLocked(settings.advancingPhase(phase))
     }
 
     private fun workspaceReloadAdmitted(mode: ReplicationMode): Boolean =

@@ -115,6 +115,54 @@ class SkipReachesRoomTest {
     }
 
     @Test
+    fun skipReceivedFromThePeerKeepsTheBreakThePersonTappedAgain() = runBlocking {
+        val (store, _, repo) = createActiveIrohRepository()
+        val focusId = finishFocus(repo)
+        repo.selectPhase(TimerPhase.ShortBreak)
+
+        insertRemoteClear(store, focusId)
+        repo.reloadWorkspace(ReplicationMode.IROH)
+
+        assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
+    }
+
+    @Test
+    fun theClearAndThePhaseAreSavedTogether() = runBlocking {
+        val (store, _, repo) = createActiveIrohRepository()
+        val focusId = finishFocus(repo)
+        val database = db.openHelper.writableDatabase
+        database.execSQL(
+            "CREATE TRIGGER reject_state BEFORE INSERT ON local_state WHEN NEW.canonicalTimerJson IS NULL " +
+                "BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+        )
+
+        val failure = runCatching { insertRemoteClear(store, focusId) }
+
+        database.execSQL("DROP TRIGGER reject_state")
+        assertTrue(failure.isFailure)
+        assertEquals(emptyList<String>(), clearedTimers())
+        repo.reloadWorkspace(ReplicationMode.IROH)
+        assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
+
+        insertRemoteClear(store, focusId)
+
+        assertEquals(TimerPhase.Focus, storedSettings().selectedPhase)
+        assertNull(requireNotNull(db.timerDao().localState()).canonicalTimerJson)
+    }
+
+    @Test
+    fun aChangeMadeBeforeTheReloadStillFollowsThePeer() = runBlocking {
+        val (store, _, repo) = createActiveIrohRepository()
+        val focusId = finishFocus(repo)
+        insertRemoteClear(store, focusId)
+
+        repo.changeDuration(TimerPhase.Focus, 1)
+
+        assertEquals(TimerPhase.Focus, repo.state.value.settings.selectedPhase)
+        assertEquals(26, repo.state.value.settings.minutesFor(TimerPhase.Focus))
+    }
+
+    @Test
     fun aNewSessionEndsTheEarlierChoice() = runBlocking {
         val (store, _, repo) = createActiveIrohRepository()
         repo.selectPhase(TimerPhase.LongBreak)
