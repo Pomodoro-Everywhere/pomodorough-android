@@ -34,6 +34,7 @@ class QuietCompletionSyncTest {
     private lateinit var database: PomodoroughDatabase
     private lateinit var repository: TimerRepository
     private val service = FailingCompletionService()
+    private val auth = LocalAuth()
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
 
     @Before
@@ -56,7 +57,7 @@ class QuietCompletionSyncTest {
         context = ApplicationProvider.getApplicationContext(),
         dao = database.timerDao(),
         api = service,
-        auth = SignedInAuth,
+        auth = auth,
         json = json,
         networkAvailable = { true },
     ).also { it.initialize() }
@@ -128,6 +129,41 @@ class QuietCompletionSyncTest {
         awaitSyncs { !repository.state.value.planSyncError }
     }
 
+    @Test
+    fun plansThatDidNotMoveAtSignInMoveBeforeTheNextPlanSync() = runBlocking {
+        val taskId = openSignedOutRepositoryWithAPlannedTask()
+        val file = database.openHelper.writableDatabase
+        file.execSQL(
+            "CREATE TRIGGER refuse_account_plans BEFORE INSERT ON task_plans " +
+                "WHEN NEW.scope LIKE 'account:%' BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        )
+
+        repository.signIn(UnusedCredentialProvider)
+        withTimeout(5_000) { while (!repository.state.value.planSyncError) delay(10) }
+        assertTrue(service.receivedPlans.isEmpty())
+
+        file.execSQL("DROP TRIGGER refuse_account_plans")
+        awaitSyncs { taskId in service.receivedPlans }
+        assertFalse(repository.state.value.planSyncError)
+    }
+
+    private suspend fun openSignedOutRepositoryWithAPlannedTask(): String {
+        repository.shutdownForTest()
+        database.clearAllTables()
+        database.timerDao().insertState(
+            LocalStateEntity(deviceId = "device-1", settingsJson = json.encodeToString(TimerSettings())),
+        )
+        auth.signedIn = false
+        service.acceptsPlans = true
+        repository = openRepository()
+        assertTrue(repository.addTask("Alpha"))
+        withTimeout(5_000) { while (repository.state.value.tasks.isEmpty()) delay(10) }
+        val taskId = repository.state.value.tasks.single().id
+        repository.planTaskForToday(taskId, "last", null)
+        withTimeout(5_000) { while (repository.state.value.todayPlan.isEmpty()) delay(10) }
+        return taskId
+    }
+
     private suspend fun awaitSyncs(done: () -> Boolean) = withTimeout(10_000) {
         while (!done()) {
             repository.refresh()
@@ -146,10 +182,20 @@ class QuietCompletionSyncTest {
         assertTrue(service.completionFailures.get() >= 2)
     }
 
-    private object SignedInAuth : AuthSession {
-        override suspend fun signIn(credentialProvider: GoogleCredentialProvider, deviceId: String) = error("unused")
-        override fun hasTokens() = true
-        override fun credentialState() = AuthCredentialState.Active
+    private object UnusedCredentialProvider : GoogleCredentialProvider {
+        override suspend fun identityToken(serverClientId: String, nonce: String) = error("unused")
+    }
+
+    private class LocalAuth : AuthSession {
+        @Volatile var signedIn = true
+
+        override suspend fun signIn(credentialProvider: GoogleCredentialProvider, deviceId: String): TokenPair {
+            signedIn = true
+            return TokenPair("a", "2030-01-01T00:00:00Z", "r", "2030-01-01T00:00:00Z")
+        }
+
+        override fun hasTokens() = signedIn
+        override fun credentialState() = if (signedIn) AuthCredentialState.Active else AuthCredentialState.Empty
         override suspend fun <T> authorized(block: suspend (String) -> T) = block("access")
         override suspend fun logout() = Unit
         override fun clear() = Unit
@@ -159,6 +205,8 @@ class QuietCompletionSyncTest {
         val profile = User("account-1", "a1@example.test", "A", "")
         val completionFailures = AtomicInteger()
         val planFailures = AtomicInteger()
+
+        val receivedPlans: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         @Volatile var acceptsPlans = false
         private val tasks = ConcurrentHashMap<String, FocusTask>()
@@ -183,16 +231,23 @@ class QuietCompletionSyncTest {
 
         override suspend fun me(accessToken: String) = MeResponse(profile, "")
         override suspend fun bootstrap(accessToken: String) = empty
-        override suspend fun resolveBootstrap(accessToken: String, request: BootstrapResolutionRequest) = empty
+        override suspend fun resolveBootstrap(accessToken: String, request: BootstrapResolutionRequest) =
+            accept(request.taskOperations, request.selectedTaskOperations.orEmpty())
 
         /** Accepts new tasks as the server does. The sync stops when an operation has no acknowledgement. */
-        override suspend fun sync(accessToken: String, request: SyncRequest): SyncResponse {
-            request.taskOperations.forEach { tasks[it.taskId] = FocusTask(it.taskId, checkNotNull(it.title)) }
-            request.selectedTaskOperations.lastOrNull()?.let { selectedTaskId = it.taskId }
+        override suspend fun sync(accessToken: String, request: SyncRequest) =
+            accept(request.taskOperations, request.selectedTaskOperations)
+
+        private fun accept(
+            taskOperations: List<TaskOperation>,
+            selectedTaskOperations: List<SelectedTaskOperation>,
+        ): SyncResponse {
+            taskOperations.forEach { tasks[it.taskId] = FocusTask(it.taskId, checkNotNull(it.title)) }
+            selectedTaskOperations.lastOrNull()?.let { selectedTaskId = it.taskId }
             return empty.copy(
-                taskAcknowledgements = request.taskOperations.map { TaskAcknowledgement(it.id, "applied") },
+                taskAcknowledgements = taskOperations.map { TaskAcknowledgement(it.id, "applied") },
                 tasks = tasks.values.toList(),
-                selectedTaskAcknowledgements = request.selectedTaskOperations.map {
+                selectedTaskAcknowledgements = selectedTaskOperations.map {
                     SelectedTaskAcknowledgement(it.id, "applied")
                 },
                 selectedTaskId = selectedTaskId,
@@ -212,7 +267,10 @@ class QuietCompletionSyncTest {
             incarnation: String,
             request: TaskPlanRequest,
         ): TaskPlanResponse {
-            if (acceptsPlans) return TaskPlanResponse(emptyList())
+            if (acceptsPlans) {
+                receivedPlans += request.changes.map { it.taskId }
+                return TaskPlanResponse(request.changes)
+            }
             planFailures.incrementAndGet()
             throw ApiException(503, "unavailable")
         }
