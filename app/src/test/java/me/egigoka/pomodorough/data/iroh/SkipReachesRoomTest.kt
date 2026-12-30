@@ -145,6 +145,7 @@ class SkipReachesRoomTest {
     fun aSkipUndoesTheAdvanceAPeerFinishMade() = runBlocking {
         val (store, _, repo) = createActiveIrohRepository()
         repo.reloadWorkspace(ReplicationMode.IROH)
+        repo.selectPhase(TimerPhase.Focus)
         insertRemoteFinishedFocus(store)
         repo.reloadWorkspace(ReplicationMode.IROH)
         assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
