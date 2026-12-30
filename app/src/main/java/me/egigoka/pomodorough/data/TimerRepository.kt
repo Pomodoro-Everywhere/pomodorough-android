@@ -2384,7 +2384,11 @@ class TimerRepository(
         mutationLock.withLock {
             if (mutationsBlocked() || taskScope.isEmpty()) return@withLock
             mutated = mutationLock.commitAndInstall {
-                applyDayPlanLocked(action).also { if (it) publish() }
+                val plansWaited = unreadPlansOpen != null
+                val edited = applyDayPlanLocked(action)
+                // The waiting move or reset replaces the lists even when the action changes nothing.
+                if (edited || (plansWaited && unreadPlansOpen == null)) publish()
+                edited
             }
         }
         if (!mutated) return
