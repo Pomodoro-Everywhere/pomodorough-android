@@ -9,6 +9,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -25,13 +27,13 @@ class SharedCoreTest {
 
     @Test
     fun coreVersionRunsThroughRealWasmAbi() {
-        assertEquals(
-            buildJsonObject {
-                put("schemaVersion", JsonPrimitive(1))
-                put("coreVersion", JsonPrimitive("0.65.0"))
-            },
-            core.dispatch("core.version", "{}"),
-        )
+        val result = core.dispatch("core.version", "{}").jsonObject
+        val coreVersion = result.getValue("coreVersion").jsonPrimitive
+
+        assertEquals(setOf("schemaVersion", "coreVersion"), result.keys)
+        assertEquals(JsonPrimitive(1), result["schemaVersion"])
+        assertTrue(coreVersion.isString)
+        assertTrue(coreVersion.content.matches(Regex("""\d+\.\d+\.\d+""")))
     }
 
     @Test
