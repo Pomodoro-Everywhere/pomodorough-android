@@ -143,8 +143,8 @@ class QuietCompletionSyncTest {
         assertTrue(service.receivedPlans.isEmpty())
 
         file.execSQL("DROP TRIGGER refuse_account_plans")
-        awaitSyncs { taskId in service.receivedPlans }
-        assertFalse(repository.state.value.planSyncError)
+        // The server has the plan before the answer clears the notice.
+        awaitSyncs { taskId in service.receivedPlans && !repository.state.value.planSyncError }
     }
 
     private suspend fun openSignedOutRepositoryWithAPlannedTask(): String {
