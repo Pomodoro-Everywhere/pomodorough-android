@@ -188,6 +188,35 @@ class SkipReachesRoomTest {
     }
 
     @Test
+    fun aFinishAndItsSkipBeforeOneReloadEndTheEarlierChoice() = runBlocking {
+        val (store, _, repo) = createActiveIrohRepository()
+        repo.reloadWorkspace(ReplicationMode.IROH)
+        repo.selectPhase(TimerPhase.ShortBreak)
+
+        insertRemoteFinishedFocus(store)
+        insertRemoteClear(store, PEER_FOCUS)
+        repo.reloadWorkspace(ReplicationMode.IROH)
+
+        assertEquals(TimerPhase.Focus, repo.state.value.settings.selectedPhase)
+        assertFalse(storedSettings().phaseChosenByUser)
+    }
+
+    @Test
+    fun aSkipKeepsThePhaseChosenAfterANaturalExpiry() = runBlocking {
+        val (store, _, repo) = createActiveIrohRepository()
+        repo.submitStartText("1 Skip", openEndedDefault = false)
+        val focusId = requireNotNull(repo.state.value.timer?.id)
+        nowMs += 60_500L
+        assertTrue(repo.finishExpiredTimer())
+        repo.selectPhase(TimerPhase.LongBreak)
+
+        insertRemoteClear(store, focusId)
+        repo.reloadWorkspace(ReplicationMode.IROH)
+
+        assertEquals(TimerPhase.LongBreak, repo.state.value.settings.selectedPhase)
+    }
+
+    @Test
     fun aSkipUndoesTheAdvanceANaturalExpiryMade() = runBlocking {
         val (store, _, repo) = createActiveIrohRepository()
         repo.submitStartText("1 Skip", openEndedDefault = false)

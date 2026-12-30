@@ -4692,13 +4692,10 @@ class TimerRepository(
             previousCompletedIds
         }
         val nextPhase = nextPhaseAfterCompletion(filteredPrevious, current, projection.history) ?: return false
-        if (current != null) {
-            persistSelectedPhaseLocked(nextPhase)
-        } else if (!settings.phaseChosenByUser) {
-            // With no timer left, the peer already skipped the session it finished, so the
-            // break is over too.
-            persistSelectedPhaseLocked(TimerPhase.Focus)
-        }
+        // With no timer left, the peer already skipped the session it finished, so the break is
+        // over too. A stored choice is older than this completion, so the completion ends it in
+        // both cases.
+        persistSelectedPhaseLocked(if (current == null) TimerPhase.Focus else nextPhase)
         return false
     }
 
