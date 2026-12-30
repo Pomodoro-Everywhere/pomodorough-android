@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -280,12 +281,30 @@ internal class IrohRoomOrchestration(
         }
     }
 
+    suspend fun refreshLocalProjection() = runIrohAction {
+        if (service.state.value.mode != ReplicationMode.IROH) return@runIrohAction
+        val projection = persistence.captureLocalOperations()
+        publish(service.state.value.copy(operationCount = projection.operationCount))
+    }
+
     suspend fun afterLocalMutation() = runIrohAction {
         if (service.state.value.mode != ReplicationMode.IROH) return@runIrohAction
         val projection = persistence.captureLocalOperations()
         publish(service.state.value.copy(operationCount = projection.operationCount))
-        if (isForeground()) {
-            if (startUnlessIdentityRecoveryRequired()) service.syncNow()
+        syncAfterCapture()
+    }
+
+    private suspend fun syncAfterCapture() {
+        if (!isForeground() || !startUnlessIdentityRecoveryRequired()) return
+        try {
+            service.syncNow()
+        } catch (error: CancellationException) {
+            if (error !is TimeoutCancellationException) throw error
+            // expected-silent: syncNow deadline after local capture leaves changes durable; periodic loop retries.
+            publishSyncUnavailable()
+        } catch (_: Exception) {
+            // expected-silent: peer sync failure after local capture publishes unavailable status; periodic loop retries.
+            publishSyncUnavailable()
         }
     }
 

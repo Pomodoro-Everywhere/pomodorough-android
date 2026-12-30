@@ -142,6 +142,62 @@ class SkipReachesRoomTest {
     }
 
     @Test
+    fun aSkipUndoesTheAdvanceAPeerFinishMade() = runBlocking {
+        val (store, _, repo) = createActiveIrohRepository()
+        repo.reloadWorkspace(ReplicationMode.IROH)
+        insertRemoteFinishedFocus(store)
+        repo.reloadWorkspace(ReplicationMode.IROH)
+        assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
+
+        insertRemoteClear(store, PEER_FOCUS)
+        repo.reloadWorkspace(ReplicationMode.IROH)
+
+        assertEquals(TimerPhase.Focus, repo.state.value.settings.selectedPhase)
+        assertNull(repo.state.value.timer)
+    }
+
+    @Test
+    fun aFinishAndItsSkipBeforeOneReloadLeaveFocusSelected() = runBlocking {
+        val (store, _, repo) = createActiveIrohRepository()
+        repo.reloadWorkspace(ReplicationMode.IROH)
+
+        insertRemoteFinishedFocus(store)
+        insertRemoteClear(store, PEER_FOCUS)
+        repo.reloadWorkspace(ReplicationMode.IROH)
+
+        assertEquals(TimerPhase.Focus, repo.state.value.settings.selectedPhase)
+        assertEquals(TimerPhase.Focus, storedSettings().selectedPhase)
+        assertEquals(1, repo.state.value.history.size)
+    }
+
+    @Test
+    fun aSkipUndoesTheAdvanceANaturalExpiryMade() = runBlocking {
+        val (store, _, repo) = createActiveIrohRepository()
+        repo.submitStartText("1 Skip", openEndedDefault = false)
+        val focusId = requireNotNull(repo.state.value.timer?.id)
+        repo.selectPhase(TimerPhase.Focus)
+        nowMs += 60_500L
+        assertTrue(repo.finishExpiredTimer())
+        assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
+
+        insertRemoteClear(store, focusId)
+        repo.reloadWorkspace(ReplicationMode.IROH)
+
+        assertEquals(TimerPhase.Focus, repo.state.value.settings.selectedPhase)
+    }
+
+    @Test
+    fun aReloadAfterALocalSkipKeepsFocus() = runBlocking {
+        val (_, _, repo) = createActiveIrohRepository()
+        finishFocus(repo)
+        repo.skipPhase(TimerPhase.Focus)
+
+        repo.reloadWorkspace(ReplicationMode.IROH)
+
+        assertEquals(TimerPhase.Focus, repo.state.value.settings.selectedPhase)
+    }
+
+    @Test
     fun theClearAndThePhaseAreSavedTogether() = runBlocking {
         val (store, _, repo) = createActiveIrohRepository()
         val focusId = finishFocus(repo)
@@ -292,21 +348,31 @@ class SkipReachesRoomTest {
         .filter { it["type"]?.jsonPrimitive?.content == CommandType.Clear }
         .map { requireNotNull(it["timerId"]).jsonPrimitive.content }
 
+    private suspend fun insertRemoteFinishedFocus(store: IrohRoomStore) {
+        val start = peerCommand(CommandType.Start, PEER_FOCUS, sequence = 1L, elapsedMs = 0L)
+        nowMs += 60_000L
+        val finish = peerCommand(CommandType.Finish, PEER_FOCUS, sequence = 2L, elapsedMs = 60_000L)
+        nowMs += 1_000L
+        store.insertRemoteRecords(roomId, listOf(start, finish).map { IrohOperationRecord.timer("device-linux", it) })
+    }
+
     private suspend fun insertRemoteClear(store: IrohRoomStore, timerId: String) {
-        val clear = TimerCommand(
-            id = "cmd-clear-$timerId",
-            deviceSequence = 1L,
-            timerId = timerId,
-            type = CommandType.Clear,
-            phase = TimerPhase.Focus,
-            plannedDurationMs = 60_000L,
-            occurredAt = Instant.ofEpochMilli(nowMs).toString(),
-            hlcWallMs = nowMs,
-            hlcCounter = 0L,
-            observedElapsedMs = 60_000L,
-        )
+        val clear = peerCommand(CommandType.Clear, timerId, sequence = 3L, elapsedMs = 60_000L)
         store.insertRemoteRecords(roomId, listOf(IrohOperationRecord.timer("device-linux", clear)))
     }
+
+    private fun peerCommand(type: String, timerId: String, sequence: Long, elapsedMs: Long) = TimerCommand(
+        id = "cmd-$type-$timerId",
+        deviceSequence = sequence,
+        timerId = timerId,
+        type = type,
+        phase = TimerPhase.Focus,
+        plannedDurationMs = 60_000L,
+        occurredAt = Instant.ofEpochMilli(nowMs).toString(),
+        hlcWallMs = nowMs,
+        hlcCounter = 0L,
+        observedElapsedMs = elapsedMs,
+    )
 
     private suspend fun createActiveIrohRepository(): Triple<IrohRoomStore, LocalIrohTestController, TimerRepository> {
         val dao = db.timerDao()
@@ -369,6 +435,10 @@ class SkipReachesRoomTest {
         return Triple(store, controller, repo)
     }
 
+    private companion object {
+        const val PEER_FOCUS = "peer-focus"
+    }
+
     private class LocalIrohTestController(
         private val store: IrohRoomStore,
         roomId: String,
@@ -393,7 +463,7 @@ class SkipReachesRoomTest {
             if (syncFails) throw IllegalStateException("peer sync stalled")
         }
 
-        private suspend fun refreshLocalProjection() {
+        override suspend fun refreshLocalProjection() {
             val projected = store.captureLocalOperations()
             _state.value = _state.value.copy(operationCount = projected.operationCount)
         }

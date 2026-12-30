@@ -34,6 +34,8 @@ internal class IrohRoomJoinTransport(
                         context,
                         sessions.generation(),
                         includeTaskPlans = IrohRetargetCapability.supportsTaskPlans(peerHello),
+                        supportsPeerGossip = IrohRetargetCapability.supportsPeerGossip(peerHello),
+                        drainAfterPull = false,
                     )
                     activateRoom(invite.roomId).also { onProjection() }
                 } finally {

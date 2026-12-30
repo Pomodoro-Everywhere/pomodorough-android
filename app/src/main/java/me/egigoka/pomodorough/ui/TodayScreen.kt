@@ -2,6 +2,7 @@ package me.egigoka.pomodorough.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -25,12 +27,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -162,12 +166,45 @@ internal fun TodayScreen(
         { typedStartExpanded = it },
     )
     BackHandler(enabled = typedStartExpanded) { typedStartExpanded = false }
+    RevealSelectedTaskRow(ui.todayListState, selectedRowId)
     estimateTask?.let { task ->
         val current = state.todayPlan.firstOrNull { it.taskId == task.id }?.estimate
             ?: state.laterPlan.firstOrNull { it.taskId == task.id }?.estimate
         TaskEstimateDialog(task, current, { actions.onSetTaskEstimate(task.id, it) }) { estimateTask = null }
     }
     TodayScreenContent(state, heroState, data, actions, contentActions, listActions, ui, interactive, mutationsEnabled, padding, onOpenSettings)
+}
+
+internal fun selectedRowRevealDeltaPx(
+    itemOffset: Int,
+    itemSize: Int,
+    viewportEndOffset: Int,
+    afterContentPadding: Int,
+): Float {
+    val visibleBottom = viewportEndOffset - afterContentPadding
+    val bottomOverflow = itemOffset + itemSize - visibleBottom
+    if (bottomOverflow > 0) return bottomOverflow.toFloat()
+    if (itemOffset < 0) return itemOffset.toFloat()
+    return 0f
+}
+
+@Composable
+private fun RevealSelectedTaskRow(listState: LazyListState, selectedRowId: String?) {
+    LaunchedEffect(selectedRowId) {
+        val taskId = selectedRowId ?: return@LaunchedEffect
+        withFrameNanos { }
+        val info = listState.layoutInfo
+        val item = info.visibleItemsInfo.firstOrNull {
+            it.key == "today_$taskId" || it.key == "later_$taskId"
+        } ?: return@LaunchedEffect
+        val delta = selectedRowRevealDeltaPx(
+            itemOffset = item.offset,
+            itemSize = item.size,
+            viewportEndOffset = info.viewportEndOffset,
+            afterContentPadding = info.afterContentPadding,
+        )
+        if (delta != 0f) listState.animateScrollBy(delta)
+    }
 }
 
 @Composable

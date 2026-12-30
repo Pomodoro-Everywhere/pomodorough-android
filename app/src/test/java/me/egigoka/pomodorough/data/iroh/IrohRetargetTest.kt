@@ -26,8 +26,9 @@ class IrohRetargetTest {
         assertEquals("timer-retarget-v1", IrohRetargetCapability.RetargetV1)
         assertEquals("retarget-v1", IrohRetargetCapability.RetargetAliasV1)
         assertEquals("task-plans-v1", IrohRetargetCapability.TaskPlansV1)
+        assertEquals("peer-gossip-v1", IrohRetargetCapability.PeerGossipV1)
         assertEquals(
-            listOf("timer-retarget-v1", "retarget-v1", "task-plans-v1"),
+            listOf("timer-retarget-v1", "retarget-v1", "task-plans-v1", "peer-gossip-v1"),
             IrohRetargetCapability.advertised(),
         )
     }

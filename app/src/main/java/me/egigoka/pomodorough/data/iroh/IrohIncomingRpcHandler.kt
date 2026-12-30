@@ -12,13 +12,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import me.egigoka.pomodorough.crash.CrashReporter
 import me.egigoka.pomodorough.data.iroh.protocol.IrohRetargetCapability
+import me.egigoka.pomodorough.data.local.IrohPeerEntity
 
 internal data class IrohIncomingRpcDependencies(
     val inventory: suspend (String, String?, Int) -> Pair<List<IrohInventoryEntry>, String?>,
     val operations: suspend (String, List<IrohInventoryReference>) -> List<IrohOperationRecord>,
     val inventoryFiltered: (suspend (String, String?, Int, Boolean) -> Pair<List<IrohInventoryEntry>, String?>)? = null,
+    val peers: (suspend (String) -> List<IrohPeerEntity>)? = null,
 )
 
 internal sealed interface IrohIncomingRpcEvent {
@@ -33,6 +36,7 @@ internal class IrohIncomingRpcHandler(
     private val onEvent: suspend (IrohIncomingRpcEvent) -> Unit,
 ) {
     private val inboundSessions = Semaphore(8)
+    internal var exchangeIncomingPeer: (suspend (Connection, IrohServiceContext, IrohHello, Long) -> Unit)? = null
 
     suspend fun acceptLoop(endpoint: Endpoint, owner: Long) = supervisorScope {
         while (currentCoroutineContext().isActive && owner == sessions.generation() &&
@@ -90,9 +94,18 @@ internal class IrohIncomingRpcHandler(
         context: IrohServiceContext,
         owner: Long,
         includeTaskPlans: Boolean = true,
+        idleTimeoutMs: Long = DefaultServingTimeoutMs,
+        keepWaiting: () -> Boolean = { false },
     ) {
+        var waitedMs = 0L
         while (currentCoroutineContext().isActive && owner == sessions.generation()) {
-            val stream = withTimeout(60_000L) { connection.acceptBi() }
+            val stream = withTimeoutOrNull(idleTimeoutMs) { connection.acceptBi() }
+            if (stream == null) {
+                waitedMs += idleTimeoutMs
+                if (!keepWaiting() || waitedMs >= DefaultServingTimeoutMs) return
+                continue
+            }
+            waitedMs = 0L
             handleAuthenticatedRequest(stream, context, includeTaskPlans)
         }
     }
@@ -105,12 +118,17 @@ internal class IrohIncomingRpcHandler(
                 !connection.alpn().contentEquals(IrohProtocolV1.Alpn)
             ) return transport.closeConnection(connection, "wrong protocol")
             val peerHello = authentication.authenticateIncoming(connection, context) ?: return
-            serveAuthenticatedRequests(
-                connection,
-                context,
-                owner,
-                includeTaskPlans = IrohRetargetCapability.supportsTaskPlans(peerHello),
-            )
+            val exchange = exchangeIncomingPeer
+            if (exchange != null) {
+                exchange(connection, context, peerHello, owner)
+            } else {
+                serveAuthenticatedRequests(
+                    connection,
+                    context,
+                    owner,
+                    includeTaskPlans = IrohRetargetCapability.supportsTaskPlans(peerHello),
+                )
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: IOException) {
@@ -174,6 +192,7 @@ internal class IrohIncomingRpcHandler(
         when (message) {
             is IrohRpcMessage.Inventory -> inventoryResponse(message, context, includeTaskPlans)
             is IrohRpcMessage.Operations -> operationsResponse(message, context, includeTaskPlans)
+            is IrohRpcMessage.Peers -> peersResponse(message, context)
             else -> throw IllegalArgumentException("Request kind is unavailable after hello")
         }
     } catch (error: CancellationException) {
@@ -223,6 +242,31 @@ internal class IrohIncomingRpcHandler(
         ))
     }
 
+    private suspend fun peersResponse(
+        message: IrohRpcMessage.Peers,
+        context: IrohServiceContext,
+    ): IrohRpcMessage.PeersResult {
+        require(message.value.roomId == context.roomId) { "Wrong room" }
+        val peers = dependencies.peers?.invoke(context.roomId).orEmpty()
+            .mapNotNull(::toPeerInfo)
+            .take(IrohProtocolV1.MaxPeers)
+        return IrohRpcMessage.PeersResult(IrohPeersResult(
+            protocolVersion = IrohProtocolV1.Version,
+            roomId = context.roomId,
+            requestId = message.requestId,
+            kind = "peersResult",
+            peers = peers,
+        ))
+    }
+
+    private fun toPeerInfo(peer: IrohPeerEntity): IrohPeerInfo? {
+        val deviceId = peer.deviceId?.takeIf(IrohProtocolV1::isIdentifier) ?: return null
+        if (peer.endpointId.isEmpty() || peer.endpointTicket.isEmpty()) return null
+        if (peer.endpointTicket.encodeToByteArray().size > IrohProtocolV1.MaxEndpointTicketBytes) return null
+        if (!IrohProtocolV1.isDisplayName(peer.displayName)) return null
+        return IrohPeerInfo(peer.endpointId, peer.endpointTicket, deviceId, peer.displayName)
+    }
+
     private fun errorResponse(
         message: IrohRpcMessage,
         context: IrohServiceContext,
@@ -240,4 +284,9 @@ internal class IrohIncomingRpcHandler(
         message = error.message?.take(1_024) ?: "Invalid request",
         retryable = false,
     ))
+
+    companion object {
+        const val DefaultServingTimeoutMs = 60_000L
+        const val DrainIdleTimeoutMs = 2_000L
+    }
 }

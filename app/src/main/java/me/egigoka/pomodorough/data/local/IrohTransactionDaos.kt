@@ -65,11 +65,17 @@ interface IrohRoomTransactionsDao : IrohRoomMetadataDao, IrohPeersDao {
 
     @Transaction
     suspend fun upsertIrohPeerBounded(peer: IrohPeerEntity, maximum: Int) {
-        val exists = irohPeersCapped(peer.roomId, maximum + 1).any { it.endpointId == peer.endpointId }
-        check(exists || irohPeerCount(peer.roomId) < maximum) {
+        val existing = irohPeersCapped(peer.roomId, maximum + 1).firstOrNull { it.endpointId == peer.endpointId }
+        if (existing != null && peer.lastSeenAtMs == null && existing.lastSeenAtMs != null) return
+        check(existing != null || irohPeerCount(peer.roomId) < maximum) {
             "Iroh room address book contains $maximum peers"
         }
-        upsertIrohPeer(peer)
+        val preserved = if (existing != null && peer.displayName == null) {
+            peer.copy(displayName = existing.displayName)
+        } else {
+            peer
+        }
+        upsertIrohPeer(preserved)
     }
 }
 

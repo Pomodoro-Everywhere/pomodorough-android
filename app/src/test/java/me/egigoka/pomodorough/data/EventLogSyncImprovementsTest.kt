@@ -150,7 +150,7 @@ class EventLogSyncImprovementsTest {
             logEpoch = 1L,
             headSeq = 1L,
             baseSeq = 1L,
-            fingerprint = "0.66.0:deadbeef",
+            fingerprint = "0.66.1:deadbeef",
         )
         val (healing, outcome) = EventLogRuntime.applySyncResponse(persisted, mismatchResp, req, ::coreCall)
         assertNotNull(outcome.divergence)

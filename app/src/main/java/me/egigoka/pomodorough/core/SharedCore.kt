@@ -290,8 +290,8 @@ class SharedCore internal constructor(
 
     companion object {
         const val ASSET_NAME = "pomodorough_core.wasm"
-        const val CORE_COMMIT = "6daf73184582ceb5de1592002b926a0808887651"
-        const val CORE_SHA256 = "bb924917205d15943ac83b59b4542fe2832e684edbb06a9ebc1a524adeaccde4"
+        const val CORE_COMMIT = "879ff87900035b6e02558aef86498d567af1f3ba"
+        const val CORE_SHA256 = "51a1e2efa7857ffea0973d809378cceead674efe5f02b710cd3c0c69e2321d90"
 
         private const val MAX_OPERATION_BYTES = 256
         private const val MAX_TRANSFER_BYTES = 16 * 1024 * 1024

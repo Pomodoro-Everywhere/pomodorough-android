@@ -237,6 +237,42 @@ class TypedStartTest {
     }
 
     @Test
+    fun typedStartFieldSubmitsClearsAndCollapsesOnTrailingNewline() {
+        val submitted = mutableListOf<String>()
+        var dismissCount = 0
+        var hideCount = 0
+        val keyboard = object : SoftwareKeyboardController {
+            override fun show() = Unit
+            override fun hide() {
+                hideCount += 1
+            }
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
+                PomodoroughTheme {
+                    TypedStartField(
+                        tasks = listOf(taxes),
+                        enabled = true,
+                        parse = { text ->
+                            dispatcher.parse(
+                                CoreStartParseInput(text, listOf(taxes), emptySet(), null, TimerPhase.ShortBreak, "idle"),
+                            )
+                        },
+                        onSubmit = { submitted += it },
+                        onDismiss = { dismissCount += 1 },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag(TypedStartFieldTag).performTextInput("1 AutoBreak Race\n")
+        compose.waitForIdle()
+        assertEquals(listOf("1 AutoBreak Race"), submitted)
+        assertEquals(1, dismissCount)
+        assertTrue("Keyboard must hide on newline submit", hideCount > 0)
+        compose.onNodeWithTag(TypedStartPreviewTag).assertDoesNotExist()
+    }
+
+    @Test
     fun launchIntentParsesShortcutsAssistantDeepLinksAndLegacyRoutes() {
         val shortcut = Intent(AppLaunchIntent.ActionTypedStart).putExtra(AppLaunchIntent.ExtraStartText, "flow")
         assertEquals(AppLaunchAction.TypedStart("flow", autoSubmit = true), AppLaunchIntent.parse(shortcut))

@@ -90,6 +90,7 @@ class IrohReplicationService internal constructor(
             inventory = store::inventory,
             operations = store::operations,
             inventoryFiltered = store::inventory,
+            peers = store::peers,
         ),
         onEvent = ::handleIncomingEvent,
     )
@@ -106,10 +107,15 @@ class IrohReplicationService internal constructor(
             insertRemoteRecords = store::insertRemoteRecords,
             refreshProjection = store::refreshProjection,
             onProjection = onProjection,
+            upsertPeer = store::upsertPeer,
         ),
         onEvent = ::handleSyncEvent,
         random = random,
     )
+
+    init {
+        incomingRpc.exchangeIncomingPeer = synchronization::exchangeIncoming
+    }
     private val roomJoin = IrohRoomJoinTransport(
         sessions = lifecycle,
         transport = transport,
