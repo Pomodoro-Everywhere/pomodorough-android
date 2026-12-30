@@ -96,6 +96,7 @@ class IrohReplicationServiceTest {
                                 deviceId = "device-peer0001",
                                 endpointTicket = peerTicket,
                                 platform = "linux",
+                                capabilities = hello.value.capabilities.filterNot { it == "peer-gossip-v1" },
                             )),
                             helloStream.send(),
                             secret,
