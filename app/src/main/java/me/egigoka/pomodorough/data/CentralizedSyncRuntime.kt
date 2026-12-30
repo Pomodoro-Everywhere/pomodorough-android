@@ -14,6 +14,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import me.egigoka.pomodorough.data.api.ApiException
@@ -125,6 +127,7 @@ internal class CentralizedSyncRuntime(
     private val runtimeJob: Job = SupervisorJob()
     private val scope = CoroutineScope(runtimeJob + dispatcher)
     private val syncSignals = Channel<Unit>(Channel.CONFLATED)
+    private val syncPassMutex = Mutex()
     private val forceSync = java.util.concurrent.atomic.AtomicBoolean(false)
     private val revisionLifecycle = RevisionStreamLifecycle(
         scope = scope,
@@ -159,6 +162,12 @@ internal class CentralizedSyncRuntime(
         if (!host.snapshot().centralized) return
         if (force) forceSync.set(true)
         syncSignals.trySend(Unit)
+    }
+
+    suspend fun runBackgroundSyncPass(): Boolean {
+        if (!host.snapshot().centralized) return true
+        forceSync.set(true)
+        return runSyncSignal(maxRetries = 1)
     }
 
     fun markForeground(value: Boolean) {
@@ -214,28 +223,36 @@ internal class CentralizedSyncRuntime(
         for (signal in syncSignals) runSyncSignal()
     }
 
-    private suspend fun runSyncSignal() {
+    private suspend fun runSyncSignal(maxRetries: Int = Int.MAX_VALUE): Boolean = syncPassMutex.withLock {
         initialized.await()
         var forced = forceSync.getAndSet(false)
         var retryDelay = initialRetryDelayMs
+        var retries = 0
         while (syncContextActive()) {
-            if (!syncMayRun(forced)) break
+            if (!syncMayRun(forced)) {
+                val state = host.snapshot()
+                return@withLock !(state.signedIn && state.centralized && !state.terminalSyncError && !online)
+            }
             val identity = SyncAttemptIdentity(host.accountGeneration(), newAttemptId())
             when (val result = runSyncIteration(identity, retryDelay)) {
                 SyncIterationResult.Success -> {
                     retryDelay = initialRetryDelayMs
+                    retries = 0
                     forced = false
                     // A held legacy queue prepares no attempt, so only an outside trigger retries it.
                     val state = host.snapshot()
-                    if (state.pendingQueuesEmpty || state.legacyAdoptionPending) break
+                    if (state.pendingQueuesEmpty || state.legacyAdoptionPending) return@withLock true
                 }
-                SyncIterationResult.Stop -> break
+                SyncIterationResult.Stop -> return@withLock true
                 is SyncIterationResult.Retry -> {
+                    retries += 1
+                    if (retries >= maxRetries) return@withLock false
                     retryDelay = result.delayMs
                     forced = true
                 }
             }
         }
+        true
     }
 
     private fun syncContextActive(): Boolean {

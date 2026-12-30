@@ -102,8 +102,8 @@ android {
         applicationId = "me.egigoka.pomodorough"
         minSdk = 26
         targetSdk = 36
-        versionCode = 81
-        versionName = "0.64.0"
+        versionCode = 82
+        versionName = "0.65.0"
 
         testInstrumentationRunner = if (requestedTestBuildType == "release") {
             "me.egigoka.pomodorough.releaseiroh.ReleaseIrohSmokeInstrumentation"
@@ -322,6 +322,8 @@ dependencies {
     // Home-screen widget (Glance) renders the timer phase, task, and status.
     implementation("androidx.glance:glance-appwidget:1.1.1")
     implementation("androidx.glance:glance-material3:1.1.1")
+    // Periodic and expedited background catch-up sync when the app is suspended.
+    implementation("androidx.work:work-runtime-ktx:2.7.1")
 
     implementation("androidx.credentials:credentials:1.3.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
