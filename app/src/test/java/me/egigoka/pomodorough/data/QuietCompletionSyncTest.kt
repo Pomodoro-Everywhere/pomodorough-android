@@ -11,6 +11,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import me.egigoka.pomodorough.core.SharedCore
 import me.egigoka.pomodorough.data.api.ApiException
 import me.egigoka.pomodorough.data.api.PomodoroughService
 import me.egigoka.pomodorough.data.auth.AuthCredentialState
@@ -19,7 +22,9 @@ import me.egigoka.pomodorough.data.auth.GoogleCredentialProvider
 import me.egigoka.pomodorough.data.local.LocalStateEntity
 import me.egigoka.pomodorough.data.local.PomodoroughDatabase
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -147,6 +152,38 @@ class QuietCompletionSyncTest {
         awaitSyncs { taskId in service.receivedPlans && !repository.state.value.planSyncError }
     }
 
+    @Test
+    fun aPlanEditAfterAFailedResetIsKept() = runBlocking {
+        openSignedOutRepositoryWithAPlannedTask()
+        val remote = remoteTask("Remote")
+        service.addRemoteTaskWithSession(remote)
+        val file = database.openHelper.writableDatabase
+        file.execSQL(
+            "CREATE TRIGGER refuse_account_meta BEFORE INSERT ON task_plan_meta " +
+                "WHEN NEW.scope LIKE 'account:%' BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        )
+        repository.signIn(UnusedCredentialProvider)
+        withTimeout(5_000) { while (repository.state.value.historyResolution == null) delay(10) }
+        repository.resolveHistory(BootstrapStrategy.KeepRemote)
+        assertNull(repository.state.value.historyResolution)
+        withTimeout(5_000) { while (!repository.state.value.planSyncError) delay(10) }
+
+        repository.planTaskForToday(remote.id, "last", null)
+        assertTrue(repository.state.value.todayPlan.isEmpty())
+
+        file.execSQL("DROP TRIGGER refuse_account_meta")
+        repository.planTaskForToday(remote.id, "last", null)
+        awaitSyncs { remote.id in service.receivedPlans }
+        assertEquals(setOf(remote.id), service.receivedPlans)
+    }
+
+    /** The core refuses a task whose id does not come from its title. */
+    private fun remoteTask(title: String): FocusTask {
+        val assets = ApplicationProvider.getApplicationContext<Context>().assets
+        val identity = SharedCore.fromAssets(assets).dispatch("task.identity.v1", """{"title":"$title"}""").jsonObject
+        return FocusTask(identity.getValue("id").jsonPrimitive.content, title)
+    }
+
     private suspend fun openSignedOutRepositoryWithAPlannedTask(): String {
         repository.shutdownForTest()
         database.clearAllTables()
@@ -213,6 +250,8 @@ class QuietCompletionSyncTest {
 
         @Volatile private var selectedTaskId: String? = null
 
+        @Volatile private var history: List<HistoryItem> = emptyList()
+
         private val empty = SyncResponse(
             acknowledgements = emptyList(),
             revision = 0,
@@ -229,8 +268,25 @@ class QuietCompletionSyncTest {
             taskPlanIncarnation = "11111111-1111-4111-8111-111111111111",
         )
 
+        /** A finished session on the server makes the sign-in ask which history to keep. */
+        fun addRemoteTaskWithSession(task: FocusTask) {
+            tasks[task.id] = task
+            history = listOf(
+                HistoryItem(
+                    id = "remote-history",
+                    timerId = "remote-timer",
+                    phase = TimerPhase.Focus,
+                    status = TimerStatus.Completed,
+                    plannedDurationMs = 1_500_000,
+                    completedAt = "2025-12-31T00:00:00Z",
+                    elapsedMs = 1_500_000,
+                    taskId = task.id,
+                ),
+            )
+        }
+
         override suspend fun me(accessToken: String) = MeResponse(profile, "")
-        override suspend fun bootstrap(accessToken: String) = empty
+        override suspend fun bootstrap(accessToken: String) = accept(emptyList(), emptyList())
         override suspend fun resolveBootstrap(accessToken: String, request: BootstrapResolutionRequest) =
             accept(request.taskOperations, request.selectedTaskOperations.orEmpty())
 
@@ -245,6 +301,7 @@ class QuietCompletionSyncTest {
             taskOperations.forEach { tasks[it.taskId] = FocusTask(it.taskId, checkNotNull(it.title)) }
             selectedTaskOperations.lastOrNull()?.let { selectedTaskId = it.taskId }
             return empty.copy(
+                history = history,
                 taskAcknowledgements = taskOperations.map { TaskAcknowledgement(it.id, "applied") },
                 tasks = tasks.values.toList(),
                 selectedTaskAcknowledgements = selectedTaskOperations.map {

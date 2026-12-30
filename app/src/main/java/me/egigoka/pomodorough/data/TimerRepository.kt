@@ -2415,6 +2415,9 @@ class TimerRepository(
             }
             edits.isNotEmpty()
         } else {
+            // A move or reset that is still waiting replaces the saved plans, so it runs before the edit.
+            if (unreadPlansOpen != null) openTaskPlans()
+            if (unreadPlansOpen != null) return false
             taskPlans.applyAction(
                 today = currentLocalDay(),
                 tasks = tasks,
