@@ -1,0 +1,166 @@
+package me.egigoka.pomodorough.data
+
+import android.app.Application
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import me.egigoka.pomodorough.data.api.ApiException
+import me.egigoka.pomodorough.data.api.PomodoroughService
+import me.egigoka.pomodorough.data.auth.AuthCredentialState
+import me.egigoka.pomodorough.data.auth.AuthSession
+import me.egigoka.pomodorough.data.auth.GoogleCredentialProvider
+import me.egigoka.pomodorough.data.local.LocalStateEntity
+import me.egigoka.pomodorough.data.local.PomodoroughDatabase
+import org.junit.After
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** A failed completion or plan request is a notice only when one of the user's changes waits for it. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class QuietCompletionSyncTest {
+    private lateinit var database: PomodoroughDatabase
+    private lateinit var repository: TimerRepository
+    private val service = FailingCompletionService()
+    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+
+    @Before
+    fun setUp() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = Room.inMemoryDatabaseBuilder(context, PomodoroughDatabase::class.java)
+            .allowMainThreadQueries().build()
+        database.timerDao().insertState(
+            LocalStateEntity(
+                deviceId = "device-1",
+                settingsJson = json.encodeToString(TimerSettings()),
+                userJson = json.encodeToString(service.profile),
+                ownerUserId = service.profile.id,
+            ),
+        )
+        repository = TimerRepository(
+            context = context,
+            dao = database.timerDao(),
+            api = service,
+            auth = SignedInAuth,
+            json = json,
+            networkAvailable = { true },
+        )
+        repository.initialize()
+    }
+
+    @After
+    fun tearDown() = runBlocking {
+        repository.shutdownForTest()
+        database.close()
+    }
+
+    @Test
+    fun aFailedRequestWithNothingWaitingShowsNoNotice() = runBlocking {
+        awaitFailedRequests()
+
+        assertFalse(repository.state.value.completionSyncError)
+        assertFalse(repository.state.value.planSyncError)
+    }
+
+    @Test
+    fun aFailedRequestWithAWaitingCompletionShowsTheNotice() = runBlocking {
+        assertTrue(repository.addTask("Alpha"))
+        withTimeout(5_000) { while (repository.state.value.tasks.isEmpty()) delay(10) }
+
+        repository.setTaskDone(repository.state.value.tasks.single().id, true)
+        repository.refresh()
+
+        withTimeout(5_000) { while (!repository.state.value.completionSyncError) delay(10) }
+    }
+
+    @Test
+    fun aFailedRequestWithAWaitingPlanShowsTheNotice() = runBlocking {
+        assertTrue(repository.addTask("Alpha"))
+        withTimeout(5_000) { while (repository.state.value.tasks.isEmpty()) delay(10) }
+
+        repository.planTaskForToday(repository.state.value.tasks.single().id, "last", null)
+        repository.refresh()
+
+        withTimeout(5_000) { while (!repository.state.value.planSyncError) delay(10) }
+    }
+
+    /** The second failure of each kind proves that the first one was published. */
+    private suspend fun awaitFailedRequests() = withTimeout(10_000) {
+        while (service.planFailures.get() < 1) delay(10)
+        repository.refresh()
+        while (service.planFailures.get() < 2) {
+            delay(50)
+            repository.refresh()
+        }
+        assertTrue(service.completionFailures.get() >= 2)
+    }
+
+    private object SignedInAuth : AuthSession {
+        override suspend fun signIn(credentialProvider: GoogleCredentialProvider, deviceId: String) = error("unused")
+        override fun hasTokens() = true
+        override fun credentialState() = AuthCredentialState.Active
+        override suspend fun <T> authorized(block: suspend (String) -> T) = block("access")
+        override suspend fun logout() = Unit
+        override fun clear() = Unit
+    }
+
+    private class FailingCompletionService : PomodoroughService {
+        val profile = User("account-1", "a1@example.test", "A", "")
+        val completionFailures = AtomicInteger()
+        val planFailures = AtomicInteger()
+
+        private val empty = SyncResponse(
+            acknowledgements = emptyList(),
+            revision = 0,
+            canonicalTimer = null,
+            history = emptyList(),
+            serverTime = "2026-01-01T00:00:00Z",
+            serverHlcWallMs = 1_767_225_600_000,
+            serverHlcCounter = 0,
+            durationAcknowledgements = emptyList(),
+            durationsMs = DurationsMs(),
+            taskAcknowledgements = emptyList(),
+            tasks = emptyList(),
+            taskCompletionIncarnation = "11111111-1111-4111-8111-111111111111",
+            taskPlanIncarnation = "11111111-1111-4111-8111-111111111111",
+        )
+
+        override suspend fun me(accessToken: String) = MeResponse(profile, "")
+        override suspend fun bootstrap(accessToken: String) = empty
+        override suspend fun resolveBootstrap(accessToken: String, request: BootstrapResolutionRequest) = empty
+        override suspend fun sync(accessToken: String, request: SyncRequest) = empty.copy(
+            acknowledgements = request.commands.map { Acknowledgement(it.id, "applied") },
+        )
+        override suspend fun taskCompletions(
+            accessToken: String,
+            incarnation: String,
+            request: TaskCompletionRequest,
+        ): TaskCompletionResponse {
+            completionFailures.incrementAndGet()
+            throw ApiException(503, "unavailable")
+        }
+        override suspend fun taskPlans(
+            accessToken: String,
+            incarnation: String,
+            request: TaskPlanRequest,
+        ): TaskPlanResponse {
+            planFailures.incrementAndGet()
+            throw ApiException(503, "unavailable")
+        }
+        override suspend fun createChallenge() = error("unused")
+        override suspend fun exchange(request: NativeExchangeRequest) = error("unused")
+        override suspend fun refresh(refreshToken: String) = error("unused")
+        override suspend fun logout(accessToken: String) = Unit
+    }
+}
