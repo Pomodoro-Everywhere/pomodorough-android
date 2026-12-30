@@ -172,7 +172,11 @@ internal fun NetworkSectionArrangement(
     var confirmRecovery by remember { mutableStateOf(false) }
     val network = state.network
     val networkActionsEnabled = enabled && network.identityRecovery == null && !network.transitioning
-    ClearNetworkDraftsOnRoomOpened(network.roomId, roomNameDraft, joinInvite.onCodeChange)
+    ClearNetworkDraftsOnRoomOpened(
+        network.roomId.takeUnless { network.transitioning || network.identityRecovery != null },
+        roomNameDraft,
+        joinInvite.onCodeChange,
+    )
     arrangement(
         NetworkSectionParts(
             routes = { NetworkRoutes(state, networkActionsEnabled, actions) { confirmRecovery = true } },

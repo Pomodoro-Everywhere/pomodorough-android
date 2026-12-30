@@ -23,6 +23,29 @@ class JoinInviteFailureUiTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
+    fun preparedRoomKeepsInviteThroughRollbackUntilSuccessfulRetry() {
+        val offline = IrohNetworkState(mode = ReplicationMode.OFFLINE)
+        val prepared = offline.copy(roomId = "room-test0001", transitioning = true)
+        val network = androidx.compose.runtime.mutableStateOf(offline)
+        val edits = mutableListOf<String>()
+        compose.setContent {
+            PomodoroughTheme(darkTheme = false) {
+                NetworkSection(
+                    AppState(authStatus = AuthStatus.SignedOut, network = network.value), true,
+                    NetworkActions({}, {}, {}, {}, {}, {}, {}, {}),
+                    RoomNameDraftState(), "pomodorough1.retry", { edits.add(it) },
+                    joinInviteFailed = false,
+                )
+            }
+        }
+        compose.runOnIdle { network.value = prepared }
+        compose.runOnIdle { network.value = offline }
+        compose.runOnIdle { assertEquals(emptyList<String>(), edits) }
+        compose.runOnIdle { network.value = prepared.copy(mode = ReplicationMode.IROH, transitioning = false) }
+        compose.runOnIdle { assertEquals(listOf(""), edits) }
+    }
+
+    @Test
     fun failedJoinShowsTheFailureUnderTheInvite() {
         render(joinInviteFailed = true)
         compose.onNodeWithText(string(R.string.room_invite_join_failed), useUnmergedTree = true).assertExists()

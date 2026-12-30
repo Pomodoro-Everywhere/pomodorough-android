@@ -235,14 +235,17 @@ class IrohReplicationService internal constructor(
                 null
             }
         }
-        _state.value = (snapshot ?: _state.value).copy(
-            status = if (snapshot?.conflict != null) IrohConnectionStatus.CONFLICT else status,
-            roomId = roomId,
-            endpointMark = endpointMark,
-            failure = failure,
-            identityRecovery = _state.value.identityRecovery,
-            recoveryAttemptFailed = _state.value.recoveryAttemptFailed,
-        )
+        transformState { current ->
+            (snapshot ?: current).copy(
+                status = if (snapshot?.conflict != null) IrohConnectionStatus.CONFLICT else status,
+                roomId = roomId,
+                endpointMark = endpointMark,
+                failure = failure,
+                transitioning = current.transitioning,
+                identityRecovery = current.identityRecovery,
+                recoveryAttemptFailed = current.recoveryAttemptFailed,
+            )
+        }
     }
 }
 
