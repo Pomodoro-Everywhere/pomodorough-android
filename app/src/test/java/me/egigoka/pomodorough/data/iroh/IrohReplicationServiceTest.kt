@@ -53,6 +53,14 @@ class IrohReplicationServiceTest {
     }
 
     @Test
+    fun listeningDuringJoinDoesNotFinishTheTransition() = runTest {
+        val service = IrohReplicationService(store = FakeStore(), binding = NoopBinding(), onProjection = {})
+        service.replaceState(IrohNetworkState(roomId = "room-test0001", transitioning = true))
+        service.updateState(IrohConnectionStatus.LISTENING, roomId = "room-test0001")
+        assertTrue(service.state.value.transitioning)
+    }
+
+    @Test
     fun updateStateOrdinarySnapshotFailureStaysSilentAndPublishesStatus() = runTest {
         val reported = mutableListOf<Throwable>()
         val previous = CrashReporter.delegate

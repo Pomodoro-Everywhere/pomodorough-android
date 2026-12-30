@@ -240,6 +240,7 @@ class IrohReplicationService internal constructor(
             roomId = roomId,
             endpointMark = endpointMark,
             failure = failure,
+            transitioning = _state.value.transitioning,
             identityRecovery = _state.value.identityRecovery,
             recoveryAttemptFailed = _state.value.recoveryAttemptFailed,
         )
