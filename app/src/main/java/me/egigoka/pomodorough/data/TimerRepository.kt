@@ -5208,7 +5208,7 @@ class TimerRepository(
             actionMutex.withLock {
                 if (!acceptsCompletions(generation)) return@withLock
                 planSupported = error !is ApiException || error.statusCode != 404
-                planSyncError = planSupported
+                planSyncError = planSupported && uploadablePendingTaskPlans().isNotEmpty()
                 publish()
             }
         }
@@ -5248,7 +5248,8 @@ class TimerRepository(
             actionMutex.withLock {
                 if (!acceptsCompletions(generation)) return@withLock
                 completionSupported = error !is ApiException || error.statusCode != 404
-                completionSyncError = completionSupported
+                completionSyncError = completionSupported &&
+                    tasks.any { it.id in taskCompletions.journal.waiting }
                 publish()
             }
         }
@@ -6495,9 +6496,7 @@ class TimerRepository(
             completedTaskIds = if (accountQuarantined || taskScope.isEmpty()) emptySet() else taskCompletions.journal.completed,
             taskWorkspace = if (accountQuarantined) "" else taskScope,
             lastSyncAtMs = lastSyncAtMs.takeUnless { accountQuarantined },
-            completionSyncError = completionSyncError && !accountQuarantined &&
-                completionSupported && taskScope.isNotEmpty() &&
-                tasks.any { it.id in taskCompletions.journal.waiting },
+            completionSyncError = completionSyncError && !accountQuarantined,
             settings = if (accountQuarantined) TimerSettings() else settings,
             pendingCounts = publishedPendingCounts(accountQuarantined),
             oldestPendingAtMs = oldestPendingAtMs().takeUnless { accountQuarantined },
@@ -6515,7 +6514,7 @@ class TimerRepository(
             nextBreakDurationMs = if (accountQuarantined) null else nextBreakDurationMs(),
             todayPlan = if (accountQuarantined || taskScope.isEmpty()) emptyList() else taskPlans.todayList,
             laterPlan = if (accountQuarantined || taskScope.isEmpty()) emptyList() else taskPlans.laterList,
-            planSyncError = planSyncError && !accountQuarantined && uploadablePendingTaskPlans().isNotEmpty(),
+            planSyncError = planSyncError && !accountQuarantined,
         ))
     }
 

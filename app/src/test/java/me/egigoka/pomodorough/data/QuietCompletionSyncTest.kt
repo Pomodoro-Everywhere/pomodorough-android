@@ -48,16 +48,17 @@ class QuietCompletionSyncTest {
                 ownerUserId = service.profile.id,
             ),
         )
-        repository = TimerRepository(
-            context = context,
-            dao = database.timerDao(),
-            api = service,
-            auth = SignedInAuth,
-            json = json,
-            networkAvailable = { true },
-        )
-        repository.initialize()
+        repository = openRepository()
     }
+
+    private suspend fun openRepository() = TimerRepository(
+        context = ApplicationProvider.getApplicationContext(),
+        dao = database.timerDao(),
+        api = service,
+        auth = SignedInAuth,
+        json = json,
+        networkAvailable = { true },
+    ).also { it.initialize() }
 
     @After
     fun tearDown() = runBlocking {
@@ -93,6 +94,18 @@ class QuietCompletionSyncTest {
         repository.refresh()
 
         withTimeout(5_000) { while (!repository.state.value.planSyncError) delay(10) }
+    }
+
+    @Test
+    fun anUnreadableCompletionFileShowsTheNoticeWithNothingWaiting() = runBlocking {
+        repository.shutdownForTest()
+        val file = ApplicationProvider.getApplicationContext<Context>()
+            .getSharedPreferences("task-board", Context.MODE_PRIVATE)
+        file.edit().clear().putString("completion:account:${service.profile.id}", "not json").commit()
+
+        repository = openRepository()
+
+        assertTrue(repository.state.value.completionSyncError)
     }
 
     /** The second failure of each kind proves that the first one was published. */
