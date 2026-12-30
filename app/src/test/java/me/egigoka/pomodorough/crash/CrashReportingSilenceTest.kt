@@ -78,6 +78,7 @@ class CrashReportingSilenceTest {
         "me/egigoka/pomodorough/data/CoreStartParseDispatcher.kt",
         "me/egigoka/pomodorough/data/CoreBreakLengthDispatcher.kt",
         "me/egigoka/pomodorough/data/BackgroundSync.kt",
+        "me/egigoka/pomodorough/data/PushRegistrationCoordinator.kt",
     )
 
     private val cancellationGuardSites = listOf(
@@ -132,6 +133,8 @@ class CrashReportingSilenceTest {
         "me/egigoka/pomodorough/data/iroh/IrohRoomCheckpointFolder.kt" to "fun verifyFoldedRows(",
         "me/egigoka/pomodorough/data/iroh/IrohRoomCheckpointFolder.kt" to "fun decodeOrDiscard(",
         "me/egigoka/pomodorough/data/BackgroundSync.kt" to "fun doWork(",
+        "me/egigoka/pomodorough/data/PushRegistrationCoordinator.kt" to "fun registerIfNeeded(",
+        "me/egigoka/pomodorough/data/PushRegistrationCoordinator.kt" to "fun unregister(",
     )
 
     @Test
