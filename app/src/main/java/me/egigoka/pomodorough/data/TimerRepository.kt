@@ -210,6 +210,8 @@ class TimerRepository(
     private var completionSyncError = false
     private var completionSupported = false
     private var planSyncError = false
+    /** Saved plans that did not open can hold edits that [TaskPlanStore.pending] does not show. */
+    private var savedPlansUnread = false
     private var planSupported = false
     @Volatile private var supportsOpenEnded: Boolean? = null
     private val centralizedAccountSync = CentralizedAccountSyncAggregate(
@@ -2338,10 +2340,12 @@ class TimerRepository(
                 adoptLocal = adoptLocal,
                 reset = reset,
             )
+            savedPlansUnread = false
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             CrashReporter.report(error)
+            savedPlansUnread = true
             planSyncError = true
         }
     }
@@ -5208,7 +5212,8 @@ class TimerRepository(
             actionMutex.withLock {
                 if (!acceptsCompletions(generation)) return@withLock
                 planSupported = error !is ApiException || error.statusCode != 404
-                planSyncError = planSupported && uploadablePendingTaskPlans().isNotEmpty()
+                planSyncError = planSupported &&
+                    (savedPlansUnread || uploadablePendingTaskPlans().isNotEmpty())
                 publish()
             }
         }

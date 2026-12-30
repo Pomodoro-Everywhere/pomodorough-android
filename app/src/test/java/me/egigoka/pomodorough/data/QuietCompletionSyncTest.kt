@@ -109,6 +109,20 @@ class QuietCompletionSyncTest {
         assertTrue(repository.state.value.completionSyncError)
     }
 
+    @Test
+    fun unreadablePlansKeepTheNoticeWhenARequestFails() = runBlocking {
+        repository.shutdownForTest()
+        database.openHelper.writableDatabase.execSQL("DROP TABLE pending_task_plans")
+        service.planFailures.set(0)
+        service.completionFailures.set(0)
+
+        repository = openRepository()
+        assertTrue(repository.state.value.planSyncError)
+        awaitFailedRequests()
+
+        assertTrue(repository.state.value.planSyncError)
+    }
+
     /** The second failure of each kind proves that the first one was published. */
     private suspend fun awaitFailedRequests() = withTimeout(10_000) {
         while (service.planFailures.get() < 1) delay(10)
