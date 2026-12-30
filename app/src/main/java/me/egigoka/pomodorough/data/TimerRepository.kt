@@ -2991,6 +2991,10 @@ class TimerRepository(
             if (localWorkspaceAdmissionBlocked()) return@withLock false
             val outcome = applyIrohExpiryLocked(timer)
             savedBreak = outcome.savedBreak
+            if (outcome.savedBreak || outcome.expired) {
+                lastReconciledCompletedIds = completedTimerIds(effectiveProjectedTimer(), projection.history)
+                pendingNaturalExpiryTimer = null
+            }
             outcome.expired
         }
         if (savedBreak) afterLocalMutation()
@@ -4573,8 +4577,8 @@ class TimerRepository(
             current.status == TimerStatus.Completed &&
             current.lastIntent?.type != CommandType.Finish
         ) {
-            if (current.id == suppressExpiryTimerId) return false
             pendingNaturalExpiryTimer = previousTimer
+            if (current.id == suppressExpiryTimerId) return false
             return applyIrohExpiryLocked(previousTimer).savedBreak
         }
         val filteredPrevious = if (suppressExpiryTimerId != null) {
