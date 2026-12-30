@@ -38,6 +38,7 @@ import me.egigoka.pomodorough.data.local.LocalStateEntity
 import me.egigoka.pomodorough.data.local.LocalWorkspaceSnapshot
 import me.egigoka.pomodorough.data.local.PomodoroughDatabase
 import me.egigoka.pomodorough.data.local.ReplicationSettingsEntity
+import me.egigoka.pomodorough.data.local.TimerDao
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import org.junit.After
@@ -375,8 +376,7 @@ class SkipReachesRoomTest {
         observedElapsedMs = elapsedMs,
     )
 
-    private suspend fun createActiveIrohRepository(): Triple<IrohRoomStore, LocalIrohTestController, TimerRepository> {
-        val dao = db.timerDao()
+    private suspend fun createActiveRoom(dao: TimerDao) {
         val initialLocal = LocalStateEntity(
             deviceId = "device-android",
             settingsJson = IrohJson.strict.encodeToString(TimerSettings()),
@@ -411,6 +411,11 @@ class SkipReachesRoomTest {
             settings = ReplicationSettingsEntity(mode = ReplicationMode.IROH.name, activeRoomId = roomId),
             snapshot = snapshot,
         )
+    }
+
+    private suspend fun createActiveIrohRepository(): Triple<IrohRoomStore, LocalIrohTestController, TimerRepository> {
+        val dao = db.timerDao()
+        createActiveRoom(dao)
         val store = IrohRoomStore(
             dao = dao,
             vault = IrohSecretVault(context, "qa065-test-${System.nanoTime()}"),
