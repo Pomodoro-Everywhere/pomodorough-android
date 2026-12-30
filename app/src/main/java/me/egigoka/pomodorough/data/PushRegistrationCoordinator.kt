@@ -44,6 +44,7 @@ class PushRegistrationCoordinator(
             true
         } catch (error: CancellationException) {
             throw error
+            // expected-silent: push wake registration is best-effort and retried on next sync/token refresh.
         } catch (_: Exception) {
             false
         }
@@ -57,6 +58,7 @@ class PushRegistrationCoordinator(
             true
         } catch (error: CancellationException) {
             throw error
+            // expected-silent: push unregistration is best-effort on sign-out and server cleans dead tokens.
         } catch (_: Exception) {
             false
         }
