@@ -128,9 +128,11 @@ class R50A04MutationPersistenceTest {
         assertTrue(commitBeforeInstall(window, "commit", "installCoreProjection"))
     }
 
+    // The timer commit moved from commitTimerCommand into commitTimerMutationLocked,
+    // which a skip that clears the ended session also calls.
     @Test
     fun timerCommandCommitReturnsRefusalOnStorageFailure() {
-        val window = functionWindow("fun commitTimerCommand(")
+        val window = functionWindow("fun commitTimerMutationLocked(")
         assertTrue(window.contains("RepositoryTimerCommandTransition"))
         assertTrue(window.contains("publishMutationCommitFailure"))
         assertTrue(window.contains("return false"))
@@ -167,7 +169,7 @@ class R50A04MutationPersistenceTest {
         val text = repositoryText()
         assertTrue(text.contains("fun publishMutationCommitFailure("))
         assertTrue(text.contains("fun clearMutationStorageNotice()"))
-        val timer = functionWindow("fun commitTimerCommand(")
+        val timer = functionWindow("fun commitTimerMutationLocked(")
         val timerFailure = timer.indexOf("publishMutationCommitFailure")
         assertTrue(timerFailure >= 0)
         assertTrue(timer.lastIndexOf("return false") > timerFailure)
@@ -184,7 +186,7 @@ class R50A04MutationPersistenceTest {
             "override suspend fun changeDuration(",
             "override suspend fun setAutoStart(",
             "fun commitSelectedTask(",
-            "fun commitTimerCommand(",
+            "fun commitTimerMutationLocked(",
             "fun commitTaskOperationLocked(",
             "private suspend fun finishLocalTimerLocked(",
             "override suspend fun cancelAndClearTimer()",

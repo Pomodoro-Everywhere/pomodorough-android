@@ -32,6 +32,7 @@ interface TimerRepositoryContract {
     suspend fun cancelAndClearTimer()
     suspend fun clearTimer()
     suspend fun selectPhase(phase: String)
+    suspend fun skipPhase(destination: String) = selectPhase(destination)
     suspend fun changeDuration(phase: String, delta: Int)
     suspend fun setAutoStart(enabled: Boolean)
     suspend fun selectTask(taskId: String?)

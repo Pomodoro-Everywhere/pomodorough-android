@@ -1963,7 +1963,7 @@ class TimerRepository(
         if (state.value.timer?.status in activeStatuses) cancelAndClearTimer()
         val destination = state.value.skipDestinationPhase ?: skipDestinationPhase()
         if (destination != null && destination != state.value.settings.selectedPhase) {
-            selectPhase(destination)
+            skipPhase(destination)
         }
     }
 
@@ -2160,7 +2160,7 @@ class TimerRepository(
                 projection.timer?.status in activeStatuses
             ) return@withLock
             if (phase == settings.selectedPhase) return@withLock
-            val proposedSettings = settings.copy(selectedPhase = phase)
+            val proposedSettings = settings.choosingPhase(phase)
             val proposedLocal = local.copy(settingsJson = json.encodeToString(proposedSettings))
             try {
                 mutationLock.commitAndInstall {
@@ -2185,6 +2185,88 @@ class TimerRepository(
             saved = true
         }
         if (saved || deleted) afterLocalMutation()
+    }
+
+    // A skip after an ended session clears that session, so the other devices leave its break too.
+    override suspend fun skipPhase(destination: String) {
+        initialize()
+        val saved = mutationLock.withLock {
+            finishPendingTaskDeletionThen { skipPhaseLocked(destination) }
+        }
+        if (saved) afterLocalMutation()
+    }
+
+    private suspend fun skipPhaseLocked(destination: String): Boolean {
+        if (mutationsBlocked() || destination !in TimerPhase.all ||
+            projection.timer?.status in activeStatuses
+        ) return false
+        val clear = timerClearedBySkip()?.let { planSkipLocked(it, destination) }
+        if (clear != null) return commitTimerMutationLocked(clear)
+        if (destination == settings.selectedPhase) return false
+        return commitPhaseLocked(settings.choosingPhase(destination))
+    }
+
+    private fun timerClearedBySkip(): CanonicalTimer? {
+        val timer = effectiveTimer() ?: return null
+        val decision = try {
+            coreSkipDestination.skip(
+                CoreSkipDestinationInput(
+                    sourcePhase = settings.selectedPhase,
+                    history = projection.history,
+                    reference = Instant.ofEpochMilli(currentTimeMillis()),
+                    zoneId = ZoneId.systemDefault(),
+                    canonicalTimer = timer,
+                ),
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            CrashReporter.report(error)
+            return null
+        }
+        return timer.takeIf { it.id == decision.clearTimerId }
+    }
+
+    private suspend fun planSkipLocked(timer: CanonicalTimer, destination: String): TimerCommandMutationPlan? {
+        val reservation = reserveMutation(count = 1, withDeviceSequences = true) ?: return null
+        return plannedMutation {
+            mutationCoordinator.skip(
+                TimerSkipMutationInput(
+                    state = timerMutationState(),
+                    endedTimer = timer,
+                    phase = destination,
+                    reservation = reservation,
+                    physicalNowMs = currentTimeMillis(),
+                ),
+            )
+        }
+    }
+
+    // The display drops a timer that history holds. The workspace keeps it until a clear or a start.
+    private fun effectiveTimer(): CanonicalTimer? =
+        projection.timer ?: canonicalTimer?.takeIf { pending.isEmpty() }
+
+    private suspend fun commitPhaseLocked(nextSettings: TimerSettings): Boolean {
+        val nextLocal = local.copy(settingsJson = json.encodeToString(nextSettings))
+        try {
+            mutationLock.commitAndInstall {
+                timerStore.saveState(nextLocal)
+                settings = nextSettings
+                local = nextLocal
+                selectedPhaseGeneration += 1L
+                clearMutationStorageNotice()
+                publish()
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            // CrashReporter via PhaseSelectionReporter (bounded, no payload).
+            handlePhaseSelectionFailure(error)
+            notice = appContext.getString(R.string.sync_stopped_after_a_local_failure)
+            publish()
+            return false
+        }
+        return true
     }
 
     override suspend fun changeDuration(phase: String, delta: Int) {
@@ -4113,6 +4195,10 @@ class TimerRepository(
                 ),
             )
         } ?: return false
+        return commitTimerMutationLocked(mutation)
+    }
+
+    private suspend fun commitTimerMutationLocked(mutation: TimerCommandMutationPlan): Boolean {
         try {
             mutationLock.commitAndInstall {
                 if (currentEventLogState() != null) {
@@ -4492,7 +4578,9 @@ class TimerRepository(
     suspend fun reloadWorkspace(mode: ReplicationMode = replicationMode()) {
         actionMutex.withLock {
             if (!workspaceReloadAdmitted(mode)) return@withLock
+            val timerBefore = effectiveTimer().takeIf { mode == ReplicationMode.IROH }
             installStoredWorkspace(timerStore.loadWorkspace())
+            timerBefore?.let { returnToFocusAfterPeerClearLocked(it) }
             openTaskPlans()
             publish()
             adoptReloadedLegacyDependencies()
@@ -4500,6 +4588,16 @@ class TimerRepository(
         if (mode == ReplicationMode.CENTRALIZED && foreground) {
             centralizedSyncRuntime.requestRevisionOpen()
         }
+    }
+
+    // Another device skipped the break after [timerBefore] and cleared it. Shared Core decides
+    // whether this device follows; a break that the person chose here stays.
+    private suspend fun returnToFocusAfterPeerClearLocked(timerBefore: CanonicalTimer) {
+        if (settings.selectedPhase == TimerPhase.Focus) return
+        val phase = coreSkipDestination.phaseAfterPeerClear(
+            settings, timerBefore, effectiveTimer(), projection.history,
+        )
+        if (phase != settings.selectedPhase) commitPhaseLocked(settings.advancingPhase(phase))
     }
 
     private fun workspaceReloadAdmitted(mode: ReplicationMode): Boolean =

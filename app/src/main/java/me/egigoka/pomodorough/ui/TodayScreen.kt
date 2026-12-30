@@ -766,7 +766,7 @@ private fun TodaySecondaryActions(
         controls.hasActiveCompletionAlert -> TodayStopSoundButton(state.ready, actions.onStopSound, buttonModifier)
         else -> skipDestinationPhase(state)?.let { destination ->
             OutlinedButton(
-                onClick = { actions.onSelectPhase(destination) }, enabled = state.ready,
+                onClick = { actions.onSkipPhase(destination) }, enabled = state.ready,
                 modifier = buttonModifier.heightIn(min = 48.dp), border = border,
             ) { Text(stringResource(R.string.skip_to_phase, phaseLabel(destination).lowercase())) }
         }

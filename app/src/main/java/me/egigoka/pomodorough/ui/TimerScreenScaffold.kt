@@ -521,6 +521,7 @@ private fun timerContentActions(actions: TimerScreenActions, dialogs: TimerDialo
         onSelectTask = actions.onSelectTask,
         onAddTask = actions.onAddTask,
         onSelectPhase = actions.onSelectPhase,
+        onSkipPhase = actions.onSkipPhase,
         onContinueFocus = { taskId -> actions.taskEditing.onRepeatFocus?.invoke(taskId) },
         onStopForNow = actions.onClearTimer,
     ),

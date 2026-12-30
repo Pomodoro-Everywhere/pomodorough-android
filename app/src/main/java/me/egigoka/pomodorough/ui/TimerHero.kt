@@ -236,6 +236,7 @@ internal data class TimerHeroActions(
     val onAddTask: AddTimerTask? = null,
     val onContinueFocus: (String?) -> Unit = {},
     val onStopForNow: () -> Unit = {},
+    val onSkipPhase: (String) -> Unit = onSelectPhase,
 )
 
 internal data class TimerControlState(
@@ -375,7 +376,7 @@ internal fun PortraitTimerActions(state: TimerHeroState, actions: TimerHeroActio
     } else if (controls.hasActiveCompletionAlert) {
         PortraitStopSoundAction(actions.onStopSound, state.ready, palette)
     } else if (!breakJustEnded(state.timer)) {
-        PortraitSkipAction(state, actions.onSelectPhase, palette)
+        PortraitSkipAction(state, actions.onSkipPhase, palette)
     }
 }
 
@@ -386,10 +387,10 @@ internal fun skipDestinationPhase(state: TimerHeroState): String? =
     state.skipDestinationPhase?.takeIf { !timerControlState(state).active && it != state.settings.selectedPhase }
 
 @Composable
-private fun PortraitSkipAction(state: TimerHeroState, onSelectPhase: (String) -> Unit, palette: PhasePalette) {
+private fun PortraitSkipAction(state: TimerHeroState, onSkipPhase: (String) -> Unit, palette: PhasePalette) {
     val destination = skipDestinationPhase(state) ?: return
     OutlinedButton(
-        onClick = { onSelectPhase(destination) },
+        onClick = { onSkipPhase(destination) },
         enabled = state.ready,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         colors = outlinedHeroButtonColors(),
@@ -577,16 +578,16 @@ internal fun LandscapeTimerActions(state: TimerHeroState, actions: TimerHeroActi
         } else if (controls.hasActiveCompletionAlert) {
             LandscapeStopSoundAction(actions.onStopSound, state.ready)
         } else if (!breakJustEnded(state.timer)) {
-            LandscapeSkipAction(state, actions.onSelectPhase)
+            LandscapeSkipAction(state, actions.onSkipPhase)
         }
     }
 }
 
 @Composable
-private fun LandscapeSkipAction(state: TimerHeroState, onSelectPhase: (String) -> Unit) {
+private fun LandscapeSkipAction(state: TimerHeroState, onSkipPhase: (String) -> Unit) {
     val destination = skipDestinationPhase(state) ?: return
     InkSurfaceOutlinedButton(
-        onClick = { onSelectPhase(destination) },
+        onClick = { onSkipPhase(destination) },
         enabled = state.ready,
         border = BorderStroke(1.5.dp, panelInk(Cloud).copy(alpha = 0.55f)),
         modifier = Modifier.heightIn(min = 48.dp),

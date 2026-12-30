@@ -97,5 +97,5 @@ private fun RemoteLabel(text: String) {
 internal fun remoteNext(hero: TimerHeroState, actions: TimerHeroActions): (() -> Unit)? {
     if (timerControlState(hero).active) return actions.onFinishTimer
     val destination = skipDestinationPhase(hero) ?: return null
-    return { actions.onSelectPhase(destination) }
+    return { actions.onSkipPhase(destination) }
 }

@@ -544,7 +544,15 @@ data class TimerSettings(
     val longBreakMinutes: Int = 15,
     val autoStartBreaks: Boolean = false,
     val durationsMs: DurationsMs? = null,
+    // False after a session ended and moved the phase. Another device may then move it back.
+    val phaseChosenByUser: Boolean = false,
 ) {
+    fun choosingPhase(phase: String) = copy(selectedPhase = phase, phaseChosenByUser = true)
+
+    fun advancingPhase(phase: String) = copy(selectedPhase = phase, phaseChosenByUser = false)
+
+    fun followingPhase(phase: String) = if (phase == selectedPhase) this else advancingPhase(phase)
+
     fun effectiveDurationsMs() = durationsMs ?: DurationsMs(
         focus = focusMinutes * 60_000L,
         shortBreak = shortBreakMinutes * 60_000L,
