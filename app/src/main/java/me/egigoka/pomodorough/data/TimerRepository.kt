@@ -6495,7 +6495,9 @@ class TimerRepository(
             completedTaskIds = if (accountQuarantined || taskScope.isEmpty()) emptySet() else taskCompletions.journal.completed,
             taskWorkspace = if (accountQuarantined) "" else taskScope,
             lastSyncAtMs = lastSyncAtMs.takeUnless { accountQuarantined },
-            completionSyncError = completionSyncError && !accountQuarantined,
+            completionSyncError = completionSyncError && !accountQuarantined &&
+                completionSupported && taskScope.isNotEmpty() &&
+                tasks.any { it.id in taskCompletions.journal.waiting },
             settings = if (accountQuarantined) TimerSettings() else settings,
             pendingCounts = publishedPendingCounts(accountQuarantined),
             oldestPendingAtMs = oldestPendingAtMs().takeUnless { accountQuarantined },
@@ -6513,7 +6515,7 @@ class TimerRepository(
             nextBreakDurationMs = if (accountQuarantined) null else nextBreakDurationMs(),
             todayPlan = if (accountQuarantined || taskScope.isEmpty()) emptyList() else taskPlans.todayList,
             laterPlan = if (accountQuarantined || taskScope.isEmpty()) emptyList() else taskPlans.laterList,
-            planSyncError = planSyncError && !accountQuarantined,
+            planSyncError = planSyncError && !accountQuarantined && uploadablePendingTaskPlans().isNotEmpty(),
         ))
     }
 
