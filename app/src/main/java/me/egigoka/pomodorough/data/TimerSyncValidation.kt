@@ -307,9 +307,7 @@ internal object TimerSyncValidation {
             "$source returned duplicate history identities")
         protocolRequire(history.map(HistoryItem::timerId).toSet().size == history.size,
             "$source returned duplicate history timer identities")
-        val commandIds = history.mapNotNull(HistoryItem::commandId)
-        protocolRequire(commandIds.toSet().size == commandIds.size,
-            "$source returned duplicate history command identities")
+        // Rows may share a commandId: one command ends its own session and the one it displaces.
         history.forEach { validateHistoryItem(it, source) }
     }
 

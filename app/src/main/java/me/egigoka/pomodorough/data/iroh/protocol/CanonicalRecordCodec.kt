@@ -232,10 +232,6 @@ data class IrohOperationRecord(
                 value.history.map(HistoryItem::timerId).toSet().size == value.history.size
             ) { "Genesis history contains duplicate identities" }
             value.history.forEach(::validateHistory)
-            val commandIds = value.history.mapNotNull(HistoryItem::commandId)
-            require(commandIds.toSet().size == commandIds.size) {
-                "Genesis history contains duplicate command identities"
-            }
         }
 
         private fun validateGenesisShape(operation: JsonObject) {
