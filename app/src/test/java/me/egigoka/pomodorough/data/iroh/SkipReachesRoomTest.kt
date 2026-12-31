@@ -388,6 +388,23 @@ class SkipReachesRoomTest {
     }
 
     @Test
+    fun aSkipOfferedBeforeThePeerFinishedChangesNothing() = runBlocking {
+        val (store, _, repo) = createActiveIrohRepository()
+        repo.reloadWorkspace(ReplicationMode.IROH)
+        val offered = requireNotNull(repo.state.value.skipDestinationPhase)
+        assertEquals(TimerPhase.ShortBreak, offered)
+        insertRemoteFinishedFocus(store)
+
+        repo.skipPhase(offered)
+
+        assertEquals(emptyList<String>(), clearedTimers())
+        assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
+        val stored = requireNotNull(db.timerDao().localState()).canonicalTimerJson
+        assertEquals(PEER_FOCUS, json.decodeFromString<CanonicalTimer>(requireNotNull(stored)).id)
+        assertEquals(TimerPhase.Focus, repo.state.value.skipDestinationPhase)
+    }
+
+    @Test
     fun aSkippedBreakStartsTheNextFocus() = runBlocking {
         val (_, _, repo) = createActiveIrohRepository()
         finishFocus(repo)

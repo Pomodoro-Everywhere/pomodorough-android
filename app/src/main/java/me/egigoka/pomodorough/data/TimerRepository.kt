@@ -2230,6 +2230,8 @@ class TimerRepository(
             // so the devices stay together.
             val decision = skipDecision(timer) ?: return false
             if (decision.clearTimerId == timer.id) {
+                // A peer finish can load after the skip was offered. Its phase is then out of date.
+                if (decision.phase != destination) return false
                 val clear = planSkipLocked(timer, destination) ?: return false
                 return commitTimerMutationLocked(clear)
             }
