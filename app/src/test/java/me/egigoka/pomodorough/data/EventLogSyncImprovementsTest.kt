@@ -4,6 +4,8 @@ import java.io.File
 import java.util.Base64
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.egigoka.pomodorough.core.SharedCore
 import me.egigoka.pomodorough.data.iroh.IrohInviteV3
@@ -34,6 +36,11 @@ class EventLogSyncImprovementsTest {
 
     private fun coreCall(operation: String, inputJson: String): String =
         core.dispatch(operation, inputJson).toString()
+
+    // Core compares fingerprints only when both come from the same Core version.
+    private fun bundledCoreVersion(): String =
+        json.parseToJsonElement(coreCall("core.version", "{}"))
+            .jsonObject.getValue("coreVersion").jsonPrimitive.content
 
     @Test
     fun clockSkewRejectionRestampsAndResetsMaxAtMsWithoutDroppingEdit() {
@@ -150,7 +157,7 @@ class EventLogSyncImprovementsTest {
             logEpoch = 1L,
             headSeq = 1L,
             baseSeq = 1L,
-            fingerprint = "0.66.1:deadbeef",
+            fingerprint = "${bundledCoreVersion()}:deadbeef",
         )
         val (healing, outcome) = EventLogRuntime.applySyncResponse(persisted, mismatchResp, req, ::coreCall)
         assertNotNull(outcome.divergence)

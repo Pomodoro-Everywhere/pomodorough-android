@@ -19,6 +19,8 @@ RELEASE_IROH_SOURCE = ROOT / "app" / "src" / "androidTest" / "java" / "me" / "eg
 PROVENANCE_SCRIPT = ROOT / "scripts" / "verify_shared_core_provenance.py"
 CRASH_REPORTING_CONSENT_SOURCE = ROOT / "app" / "src" / "main" / "java" / "me" / "egigoka" / "pomodorough" / "crash" / "CrashReportingConsent.kt"
 EMULATOR_RUNNER_SCRIPT = ROOT / ".github" / "scripts" / "run-android-emulator.py"
+CORE_PINS = ROOT / "app" / "src" / "main" / "assets" / "shared_core.properties"
+CORE_WASM = ROOT / "app" / "src" / "main" / "assets" / "pomodorough_core.wasm"
 VALID_WASM = b"\0asm\x01\0\0\0"
 DIFFERENT_VALID_WASM = VALID_WASM + b"\0\x01\0"
 
@@ -39,14 +41,15 @@ class CIWorkflowTests(unittest.TestCase):
     def test_pinned_shared_core_is_rebuilt_and_contract_verified(self) -> None:
         workflow = CI_WORKFLOW.read_text(encoding="utf-8")
 
-        self.assertIn(
-            'CORE_COMMIT: "879ff87900035b6e02558aef86498d567af1f3ba"',
-            workflow,
+        pins = dict(
+            line.split("=", 1)
+            for line in CORE_PINS.read_text(encoding="utf-8").splitlines()
         )
-        self.assertIn(
-            'CORE_SHA256: "51a1e2efa7857ffea0973d809378cceead674efe5f02b710cd3c0c69e2321d90"',
-            workflow,
+        self.assertEqual(
+            hashlib.sha256(CORE_WASM.read_bytes()).hexdigest(), pins["CORE_SHA256"]
         )
+        self.assertIn(f'CORE_COMMIT: "{pins["CORE_COMMIT"]}"', workflow)
+        self.assertIn(f'CORE_SHA256: "{pins["CORE_SHA256"]}"', workflow)
         self.assertIn("repository: Pomodoro-Everywhere/pomodorough-core", workflow)
         self.assertIn("ref: ${{ env.CORE_COMMIT }}", workflow)
         self.assertIn(
