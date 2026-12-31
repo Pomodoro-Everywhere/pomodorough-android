@@ -521,6 +521,39 @@ class SkipReachesRoomTest {
     }
 
     @Test
+    fun anEarlierFailureDoesNotKeepARoomFinishFromTheReturnOfTheApp() = runBlocking {
+        val repo = createRepositoryWithTwoFailures()
+
+        repo.onForeground()
+
+        assertTrue(repo.finishExpiredTimer())
+    }
+
+    @Test
+    fun anEarlierFailureDoesNotKeepARoomFinishFromTheNextUpdate() = runBlocking {
+        val repo = createRepositoryWithTwoFailures()
+
+        repo.reloadWorkspace(ReplicationMode.IROH)
+
+        assertTrue(repo.finishExpiredTimer())
+    }
+
+    // A pause fails on the clock, then the finish of the same session fails on the room.
+    private suspend fun createRepositoryWithTwoFailures(): TimerRepository {
+        val (_, controller, repo) = createActiveIrohRepository()
+        repo.submitStartText("1 Skip", openEndedDefault = false)
+        nowMs -= 60L * 60_000L
+        repo.toggleTimer()
+        assertEquals(context.getString(R.string.local_clock_out_of_range), repo.state.value.notice)
+        nowMs += 60L * 60_000L + 60_500L
+        controller.refreshFails = true
+        assertFalse(repo.finishExpiredTimer())
+        assertFalse(repo.finishExpiredTimer())
+        controller.refreshFails = false
+        return repo
+    }
+
+    @Test
     fun aSkipShownForAnEarlierSessionKeepsAPeerSessionThatLoadedSince() = runBlocking {
         val (store, _, repo) = createActiveIrohRepository()
         val focusId = finishFocus(repo)

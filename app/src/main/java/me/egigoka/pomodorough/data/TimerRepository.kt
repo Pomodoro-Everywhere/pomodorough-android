@@ -377,8 +377,9 @@ class TimerRepository(
     // Startup or a held legacy queue left no workspace to reload or expire. A failed action keeps
     // the stored workspace whole, so it sets only mutationFailure and peer updates still load.
     private var workspaceHeld = false
-    @Volatile private var failedRoomExpiryTimerId: String? = null
-    private var failedExpiryTimerId: String? = null
+    // The tick asks twice a second, so a failed automatic finish waits. The next saved action, a
+    // reload with new data or the return of the app allows another attempt.
+    @Volatile private var failedExpiryTimerId: String? = null
     private var selectedPhaseGeneration = 0L
     private var lastReloadedWorkspaceKey: String? = null
     private var lastReconciledCompletedIds: Set<String> = emptySet()
@@ -784,6 +785,7 @@ class TimerRepository(
     // The record write now committed, so the retry notice from an earlier attempt is stale.
     private fun clearLegacyRetryNotice() {
         workspaceHeld = false
+        failedExpiryTimerId = null
         if (mutationFailure != appContext.getString(R.string.legacy_dependency_recovery_not_saved)) return
         if (notice == mutationFailure) notice = null
         mutationFailure = null
@@ -794,6 +796,7 @@ class TimerRepository(
     // and workspace reload.
     private fun clearMutationFailure() {
         if (heldLegacyDependencyNotice() != null) return
+        failedExpiryTimerId = null
         if (notice == mutationFailure) notice = null
         mutationFailure = null
         workspaceHeld = false
@@ -3105,10 +3108,7 @@ class TimerRepository(
             if (localWorkspaceAdmissionBlocked()) return@withLock null
             expirableTimer()?.takeIf { expectedTimerId == null || it.id == expectedTimerId }
         } ?: return false
-        // The tick asks twice a second. One failed finish waits for the next saved action.
-        if (mutationFailure != null && failedExpiryTimerId == timer.id) return false
-        // A failed room finish waits for the next room update or for the app to return.
-        if (failedRoomExpiryTimerId == timer.id) return false
+        if (failedExpiryTimerId == timer.id) return false
         if (timer.status != TimerStatus.Running ||
             TimerPresentation.elapsedAt(timer, currentTimeMillis()) < timer.elapsedLimitMs
         ) return false
@@ -3153,7 +3153,7 @@ class TimerRepository(
         throw error
     } catch (error: Exception) {
         CrashReporter.report(error)
-        failedRoomExpiryTimerId = timer.id
+        failedExpiryTimerId = timer.id
         conflict = error.message ?: appContext.getString(R.string.iroh_room_projection_could_not_be_refreshed)
         publish()
         false
@@ -3779,7 +3779,7 @@ class TimerRepository(
 
     override fun onForeground() {
         centralizedSyncRuntime.markForeground(true)
-        failedRoomExpiryTimerId = null
+        failedExpiryTimerId = null
         val accountQuarantined = accountNetworkBlocked()
         if (!accountQuarantined) replication?.onForeground()
         if (!accountQuarantined && replicationMode() == ReplicationMode.CENTRALIZED) {
@@ -4690,7 +4690,7 @@ class TimerRepository(
         mutationLock.withLock {
             if (!workspaceReloadAdmitted(mode)) return@withLock
             // The finish attempt's own reloads name their timer. Any other reload carries new data.
-            if (suppressExpiryTimerId == null) failedRoomExpiryTimerId = null
+            if (suppressExpiryTimerId == null) failedExpiryTimerId = null
             val previousTimer = pendingNaturalExpiryTimer ?: projection.timer
             val workspaceKey = workspaceReloadKey(mode)
             val sameIrohRoom = mode == ReplicationMode.IROH && lastReloadedWorkspaceKey == workspaceKey
