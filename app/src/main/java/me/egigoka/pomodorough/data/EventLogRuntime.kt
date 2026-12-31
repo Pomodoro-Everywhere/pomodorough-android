@@ -1,6 +1,7 @@
 package me.egigoka.pomodorough.data
 
 import java.security.MessageDigest
+import java.time.Instant
 import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -11,6 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import me.egigoka.pomodorough.data.local.LocalStateEntity
 
@@ -488,6 +490,28 @@ internal object EventLogRuntime {
         val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall)
         val raw = engine.reduce(maxOf(nowMs, persisted.maxAtMs, 1L))
         return decodeProjection(raw)
+    }
+
+    /**
+     * Shows the session this device owns as running until it finishes it. The log completes a
+     * session that ran out, but the owner still has to record its end, start its break and
+     * announce it. Without the ownership nothing on this device would ever end it.
+     */
+    fun withOwnedSessionOpen(
+        persisted: PersistedEventLogState,
+        projection: EventLogReduceProjection,
+        ownedTimerId: String?,
+        coreCall: CoreJsonCaller,
+    ): EventLogReduceProjection {
+        val timer = projection.canonicalTimer ?: return projection
+        val intent = timer.lastIntent ?: return projection
+        if (timer.status != TimerStatus.Completed || timer.id != ownedTimerId ||
+            intent.type !in setOf(CommandType.Start, CommandType.Resume)
+        ) return projection
+        val setGoingMs = Instant.parse(intent.occurredAt).toEpochMilli()
+        val compactedAtMs = persisted.snapshot?.get("compactedAtMs")?.jsonPrimitive?.longOrNull ?: 0L
+        val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall, wireJson)
+        return decodeProjection(engine.reduce(maxOf(setGoingMs, compactedAtMs)))
     }
 
     fun normalizePlanEditId(record: TaskPlanRecord): TaskPlanRecord {

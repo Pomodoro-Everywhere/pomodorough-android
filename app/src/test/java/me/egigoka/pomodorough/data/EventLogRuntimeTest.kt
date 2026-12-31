@@ -161,6 +161,46 @@ class EventLogRuntimeTest {
     }
 
     @Test
+    fun aSyncAfterTheEndLeavesTheOwnedSessionToFinish() {
+        val afterSync = syncAfterAFocusRanOut(ownedTimerId = RanOutTimerId)
+
+        assertEquals(TimerStatus.Running, afterSync.canonicalTimer?.status)
+        assertTrue(afterSync.history.isEmpty())
+    }
+
+    @Test
+    fun aSyncAfterTheEndCompletesASessionThisDeviceDoesNotOwn() {
+        val afterSync = syncAfterAFocusRanOut(ownedTimerId = null)
+
+        assertEquals(TimerStatus.Completed, afterSync.canonicalTimer?.status)
+        assertEquals(1, afterSync.history.size)
+    }
+
+    private fun syncAfterAFocusRanOut(ownedTimerId: String?): EventLogReduceProjection {
+        val adopted = EventLogRuntime.beginAdoption(freshLocal(0L), queuesEmpty = true, hasPendingBoardEdits = false)
+        val persisted = EventLogRuntime.parseState(adopted)!!
+        val start = SyncV2Event(
+            seq = 1L,
+            id = UUID.randomUUID().toString(),
+            deviceId = "android-dev-1",
+            originSeq = 1L,
+            atMs = 1_750_000_000_000L,
+            action = buildJsonObject {
+                put("type", "timer.start")
+                put("timerId", RanOutTimerId)
+                put("phase", "focus")
+                put("plannedDurationMs", 60_000L)
+            },
+        )
+        val response = SyncV2Response(
+            serverTimeMs = start.atMs + 61_000L, logEpoch = 1L, headSeq = 1L, events = listOf(start),
+        )
+        val request = EventLogRuntime.buildSyncRequest(persisted, ::coreCall)
+        val (synced, outcome) = EventLogRuntime.applySyncResponse(persisted, response, request, ::coreCall)
+        return EventLogRuntime.withOwnedSessionOpen(synced, outcome.projection, ownedTimerId, ::coreCall)
+    }
+
+    @Test
     fun activeV2RecordsAllActionsAndBlocksWhileCutoverIncomplete() {
         val base = freshLocal(0L)
         val adopted = EventLogRuntime.beginAdoption(base, queuesEmpty = true, hasPendingBoardEdits = false)
@@ -408,5 +448,9 @@ class EventLogRuntimeTest {
         } finally {
             runtime.shutdown()
         }
+    }
+
+    private companion object {
+        const val RanOutTimerId = "7b0c1f0e-3a55-4f0e-9d3c-5d1f6f1f2a10"
     }
 }

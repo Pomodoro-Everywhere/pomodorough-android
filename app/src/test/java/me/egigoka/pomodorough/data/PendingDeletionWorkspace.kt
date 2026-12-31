@@ -40,6 +40,7 @@ import org.junit.Assert.assertTrue
 internal class PendingDeletionWorkspace(
     private val account: User? = null,
     private val online: Boolean = false,
+    private val clockMs: () -> Long = System::currentTimeMillis,
 ) {
     val context: Context = ApplicationProvider.getApplicationContext()
     val markers = PendingTaskDeletionMarkerStore(
@@ -82,6 +83,7 @@ internal class PendingDeletionWorkspace(
             auth = auth,
             json = json,
             networkAvailable = { online },
+            currentTimeMillis = clockMs,
             sharedCoreDispatch = ::dispatch,
             replication = replication,
             workspaceCoordinator = coordinator,
@@ -148,6 +150,11 @@ internal class PendingDeletionWorkspace(
 
     /** The stored local workspace row, as the next process reads it. */
     suspend fun storedLocal(): LocalStateEntity = requireNotNull(database.timerDao().localState())
+
+    /** Leaves the stored timer without its owner, as a restart does after the session was shown as ended. */
+    suspend fun dropStoredTimerOwnership() {
+        database.timerDao().insertState(storedLocal().copy(ownedTimerId = null))
+    }
 
     /** Updates the stored local owner row, standing in for a workspace owner swap in storage. */
     suspend fun replaceStoredOwner(owner: User) {
