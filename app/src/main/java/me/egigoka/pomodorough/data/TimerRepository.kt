@@ -210,6 +210,8 @@ class TimerRepository(
     private var completionSyncError = false
     private var completionSupported = false
     private var planSyncError = false
+    /** Saved plans that did not open can hold edits, so plans do not sync until they open. */
+    private var unreadPlansOpen: TaskPlansOpen? = null
     private var planSupported = false
     @Volatile private var supportsOpenEnded: Boolean? = null
     private val centralizedAccountSync = CentralizedAccountSyncAggregate(
@@ -2326,22 +2328,29 @@ class TimerRepository(
     private fun currentLocalDay(): String =
         Instant.ofEpochMilli(currentTimeMillis()).atZone(ZoneId.systemDefault()).toLocalDate().toString()
 
+    private data class TaskPlansOpen(val scope: String, val adoptLocal: Boolean, val reset: Boolean)
+
     private suspend fun openTaskPlans(adoptLocal: Boolean = false, reset: Boolean = false) {
         if (taskScope.isEmpty()) return
+        val requested = TaskPlansOpen(taskScope, adoptLocal, reset)
+        // A plain open must not drop the move or reset that failed for this scope.
+        val open = unreadPlansOpen?.takeIf { it.scope == taskScope && !adoptLocal && !reset } ?: requested
         try {
             taskPlans.open(
-                nextScope = taskScope,
+                nextScope = open.scope,
                 today = currentLocalDay(),
                 tasks = tasks,
                 completedTaskIds = taskCompletions.journal.completed,
                 nowMs = currentTimeMillis(),
-                adoptLocal = adoptLocal,
-                reset = reset,
+                adoptLocal = open.adoptLocal,
+                reset = open.reset,
             )
+            unreadPlansOpen = null
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             CrashReporter.report(error)
+            unreadPlansOpen = open
             planSyncError = true
         }
     }
@@ -2375,7 +2384,11 @@ class TimerRepository(
         mutationLock.withLock {
             if (mutationsBlocked() || taskScope.isEmpty()) return@withLock
             mutated = mutationLock.commitAndInstall {
-                applyDayPlanLocked(action).also { if (it) publish() }
+                val plansWaited = unreadPlansOpen != null
+                val edited = applyDayPlanLocked(action)
+                // The waiting move or reset replaces the lists even when the action changes nothing.
+                if (edited || (plansWaited && unreadPlansOpen == null)) publish()
+                edited
             }
         }
         if (!mutated) return
@@ -2406,6 +2419,9 @@ class TimerRepository(
             }
             edits.isNotEmpty()
         } else {
+            // A move or reset that is still waiting replaces the saved plans, so it runs before the edit.
+            if (unreadPlansOpen != null) openTaskPlans()
+            if (unreadPlansOpen != null) return false
             taskPlans.applyAction(
                 today = currentLocalDay(),
                 tasks = tasks,
@@ -5178,6 +5194,11 @@ class TimerRepository(
         try {
             val sent = actionMutex.withLock {
                 if (!acceptsCompletions(generation)) return@withLock null
+                if (unreadPlansOpen != null) {
+                    openTaskPlans()
+                    publish()
+                    if (unreadPlansOpen != null) return@withLock null
+                }
                 taskPlans.bindIncarnation(incarnation)
                 taskPlans.uploadRequest(serverTaskIds)
             } ?: return
@@ -5208,7 +5229,7 @@ class TimerRepository(
             actionMutex.withLock {
                 if (!acceptsCompletions(generation)) return@withLock
                 planSupported = error !is ApiException || error.statusCode != 404
-                planSyncError = planSupported
+                planSyncError = planSupported && uploadablePendingTaskPlans().isNotEmpty()
                 publish()
             }
         }
@@ -5248,7 +5269,8 @@ class TimerRepository(
             actionMutex.withLock {
                 if (!acceptsCompletions(generation)) return@withLock
                 completionSupported = error !is ApiException || error.statusCode != 404
-                completionSyncError = completionSupported
+                completionSyncError = completionSupported &&
+                    tasks.any { it.id in taskCompletions.journal.waiting }
                 publish()
             }
         }
