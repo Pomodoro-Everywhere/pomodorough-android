@@ -789,6 +789,9 @@ internal class CentralizedSyncCoordinator(
     ): String {
         val newest = newestRemoteCompletion(snapshot, canonicalResponse, sentCommands)
             ?: return currentPhase
+        // Another phase than the one that ended stays when the person picked it here.
+        val chosen = snapshot.settings.phaseChosenByUser && currentPhase == snapshot.settings.selectedPhase
+        if (chosen && currentPhase != newest.phase) return currentPhase
         return remotePhaseAfterCompletion(snapshot, canonicalResponse, newest)
     }
 

@@ -171,6 +171,25 @@ class R43A04RemoteCompletionTest {
     }
 
     @Test
+    fun breakChosenBeforeThePeerFinishedStays() = assertPhaseAfterRemoteFocus(TimerPhase.LongBreak, TimerPhase.LongBreak)
+
+    @Test
+    fun focusChosenBeforeThePeerFinishedStillAdvances() =
+        assertPhaseAfterRemoteFocus(TimerPhase.Focus, TimerPhase.ShortBreak)
+
+    private fun assertPhaseAfterRemoteFocus(chosen: String, expected: String) {
+        val initial = remoteSnapshot(selectedPhase = TimerPhase.Focus, canonicalHistory = emptyList())
+        val snapshot = initial.copy(settings = initial.settings.choosingPhase(chosen))
+        val finished = completed("history-remote-1", "remote-focus-1", "remote-finish-1", TimerPhase.Focus, RemoteTime)
+
+        val result = coordinator.applySync(
+            applicationInput(snapshot, attempt(snapshot), response(history = listOf(finished))),
+        )
+
+        assertEquals(expected, result.projected.settings.selectedPhase)
+    }
+
+    @Test
     fun bootstrapInstallationAdvancesRemoteFocus() {
         val snapshot = remoteSnapshot(
             selectedPhase = TimerPhase.Focus,

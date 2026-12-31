@@ -365,6 +365,11 @@ class TimerRepository(
     private var replicationStartupReadFailed = false
     private var credentialRecoveryRequired = false
     private var mutationFailure: String? = null
+    // Startup or a held legacy queue left no workspace to reload or expire. A failed action keeps
+    // the stored workspace whole, so it sets only mutationFailure and peer updates still load.
+    private var workspaceHeld = false
+    @Volatile private var offeredSkipTimerId: String? = null
+    private var failedExpiryTimerId: String? = null
     private var selectedPhaseGeneration = 0L
     private var lastReloadedWorkspaceKey: String? = null
     private var lastReconciledCompletedIds: Set<String> = emptySet()
@@ -721,6 +726,7 @@ class TimerRepository(
         // mutation return early from here on. One bounded report, without error text, records it.
         CorruptStateReporter.report(CorruptStateCategory.ProjectionRuntimeStartup)
         mutationFailure = projectionFailureMessage(error)
+        workspaceHeld = true
         notice = mutationFailure
         finishFailedInitialization()
         return false
@@ -768,6 +774,7 @@ class TimerRepository(
 
     // The record write now committed, so the retry notice from an earlier attempt is stale.
     private fun clearLegacyRetryNotice() {
+        workspaceHeld = false
         if (mutationFailure != appContext.getString(R.string.legacy_dependency_recovery_not_saved)) return
         if (notice == mutationFailure) notice = null
         mutationFailure = null
@@ -780,6 +787,7 @@ class TimerRepository(
         if (heldLegacyDependencyNotice() != null) return
         if (notice == mutationFailure) notice = null
         mutationFailure = null
+        workspaceHeld = false
     }
 
     private fun legacyDependencyGate(): LegacyDependencyGate = when {
@@ -806,6 +814,7 @@ class TimerRepository(
                 conflict = mutationFailure
             }
         }
+        workspaceHeld = true
         notice = mutationFailure
         // A reload during a retry delay can hold the next attempt; the notice replaces "retrying".
         retrying = false
@@ -1593,6 +1602,7 @@ class TimerRepository(
             localMutationCorrupted = false
             credentialRecoveryRequired = false
             mutationFailure = null
+            workspaceHeld = false
         }
         if (resetSelection) selectedTaskId = null
         user = null
@@ -2212,20 +2222,24 @@ class TimerRepository(
     }
 
     // A skip after an ended session clears that session, so the other devices leave its break too.
-    override suspend fun skipPhase(destination: String) {
+    override suspend fun skipPhase(destination: String, endedTimerId: String?) {
+        // Read before initialize(), which can load a session that a peer ran after the offer.
+        val offeredTimerId = endedTimerId ?: offeredSkipTimerId
         initialize()
         val saved = mutationLock.withLock {
-            finishPendingTaskDeletionThen { skipPhaseLocked(destination) }
+            finishPendingTaskDeletionThen { skipPhaseLocked(destination, offeredTimerId) }
         }
         if (saved) afterLocalMutation()
     }
 
-    private suspend fun skipPhaseLocked(destination: String): Boolean {
+    private suspend fun skipPhaseLocked(destination: String, offeredTimerId: String?): Boolean {
         if (mutationsBlocked() || destination !in TimerPhase.all ||
             projection.timer?.status in activeStatuses
         ) return false
         val timer = effectiveTimer()
         if (timer != null) {
+            // The skip was offered for an earlier session. It must not clear this newer one.
+            if (timer.id != offeredTimerId) return false
             // A skip that Core cannot decide or that cannot send its clear changes nothing,
             // so the devices stay together.
             val decision = skipDecision(timer) ?: return false
@@ -3083,6 +3097,8 @@ class TimerRepository(
             if (localWorkspaceAdmissionBlocked()) return@withLock null
             expirableTimer()?.takeIf { expectedTimerId == null || it.id == expectedTimerId }
         } ?: return false
+        // The tick asks twice a second. One failed finish waits for the next saved action.
+        if (mutationFailure != null && failedExpiryTimerId == timer.id) return false
         if (timer.status != TimerStatus.Running ||
             TimerPresentation.elapsedAt(timer, currentTimeMillis()) < timer.elapsedLimitMs
         ) return false
@@ -3090,12 +3106,13 @@ class TimerRepository(
         if (replicationMode() != ReplicationMode.CENTRALIZED) {
             reloadWorkspace(replicationMode(), suppressExpiryTimerId = timer.id)
         }
-        if (replicationMode() == ReplicationMode.IROH) return finishExpiredIrohTimer(timer)
-        return finishLocalTimer(
-            onlyIfExpired = true,
-            allowWhileLoading = true,
-            expectedTimerId = expectedTimerId,
-        )
+        val finished = if (replicationMode() == ReplicationMode.IROH) {
+            finishExpiredIrohTimer(timer)
+        } else {
+            finishLocalTimer(onlyIfExpired = true, allowWhileLoading = true, expectedTimerId = expectedTimerId)
+        }
+        if (!finished && mutationFailure != null) failedExpiryTimerId = timer.id
+        return finished
     }
 
     private fun expirableTimer(): CanonicalTimer? = projection.timer
@@ -4718,8 +4735,7 @@ class TimerRepository(
         }
         val nextPhase = nextPhaseAfterCompletion(filteredPrevious, current, projection.history) ?: return false
         // With no timer left, the peer already skipped the session it finished, so the break is
-        // over too. A stored choice is older than this completion, so the completion ends it in
-        // both cases.
+        // over too.
         persistSelectedPhaseLocked(if (current == null) TimerPhase.Focus else nextPhase)
         return false
     }
@@ -4761,6 +4777,9 @@ class TimerRepository(
             .maxWithOrNull(compareBy({ completionInstant(it) }, { it.timerId }, { it.id }))
             ?: return null
         if (newest.timerId in previousCompletedIds) return null
+        // A completion ends the phase that ran. Another phase that the person picked here stays,
+        // as it does on the other clients.
+        if (settings.phaseChosenByUser && settings.selectedPhase != newest.phase) return null
         val occurredAt = newest.completedAt ?: newest.endedAt
             ?: Instant.ofEpochMilli(currentTimeMillis()).toString()
         return coreCompletion.finishApplied(
@@ -5772,6 +5791,7 @@ class TimerRepository(
             CrashReporter.report(error)
             val message = projectionFailureMessage(error)
             mutationFailure = message
+            if (!initialized.isCompleted) workspaceHeld = true
             notice = message
         } else {
             handleMutationPersistenceFailure(error)
@@ -6351,7 +6371,7 @@ class TimerRepository(
             LegacyDependencyStartup.blocked(local)
 
     private fun localWorkspaceAdmissionBlocked(allowWhileLoading: Boolean = true): Boolean =
-        !::local.isInitialized || mutationFailure != null || mutationsBlocked(allowWhileLoading) ||
+        !::local.isInitialized || workspaceHeld || mutationsBlocked(allowWhileLoading) ||
             auth.credentialState() !in setOf(AuthCredentialState.Empty, AuthCredentialState.Active)
 
     private fun mutationsBlocked(allowWhileLoading: Boolean = false): Boolean =
@@ -6602,6 +6622,7 @@ class TimerRepository(
     }
 
     private fun publishSnapshot(accountQuarantined: Boolean) {
+        offeredSkipTimerId = if (accountQuarantined) null else effectiveTimer()?.id
         statePublisher.publish(RepositoryPublication(
             ready = initialized.isCompleted && !replicationStartupReadFailed,
             localStorageReadFailed = (localStorageReadFailed && !initialized.isCompleted) ||

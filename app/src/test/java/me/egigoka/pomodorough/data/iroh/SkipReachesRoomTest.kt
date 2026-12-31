@@ -42,6 +42,8 @@ import me.egigoka.pomodorough.data.local.LocalWorkspaceSnapshot
 import me.egigoka.pomodorough.data.local.PomodoroughDatabase
 import me.egigoka.pomodorough.data.local.ReplicationSettingsEntity
 import me.egigoka.pomodorough.data.local.TimerDao
+import me.egigoka.pomodorough.timer.CompletionNotificationAction
+import me.egigoka.pomodorough.timer.CompletionNotificationActionHandler
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import org.junit.After
@@ -163,7 +165,7 @@ class SkipReachesRoomTest {
     }
 
     @Test
-    fun aSkipUndoesAnAdvanceToTheBreakChosenEarlier() = runBlocking {
+    fun aBreakChosenBeforeThePeerFinishedStaysAfterThePeerSkipsIt() = runBlocking {
         val (store, _, repo) = createActiveIrohRepository()
         repo.reloadWorkspace(ReplicationMode.IROH)
         repo.selectPhase(TimerPhase.ShortBreak)
@@ -174,7 +176,20 @@ class SkipReachesRoomTest {
         insertRemoteClear(store, PEER_FOCUS)
         repo.reloadWorkspace(ReplicationMode.IROH)
 
-        assertEquals(TimerPhase.Focus, repo.state.value.settings.selectedPhase)
+        assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
+    }
+
+    @Test
+    fun aBreakChosenBeforeThePeerFinishedStays() = runBlocking {
+        val (store, _, repo) = createActiveIrohRepository()
+        repo.reloadWorkspace(ReplicationMode.IROH)
+        repo.selectPhase(TimerPhase.LongBreak)
+
+        insertRemoteFinishedFocus(store)
+        repo.reloadWorkspace(ReplicationMode.IROH)
+
+        assertEquals(TimerPhase.LongBreak, repo.state.value.settings.selectedPhase)
+        assertEquals(TimerPhase.LongBreak, storedSettings().selectedPhase)
     }
 
     @Test
@@ -192,7 +207,7 @@ class SkipReachesRoomTest {
     }
 
     @Test
-    fun aFinishAndItsSkipBeforeOneReloadEndTheEarlierChoice() = runBlocking {
+    fun aFinishAndItsSkipBeforeOneReloadKeepTheEarlierChoice() = runBlocking {
         val (store, _, repo) = createActiveIrohRepository()
         repo.reloadWorkspace(ReplicationMode.IROH)
         repo.selectPhase(TimerPhase.ShortBreak)
@@ -201,8 +216,8 @@ class SkipReachesRoomTest {
         insertRemoteClear(store, PEER_FOCUS)
         repo.reloadWorkspace(ReplicationMode.IROH)
 
-        assertEquals(TimerPhase.Focus, repo.state.value.settings.selectedPhase)
-        assertFalse(storedSettings().phaseChosenByUser)
+        assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
+        assertTrue(storedSettings().phaseChosenByUser)
     }
 
     @Test
@@ -385,6 +400,69 @@ class SkipReachesRoomTest {
         assertEquals(TimerPhase.ShortBreak, storedSettings().selectedPhase)
         assertEquals(emptyList<String>(), clearedTimers())
         assertEquals(context.getString(R.string.shared_core_invalid_output), repo.state.value.notice)
+    }
+
+    @Test
+    fun aSkipThatCannotBeQueuedStillLetsPeerUpdatesIn() = runBlocking {
+        val (store, _, repo) = createActiveIrohRepository()
+        val focusId = finishFocus(repo)
+        nowMs -= 60L * 60_000L
+        repo.skipPhase(TimerPhase.Focus)
+        assertEquals(context.getString(R.string.local_clock_out_of_range), repo.state.value.notice)
+        nowMs += 60L * 60_000L
+
+        insertRemoteClear(store, focusId)
+        repo.reloadWorkspace(ReplicationMode.IROH)
+
+        assertEquals(TimerPhase.Focus, repo.state.value.settings.selectedPhase)
+        assertNull(repo.state.value.timer)
+    }
+
+    @Test
+    fun aSkipThatCoreCannotDecideStillLetsPeerUpdatesIn() = runBlocking {
+        val (store, _, repo) = createActiveIrohRepository()
+        val focusId = finishFocus(repo)
+        skipDecisionFails = true
+        repo.skipPhase(TimerPhase.Focus)
+        assertEquals(context.getString(R.string.shared_core_invalid_output), repo.state.value.notice)
+        skipDecisionFails = false
+
+        insertRemoteClear(store, focusId)
+        repo.reloadWorkspace(ReplicationMode.IROH)
+
+        assertEquals(TimerPhase.Focus, repo.state.value.settings.selectedPhase)
+        assertNull(repo.state.value.timer)
+    }
+
+    @Test
+    fun aSkipOfferedForAnEarlierSessionKeepsThePeersNewerOne() = runBlocking {
+        val (store, _, repo) = createActiveIrohRepository()
+        finishFocus(repo)
+        insertRemoteFinishedFocus(store)
+
+        repo.skipPhase(TimerPhase.Focus)
+
+        assertPeerFocusKept(repo)
+    }
+
+    @Test
+    fun aNotificationSkipForAnEarlierSessionKeepsThePeersNewerOne() = runBlocking {
+        val (store, _, repo) = createActiveIrohRepository()
+        val focusId = finishFocus(repo)
+        insertRemoteFinishedFocus(store)
+        repo.reloadWorkspace(ReplicationMode.IROH)
+
+        CompletionNotificationActionHandler(repo, {}, {})
+            .handle(CompletionNotificationAction.SkipNext, focusId, TimerPhase.Focus)
+
+        assertPeerFocusKept(repo)
+    }
+
+    private suspend fun assertPeerFocusKept(repo: TimerRepository) {
+        assertEquals(emptyList<String>(), clearedTimers())
+        assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
+        val stored = requireNotNull(db.timerDao().localState()).canonicalTimerJson
+        assertEquals(PEER_FOCUS, json.decodeFromString<CanonicalTimer>(requireNotNull(stored)).id)
     }
 
     @Test

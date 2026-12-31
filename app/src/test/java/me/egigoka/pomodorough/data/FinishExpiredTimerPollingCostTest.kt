@@ -12,6 +12,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import me.egigoka.pomodorough.core.SharedCore
+import me.egigoka.pomodorough.core.SharedCoreException
 import me.egigoka.pomodorough.data.iroh.ReplicationMode
 import me.egigoka.pomodorough.data.local.LocalStateEntity
 import me.egigoka.pomodorough.data.local.PomodoroughDatabase
@@ -42,9 +43,21 @@ class FinishExpiredTimerPollingCostTest {
     private val core = SharedCore.fromAssets(context.assets)
     private val dispatches = AtomicInteger()
     private var repository: TimerRepository? = null
+    private var clockOffsetMs = 0L
+    private var refusesFinish = false
+    private var finishAttempts = 0
+    private var planningFinish = false
 
     private fun dispatch(operation: String, input: String): JsonElement {
         dispatches.incrementAndGet()
+        // A finish reserves its clock first and projects its command next.
+        if (refusesFinish && operation == "hlc.tick.v1") {
+            finishAttempts += 1
+            planningFinish = true
+        }
+        if (planningFinish && operation.startsWith("projection.")) {
+            throw SharedCoreException.Operation(operation, "test refuses the finish")
+        }
         return core.dispatch(operation, input)
     }
 
@@ -56,18 +69,7 @@ class FinishExpiredTimerPollingCostTest {
 
     @Test
     fun nonExpiredOfflinePollSkipsWorkspaceReloadAndCoreProjection() = runBlocking {
-        val state = LocalStateEntity(deviceId = "device-1", settingsJson = json.encodeToString(TimerSettings()))
-        database.timerDao().insertState(state)
-        val repo = TimerRepository(
-            context = context,
-            dao = database.timerDao(),
-            api = PendingDeletionWorkspace.AccountService(),
-            auth = PendingDeletionWorkspace.RecordingAuth(signedIn = false),
-            json = json,
-            networkAvailable = { false },
-            sharedCoreDispatch = ::dispatch,
-            replication = WorkspaceSwapReplication(database.timerDao(), ReplicationMode.OFFLINE),
-        ).also { repository = it; it.initialize() }
+        val repo = createOfflineRepository()
 
         repo.toggleTimer()
         assertEquals(TimerStatus.Running, repo.state.value.timer?.status)
@@ -82,5 +84,41 @@ class FinishExpiredTimerPollingCostTest {
             dispatchesBefore,
             dispatches.get(),
         )
+    }
+
+    @Test
+    fun aFailedFinishWaitsForTheNextSavedAction() = runBlocking {
+        clockOffsetMs = -120L * 60_000L
+        val repo = createOfflineRepository()
+        repo.toggleTimer()
+        clockOffsetMs = 0L
+        refusesFinish = true
+
+        repeat(3) {
+            assertFalse(repo.finishExpiredTimer())
+            planningFinish = false
+        }
+        assertEquals("the tick must not repeat a failed finish", 1, finishAttempts)
+
+        refusesFinish = false
+        repo.setAutoStart(true)
+        assertEquals("the next saved action ends the session", TimerStatus.Completed, repo.state.value.timer?.status)
+    }
+
+    private suspend fun createOfflineRepository(): TimerRepository {
+        val state = LocalStateEntity(deviceId = "device-1", settingsJson = json.encodeToString(TimerSettings()))
+        database.timerDao().insertState(state)
+        return TimerRepository(
+            context = context,
+            dao = database.timerDao(),
+            api = PendingDeletionWorkspace.AccountService(),
+            auth = PendingDeletionWorkspace.RecordingAuth(signedIn = false),
+            json = json,
+            networkAvailable = { false },
+            currentTimeMillis = { System.currentTimeMillis() + clockOffsetMs },
+            elapsedRealtimeMillis = { System.currentTimeMillis() + clockOffsetMs },
+            sharedCoreDispatch = ::dispatch,
+            replication = WorkspaceSwapReplication(database.timerDao(), ReplicationMode.OFFLINE),
+        ).also { repository = it; it.initialize() }
     }
 }
