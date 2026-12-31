@@ -157,6 +157,8 @@ internal class IrohRoomOrchestrationHarness(
             captureLocalOperations = {
                 captureCount += 1
                 captureLocalOperationsFailure?.let { throw it }
+                // The room log replaces the records, and their conflict goes with them.
+                snapshot = snapshot.copy(status = IrohConnectionStatus.STOPPED, conflict = null)
                 capturedProjection
             },
             createRoom = { name ->

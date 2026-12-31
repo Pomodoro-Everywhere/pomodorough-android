@@ -77,11 +77,14 @@ class IrohReplicationRepository(
             discardIncompleteRooms = store::discardIncompleteRooms,
             setMode = { mode ->
                 store.setMode(mode)
+                if (mode == ReplicationMode.IROH) store.openRoomLog(service.reloadWorkspace)
                 Unit
             },
             snapshot = store::snapshot,
-            captureLocalOperations = store::captureLocalOperations,
-            createRoom = store::createRoom,
+            captureLocalOperations = { store.openRoomLog(service.reloadWorkspace) },
+            createRoom = { name ->
+                store.createRoom(name).let { (room, _) -> room to store.openRoomLog(service.reloadWorkspace) }
+            },
             activeRoom = store::activeRoom,
             activeRoomSecret = store::activeRoomSecret,
             prepareJoinedRoom = store::prepareJoinedRoom,

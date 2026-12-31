@@ -275,6 +275,17 @@ interface IrohPersistenceDao :
         deleteIrohConflict(roomId)
     }
 
+    /** Opens a joined room with its log at once: a room never stays open without the peer's copy. */
+    @Transaction
+    suspend fun activateJoinedRoomLog(
+        room: IrohRoomEntity,
+        settings: ReplicationSettingsEntity,
+        snapshot: LocalWorkspaceSnapshot,
+    ) {
+        activateIrohWorkspace(room, settings, snapshot)
+        deleteIrohConflict(room.roomId)
+    }
+
     @Transaction
     suspend fun scrubDeletedIrohWorkspace(settings: ReplicationSettingsEntity) {
         deleteAllIrohRoomCheckpoints()

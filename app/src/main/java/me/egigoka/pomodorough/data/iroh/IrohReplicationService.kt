@@ -7,6 +7,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import me.egigoka.pomodorough.data.CoreJsonCaller
+import me.egigoka.pomodorough.data.IrohEventLogDelta
+import me.egigoka.pomodorough.data.IrohEventLogHello
 import me.egigoka.pomodorough.data.local.IrohPeerEntity
 
 interface IrohReplicationStore {
@@ -38,7 +41,12 @@ interface IrohReplicationStore {
     ): List<IrohInventoryReference>
     suspend fun insertRemoteRecords(roomId: String, records: List<IrohOperationRecord>)
     suspend fun refreshProjection(roomId: String): IrohRoomProjection
-    suspend fun activateJoinedRoom(roomId: String): IrohRoomProjection
+    suspend fun activateJoinedRoom(roomId: String, copy: IrohEventLogDelta): IrohRoomProjection
+    suspend fun roomLogHello(roomId: String, keyEpoch: Long): IrohEventLogHello
+    suspend fun roomLogDelta(roomId: String, remote: IrohEventLogHello, keyEpoch: Long): IrohEventLogDelta
+
+    /** [onStored] runs before the workspace lock opens and has to load the workspace again. */
+    suspend fun applyRoomLogDelta(roomId: String, delta: IrohEventLogDelta, onStored: suspend () -> Unit)
 }
 
 data class IrohServiceContext(
@@ -53,10 +61,14 @@ class IrohReplicationService internal constructor(
     binding: IrohEndpointBinding,
     onProjection: suspend () -> Unit,
     random: Random = Random.Default,
+    coreCall: CoreJsonCaller = { operation, _ -> error("$operation is unavailable") },
+    internal val reloadWorkspace: suspend () -> Unit = onProjection,
 ) {
     constructor(
         store: IrohRoomStore,
         vault: IrohSecretVault,
+        coreCall: CoreJsonCaller,
+        reloadWorkspace: suspend () -> Unit,
         onProjection: suspend () -> Unit,
         random: Random = Random.Default,
     ) : this(
@@ -64,6 +76,8 @@ class IrohReplicationService internal constructor(
         IrohNativeEndpointBinding(vault),
         onProjection,
         random,
+        coreCall,
+        reloadWorkspace,
     )
 
     private val _state = MutableStateFlow(IrohNetworkState())
@@ -73,9 +87,16 @@ class IrohReplicationService internal constructor(
 
     private val transport = IrohEndpointTransport()
     private val lifecycle = IrohEndpointLifecycle(binding, ::handleEndpointEvent)
-    private val authorization = IrohPeerAuthorization(
-        IrohEndpointTicketIdentity(transport::endpointIdForTicket),
+    private val ticketIdentity = IrohEndpointTicketIdentity(transport::endpointIdForTicket)
+    private val connector = RoomLogConnector(
+        transport = transport,
+        ticketIdentity = ticketIdentity,
+        store = store,
+        localTicket = { lifecycle.session()?.endpointTicket },
+        coreCall = coreCall,
+        reloadWorkspace = reloadWorkspace,
     )
+    private val authorization = IrohPeerAuthorization(ticketIdentity)
     private val authentication = IrohPeerAuthentication(
         transport = transport,
         authorization = authorization,
@@ -93,6 +114,10 @@ class IrohReplicationService internal constructor(
             peers = store::peers,
         ),
         onEvent = ::handleIncomingEvent,
+        answerPeer = { connection, context ->
+            connector.answer(connection, context)
+            handleSyncEvent(IrohPeerSyncEvent.Status(IrohConnectionStatus.LISTENING, context.roomId))
+        },
     )
     private val synchronization = IrohPeerSynchronization(
         sessions = lifecycle,
@@ -111,16 +136,15 @@ class IrohReplicationService internal constructor(
         ),
         onEvent = ::handleSyncEvent,
         random = random,
+        exchangePeer = { endpoint, context, _, peer ->
+            val mark = peer.endpointId.takeLast(6)
+            handleSyncEvent(IrohPeerSyncEvent.Status(IrohConnectionStatus.SYNCING, context.roomId, mark))
+            connector.sync(endpoint, context, peer)
+        },
     )
-
-    init {
-        incomingRpc.exchangeIncomingPeer = synchronization::exchangeIncoming
-    }
     private val roomJoin = IrohRoomJoinTransport(
         sessions = lifecycle,
-        transport = transport,
-        authentication = authentication,
-        synchronization = synchronization,
+        connector = connector,
         activateRoom = store::activateJoinedRoom,
         onProjection = onProjection,
     )

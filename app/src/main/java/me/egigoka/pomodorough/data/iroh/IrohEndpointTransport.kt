@@ -1,6 +1,7 @@
 package me.egigoka.pomodorough.data.iroh
 
 import computer.iroh.Connection
+import computer.iroh.Endpoint
 import computer.iroh.EndpointTicket
 import computer.iroh.RecvStream
 import computer.iroh.SendStream
@@ -75,6 +76,11 @@ internal class IrohEndpointTransport {
         } finally {
             ticket.close()
         }
+    }
+
+    /** Calls the endpoint behind [ticket]. The caller checks who answered. */
+    suspend fun dial(endpoint: Endpoint, ticket: String): Connection = withParsedTicket(ticket) { _, parsed ->
+        parsed.endpointAddr().use { address -> endpoint.connect(address, IrohV3Alpn) }
     }
 
     fun closeConnection(connection: Connection, reason: String) {

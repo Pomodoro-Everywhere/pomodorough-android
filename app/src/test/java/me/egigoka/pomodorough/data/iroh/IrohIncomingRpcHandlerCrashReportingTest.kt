@@ -4,6 +4,7 @@ import computer.iroh.BiStream
 import computer.iroh.Connection
 import computer.iroh.Endpoint
 import computer.iroh.Incoming
+import computer.iroh.IrohException
 import computer.iroh.NoHandle
 import computer.iroh.RecvStream
 import java.io.IOException
@@ -123,6 +124,23 @@ class IrohIncomingRpcHandlerCrashReportingTest {
         } finally {
             CrashReporter.delegate = previous
         }
+    }
+
+    @Test
+    fun answeringAPeerThatIsRefusedOrGoneStaysSilent() = runTest {
+        for (expected in listOf(
+            SecurityException("not a member"),
+            RoomLogUnavailableException("Iroh room is not open"),
+            IrohException(NoHandle),
+        )) {
+            assertTrue(expected.javaClass.name, reportedWhileAnswering(expected).isEmpty())
+        }
+    }
+
+    @Test
+    fun answeringUnexpectedFailureIsReported() = runTest {
+        val broken = IllegalStateException("invariant broken")
+        assertEquals(listOf<Throwable>(broken), reportedWhileAnswering(broken))
     }
 
     @Test
@@ -266,6 +284,21 @@ class IrohIncomingRpcHandlerCrashReportingTest {
         }
     }
 
+    /** What is reported when answering a room log exchange fails; the peer's connection always closes. */
+    private suspend fun reportedWhileAnswering(failure: Exception): List<Throwable> {
+        val reported = mutableListOf<Throwable>()
+        val previous = CrashReporter.delegate
+        CrashReporter.delegate = reported::add
+        try {
+            val connection = RoomLogConnection()
+            handlerWithSession(answerPeer = { _, _ -> throw failure }).handleIncoming(connection, 1L)
+            assertEquals("connection ended", connection.closedWith)
+        } finally {
+            CrashReporter.delegate = previous
+        }
+        return reported
+    }
+
     private fun handler(onEvent: suspend (IrohIncomingRpcEvent) -> Unit = {}): IrohIncomingRpcHandler {
         val transport = IrohEndpointTransport()
         val authentication = IrohPeerAuthentication(
@@ -286,7 +319,9 @@ class IrohIncomingRpcHandlerCrashReportingTest {
         )
     }
 
-    private fun handlerWithSession(): IrohIncomingRpcHandler {
+    private fun handlerWithSession(
+        answerPeer: (suspend (Connection, IrohServiceContext) -> Unit)? = null,
+    ): IrohIncomingRpcHandler {
         val transport = IrohEndpointTransport()
         val authentication = IrohPeerAuthentication(
             transport,
@@ -305,6 +340,7 @@ class IrohIncomingRpcHandlerCrashReportingTest {
                 { _, _ -> emptyList() },
             ),
             {},
+            answerPeer,
         )
     }
 
@@ -382,6 +418,16 @@ class IrohIncomingRpcHandlerCrashReportingTest {
     private class FakeConnection(private val failure: Exception) : Connection(NoHandle) {
         override fun alpn(): ByteArray = IrohProtocolV1.Alpn.copyOf()
         override suspend fun acceptBi(): BiStream = throw failure
+    }
+
+    private class RoomLogConnection : Connection(NoHandle) {
+        var closedWith: String? = null
+            private set
+
+        override fun alpn(): ByteArray = IrohV3Alpn.copyOf()
+        override fun close(errorCode: Long, reason: ByteArray) {
+            closedWith = reason.decodeToString()
+        }
     }
 
     private class FakeRecvStream(private val failure: Exception) : RecvStream(NoHandle) {

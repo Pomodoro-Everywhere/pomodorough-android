@@ -4,6 +4,7 @@ import java.security.SecureRandom
 import kotlinx.serialization.encodeToString
 import me.egigoka.pomodorough.data.CorruptStateCategory
 import me.egigoka.pomodorough.data.CorruptStateReporter
+import me.egigoka.pomodorough.data.IrohEventLogDelta
 import me.egigoka.pomodorough.data.TimerSettings
 import me.egigoka.pomodorough.data.local.IrohConflictsDao
 import me.egigoka.pomodorough.data.local.IrohPeerEntity
@@ -25,6 +26,7 @@ internal class IrohRoomMetadataPersistence(
     private val random: SecureRandom,
     private val currentTimeMillis: () -> Long,
     private val taskPlanSync: IrohTaskPlanSync? = null,
+    private val roomLog: RoomLogPersistence? = null,
 ) {
     suspend fun replicationSettings(): ReplicationSettingsEntity =
         dao.replicationSettings() ?: ReplicationSettingsEntity(mode = ReplicationMode.CENTRALIZED.name)
@@ -188,6 +190,25 @@ internal class IrohRoomMetadataPersistence(
     suspend fun activateJoinedRoom(roomId: String): IrohRoomProjection =
         workspaceCoordinator.withLock { activateRoomLocked(roomId) }
 
+    /** Opens a joined room with what this device already had of it and the peer's [copy]. */
+    suspend fun activateJoinedRoom(roomId: String, copy: IrohEventLogDelta): IrohRoomProjection =
+        workspaceCoordinator.withLock {
+            saveOpenRoomLog()
+            val room = checkNotNull(dao.irohRoom(roomId)) { "Iroh room is missing" }
+            // Before this line fails nothing is saved, so a refused copy leaves the room closed.
+            val snapshot = checkNotNull(roomLog).joined(roomId, storedRoomWorkspace(room).snapshot, copy)
+            dao.activateJoinedRoomLog(
+                room = room.copy(
+                    returnStateJson = workspaceToReturnTo(),
+                    roomStateJson = WorkspaceCodec.encodeRoomState(snapshot),
+                    activated = true,
+                ),
+                settings = ReplicationSettingsEntity(mode = ReplicationMode.IROH.name, activeRoomId = roomId),
+                snapshot = snapshot,
+            )
+            IrohRoomProjection(snapshot, 0)
+        }
+
     private suspend fun activateRoomLocked(roomId: String): IrohRoomProjection {
         // Before reading the room: opening the open room again must not replace its workspace.
         saveOpenRoomLog()
@@ -212,12 +233,15 @@ internal class IrohRoomMetadataPersistence(
 
     private suspend fun activateExistingRoomLocked(roomId: String): IrohRoomProjection {
         checkNotNull(dao.irohRoom(roomId)) { "Iroh room is missing" }
-        require(conflicts.irohConflict(roomId) == null) { "Iroh room requires repair" }
         return activateRoomLocked(roomId)
     }
 
+    /**
+     * The saved workspace, once the room has a log. A room without records has nothing to project,
+     * and records in conflict cannot be: their room keeps what it showed last.
+     */
     private suspend fun storedRoomWorkspace(room: IrohRoomEntity): IrohRoomProjection =
-        if (room.hasStoredEventLog()) {
+        if (room.hasStoredEventLog() || !hasGenesis(room.roomId) || conflicts.irohConflict(room.roomId) != null) {
             IrohRoomProjection(WorkspaceCodec.decode(room.roomStateJson), 0)
         } else {
             projection.project(room.roomId)

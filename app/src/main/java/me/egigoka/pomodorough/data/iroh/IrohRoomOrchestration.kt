@@ -416,10 +416,11 @@ internal class IrohRoomOrchestration(
             return true
         }
         publish((snapshot ?: IrohNetworkState()).copy(mode = mode))
-        if (!recoverLocalOperations(mode, snapshot)) return true
+        if (!recoverLocalOperations(mode)) return true
+        // The event log settles a conflict that the room's old records were left in.
+        if (snapshot?.conflict != null) publish(persistence.snapshot(checkNotNull(room).roomId).copy(mode = mode))
         initialized = true
-        val startsEndpoint =
-            mode == ReplicationMode.IROH && snapshot?.conflict == null && isForeground()
+        val startsEndpoint = mode == ReplicationMode.IROH && isForeground()
         return !startsEndpoint || startInitialEndpoint()
     }
 
@@ -456,11 +457,8 @@ internal class IrohRoomOrchestration(
         false
     }
 
-    private suspend fun recoverLocalOperations(
-        mode: ReplicationMode,
-        snapshot: IrohNetworkState?,
-    ): Boolean {
-        if (mode != ReplicationMode.IROH || snapshot?.conflict != null) return true
+    private suspend fun recoverLocalOperations(mode: ReplicationMode): Boolean {
+        if (mode != ReplicationMode.IROH) return true
         return runCatching { persistence.captureLocalOperations() }.fold(
             onSuccess = { true },
             onFailure = { error ->
@@ -588,7 +586,6 @@ internal class IrohRoomOrchestration(
 
     private suspend fun startIfNeeded(): String {
         val room = checkNotNull(persistence.activeRoom()) { "No Iroh room is active" }
-        check(persistence.snapshot(room.roomId).conflict == null) { "Iroh room requires repair" }
         val secret = checkNotNull(persistence.activeRoomSecret()) {
             "Iroh room secret is unavailable"
         }
@@ -625,9 +622,7 @@ internal class IrohRoomOrchestration(
     }
 
     private suspend fun flushActiveIrohLocked() {
-        if (service.state.value.mode != ReplicationMode.IROH ||
-            service.state.value.conflict != null
-        ) return
+        if (service.state.value.mode != ReplicationMode.IROH) return
         val projection = persistence.captureLocalOperations()
         publish(service.state.value.copy(operationCount = projection.operationCount))
     }

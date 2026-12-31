@@ -4,6 +4,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import me.egigoka.pomodorough.data.CoreJsonCaller
+import me.egigoka.pomodorough.data.CorruptStateCategory
+import me.egigoka.pomodorough.data.CorruptStateReporter
 import me.egigoka.pomodorough.data.EventLogRuntime
 import me.egigoka.pomodorough.data.EventLogSyncEngine
 import me.egigoka.pomodorough.data.IrohEventLogDelta
@@ -17,6 +19,9 @@ import me.egigoka.pomodorough.data.local.LocalStateEntity
 import me.egigoka.pomodorough.data.local.LocalWorkspaceCoordinator
 import me.egigoka.pomodorough.data.local.LocalWorkspaceSnapshot
 import me.egigoka.pomodorough.data.local.TaskPlanDao
+
+/** The peer asked for a room this device does not have open, or whose log has not started yet. */
+internal class RoomLogUnavailableException(message: String) : IllegalStateException(message)
 
 /**
  * The stored event log of the open room, as the exchanges with its peers read and change it. The
@@ -61,31 +66,63 @@ internal class RoomLogPersistence(
             }
         }
 
-    /** Starts the log of the open room from the state its records show. An open log stays. */
-    suspend fun start(roomId: String) = workspaceCoordinator.withLock {
-        val local = openRoom(roomId)
-        if (storedLog(local, roomId) == null) save(roomId, local, seeded(roomId, local.deviceId))
+    /**
+     * Makes sure that the open room has a log: the one it was last saved with, or a new one from
+     * the state its records show. An open log stays. [onStored] is as in [apply].
+     */
+    suspend fun start(roomId: String, onStored: suspend () -> Unit = {}) = workspaceCoordinator.withLock {
+        if (storedLog(openRoom(roomId), roomId) != null) return@withLock
+        val stored = savedWithLog(roomId) ?: dao.localWorkspaceSnapshot()
+        // The seed holds the queued edits, and a conflict of the records has no meaning for the log.
+        val opened = opened(roomId, stored)
+        withContext(NonCancellable) {
+            dao.openRoomLog(roomId, opened)
+            onStored()
+        }
     }
 
-    /** Opens the log of a joined room with what the peer sent. */
-    suspend fun join(roomId: String, delta: IrohEventLogDelta) = workspaceCoordinator.withLock {
-        val local = openRoom(roomId)
-        val log = storedLog(local, roomId)
-            ?: if (dao.hasIrohGenesis(roomId) > 0) seeded(roomId, local.deviceId) else emptyLog(roomId, local.deviceId)
-        save(roomId, local, applied(log, delta))
+    /** The workspace of a joined room: [stored], what this device last had of it, and the peer's [copy]. */
+    suspend fun joined(
+        roomId: String,
+        stored: LocalWorkspaceSnapshot,
+        copy: IrohEventLogDelta,
+    ): LocalWorkspaceSnapshot = opened(roomId, stored) { applied(it, copy) }
+
+    private suspend fun opened(
+        roomId: String,
+        stored: LocalWorkspaceSnapshot,
+        change: (PersistedEventLogState) -> PersistedEventLogState = { it },
+    ): LocalWorkspaceSnapshot {
+        val log = storedLog(stored.local, roomId)
+        if (log == null && dao.hasIrohGenesis(roomId) == 0) {
+            // This device never had the room's state: what it shows belongs to another workspace.
+            return LocalWorkspaceSnapshot(shown(stored.local, change(emptyLog(roomId, stored.local.deviceId))))
+        }
+        return LocalWorkspaceSnapshot(showing(stored.local, change(log ?: seeded(roomId, stored))))
+    }
+
+    /** The room's saved state still has the log after the open workspace lost it. */
+    private suspend fun savedWithLog(roomId: String): LocalWorkspaceSnapshot? = try {
+        dao.irohRoom(roomId)?.let { WorkspaceCodec.decode(it.roomStateJson) }
+            ?.takeIf { storedLog(it.local, roomId) != null }
+    } catch (_: IllegalArgumentException) {
+        CorruptStateReporter.report(CorruptStateCategory.Decoding)
+        null
     }
 
     private suspend fun openRoom(roomId: String): LocalStateEntity {
         val settings = dao.replicationSettings()
-        check(settings?.mode == ReplicationMode.IROH.name && settings.activeRoomId == roomId) {
-            "Iroh room is not open"
+        if (settings?.mode != ReplicationMode.IROH.name || settings.activeRoomId != roomId) {
+            throw RoomLogUnavailableException("Iroh room is not open")
         }
         return checkNotNull(dao.localState()) { "Local workspace is missing" }
     }
 
     private suspend fun openLog(roomId: String): Pair<LocalStateEntity, PersistedEventLogState> {
         val local = openRoom(roomId)
-        return local to checkNotNull(storedLog(local, roomId)) { "The open Iroh room has no event log" }
+        val log = storedLog(local, roomId)
+            ?: throw RoomLogUnavailableException("The open Iroh room has no event log")
+        return local to log
     }
 
     private fun storedLog(local: LocalStateEntity, roomId: String): PersistedEventLogState? =
@@ -103,23 +140,22 @@ internal class RoomLogPersistence(
     }
 
     private fun showing(local: LocalStateEntity, log: PersistedEventLogState): LocalStateEntity {
+        val next = IrohRoomProjection(LocalWorkspaceSnapshot(shown(local, log)), 0)
+        return projection.followingPeerClear(local, next).snapshot.local
+    }
+
+    private fun shown(local: LocalStateEntity, log: PersistedEventLogState): LocalStateEntity {
         val shown = EventLogRuntime.withOwnedSessionOpen(
             log, EventLogRuntime.reduceProjection(log, coreCall, currentTimeMillis()), local.ownedTimerId, coreCall,
         )
         val settings = json.decodeFromString<TimerSettings>(local.settingsJson)
-        val next = EventLogRuntime.applyProjectionToLocal(local, log, shown, settings, json).first
-        return projection.followingPeerClear(local, IrohRoomProjection(LocalWorkspaceSnapshot(next), 0)).snapshot.local
+        return EventLogRuntime.applyProjectionToLocal(local, log, shown, settings, json).first
     }
 
-    // The seed holds the queued edits, and a conflict of the records has no meaning for the log.
-    private suspend fun save(roomId: String, local: LocalStateEntity, log: PersistedEventLogState) {
-        dao.openRoomLog(roomId, LocalWorkspaceSnapshot(showing(local, log)))
-    }
-
-    private suspend fun seeded(roomId: String, deviceId: String): PersistedEventLogState {
+    private suspend fun seeded(roomId: String, stored: LocalWorkspaceSnapshot): PersistedEventLogState {
         val scope = RoomEventLog.ownerId(roomId)
-        val state = projection.eventLogSeed(dao.localWorkspaceSnapshot(), roomCompletions(scope), roomPlans(scope))
-        return RoomEventLog.seed(roomId, deviceId, state, coreCall)
+        val state = projection.eventLogSeed(stored, roomCompletions(scope), roomPlans(scope))
+        return RoomEventLog.seed(roomId, stored.local.deviceId, state, coreCall)
     }
 
     private suspend fun roomPlans(scope: String): List<TaskPlanRecord> {

@@ -1,17 +1,11 @@
 package me.egigoka.pomodorough.data.iroh
 
-import computer.iroh.BiStream
-import computer.iroh.NoHandle
-import computer.iroh.RecvStream
-import computer.iroh.SendStream
 import java.io.File
-import java.io.IOException
 import java.nio.ByteBuffer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -297,44 +291,4 @@ class RoomLogExchangeTest {
     }
 
     private fun coreCall(operation: String, input: String): String = core.dispatch(operation, input).toString()
-}
-
-/** Two ends of one stream. Bytes arrive as soon as they are written. */
-private fun streamPair(): Pair<BiStream, BiStream> {
-    val there = Channel<ByteArray>(Channel.UNLIMITED)
-    val back = Channel<ByteArray>(Channel.UNLIMITED)
-    return PipeStream(there, back) to PipeStream(back, there)
-}
-
-private class PipeStream(out: Channel<ByteArray>, into: Channel<ByteArray>) : BiStream(NoHandle) {
-    private val sending = PipeSend(out)
-    private val receiving = PipeRecv(into)
-    override fun send(): SendStream = sending
-    override fun recv(): RecvStream = receiving
-    override fun close() = Unit
-}
-
-private class PipeSend(private val out: Channel<ByteArray>) : SendStream(NoHandle) {
-    override suspend fun writeAll(buf: ByteArray) = out.send(buf)
-    override suspend fun finish() { out.close() }
-    override fun close() { out.close() }
-}
-
-private class PipeRecv(private val into: Channel<ByteArray>) : RecvStream(NoHandle) {
-    private var ready = ByteArray(0)
-
-    override suspend fun readExact(size: UInt): ByteArray {
-        while (ready.size < size.toInt()) ready += into.receiveCatching().getOrNull() ?: throw IOException("EOF")
-        return take(size.toInt())
-    }
-
-    override suspend fun read(sizeLimit: UInt): ByteArray {
-        if (ready.isEmpty()) ready = into.receiveCatching().getOrNull() ?: return ByteArray(0)
-        return take(minOf(sizeLimit.toInt(), ready.size))
-    }
-
-    override fun close() = Unit
-
-    private fun take(count: Int): ByteArray =
-        ready.copyOf(count).also { ready = ready.copyOfRange(count, ready.size) }
 }
