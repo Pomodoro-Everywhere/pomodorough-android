@@ -1515,9 +1515,11 @@ class TimerRepository(
         clearCorruption: Boolean = false,
         reason: AccountWorkspaceReason,
     ) {
-        val cleared = withOpenRoomLog(clearedLocal(clearedSettings, resetSequence))
-        val room = openRoomLogState(cleared, clearedSettings)
-        val nextLocal = room?.local ?: cleared
+        val cleared = clearedLocal(clearedSettings, resetSequence)
+        val withRoomLog = withOpenRoomLog(cleared)
+        val room = openRoomLogState(withRoomLog, clearedSettings)
+        // Broken state that the log cannot replace has to go, or the reset would repair nothing.
+        val nextLocal = room?.local ?: if (clearCorruption) cleared else withRoomLog
         timerStore.clearAccount(nextLocal)
         try {
             taskCompletions.clear()
@@ -1546,6 +1548,7 @@ class TimerRepository(
         } else if (roomLogIsOpen()) {
             scheduleWorkspaceReload()
         }
+        if (foreground) replication?.onForeground()
         publish()
     }
 

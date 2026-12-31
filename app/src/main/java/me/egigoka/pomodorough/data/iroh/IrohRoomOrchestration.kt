@@ -327,7 +327,10 @@ internal class IrohRoomOrchestration(
         // device-local rows (see metadata persistence); only the
         // published presentation is cleared here.
         invite = null
-        publish(IrohNetworkState(mode = ReplicationMode.OFFLINE))
+        // The workspace of a room with an event log stays open after sign-out. Its route has to
+        // stay too, or the next edit would miss the log.
+        val roomLogIsOpen = RoomEventLog.isStoredRoomLog(persistence.localState()?.eventLogStateJson)
+        publish(if (roomLogIsOpen) persistedRoute() else IrohNetworkState(mode = ReplicationMode.OFFLINE))
         initialized = true
     }
 

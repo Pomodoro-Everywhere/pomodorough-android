@@ -4,12 +4,12 @@ import android.app.Application
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import computer.iroh.Endpoint
 import java.time.Instant
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -67,6 +67,7 @@ class RoomEventLogWorkspaceTest {
     private lateinit var db: PomodoroughDatabase
     private lateinit var store: IrohRoomStore
     private lateinit var room: RoomRoute
+    private var accountIsSignedIn = true
     private var onCoreCall: (String) -> Unit = {}
 
     @Before
@@ -78,7 +79,6 @@ class RoomEventLogWorkspaceTest {
             sharedCoreDispatch = core::dispatch,
             currentTimeMillis = { nowMs },
         )
-        room = RoomRoute(store)
         db.timerDao().insertState(accountState())
     }
 
@@ -254,9 +254,24 @@ class RoomEventLogWorkspaceTest {
         assertEquals(roomLog, storedLocal().eventLogStateJson)
         assertEquals(listOf("Room task"), repository.state.value.tasks.map { it.title })
         assertNull(storedLocal().ownerUserId)
-        assertEquals(listOf("Room task"), startProcess().state.value.tasks.map { it.title })
+        assertEquals(roomId, room.state.value.roomId)
+        assertFalse(room.onScreen)
+        assertTrue(repository.addTask("Task after sign-out"))
+        assertEquals(2, eventTypes().count { it == "task.upsert" })
+        val tasks = startProcess().state.value.tasks.map { it.title }
+        assertEquals(setOf("Room task", "Task after sign-out"), tasks.toSet())
         store.leaveActiveRoom()
         assertNull(storedLocal().eventLogStateJson)
+    }
+
+    @Test
+    fun signingOutOnScreenConnectsTheRoomAgain() = runBlocking {
+        val repository = openRoom()
+        repository.onForeground()
+
+        repository.logout()
+
+        assertTrue(room.onScreen)
     }
 
     @Test
@@ -277,6 +292,27 @@ class RoomEventLogWorkspaceTest {
         val restarted = startProcess().state.value
         assertEquals(listOf("Room task"), restarted.tasks.map { it.title })
         assertEquals(TimerStatus.Running, restarted.timer?.status)
+    }
+
+    @Test
+    fun aResetRepairsTheOpenRoomFromItsLog() = runBlocking {
+        assertTrue(openRoom().addTask("Room task"))
+        db.timerDao().updateState(storedLocal().copy(historyJson = "broken"))
+
+        startProcess().resetLocalAccount()
+
+        assertEquals(listOf("Room task"), startProcess().state.value.tasks.map { it.title })
+    }
+
+    @Test
+    fun aResetDropsBrokenStateThatTheRoomLogCannotRepair() = runBlocking {
+        assertTrue(openRoom().addTask("Room task"))
+        db.timerDao().updateState(storedLocal().copy(historyJson = "broken"))
+        onCoreCall = { operation -> check(operation != "eventLog.reduce.v1") { "no projection" } }
+
+        startProcess().resetLocalAccount()
+
+        assertEquals("[]", storedLocal().historyJson)
     }
 
     @Test
@@ -367,8 +403,8 @@ class RoomEventLogWorkspaceTest {
     }
 
     private suspend fun startProcess(): TimerRepository {
-        room.open(roomId)
-        val signedIn = storedLocal().ownerUserId != null || room.accountIsSignedIn
+        room = RoomRoute()
+        val signedIn = storedLocal().ownerUserId != null || accountIsSignedIn
         val repository = TimerRepository(
             context = context,
             dao = db.timerDao(),
@@ -439,32 +475,39 @@ class RoomEventLogWorkspaceTest {
         .sortedBy { it.originSeq }
         .map { it.action.getValue("type").jsonPrimitive.content }
 
-    /** The route of the open room without its network. */
-    private class RoomRoute(private val store: IrohRoomStore) : IrohReplicationController {
-        override val state = MutableStateFlow(IrohNetworkState())
+    /** The production route of the stored workspace. Its endpoint cannot start. */
+    private inner class RoomRoute(
+        private val route: IrohReplicationController = IrohReplicationRepository(
+            db.timerDao(), db.timerDao(), store, IrohReplicationService(store, NoEndpoint, onProjection = {}),
+        ),
+    ) : IrohReplicationController by route {
         var mutations = 0
-        var accountIsSignedIn = true
+        var onScreen = false
 
-        fun open(roomId: String) {
-            state.value = IrohNetworkState(ReplicationMode.IROH, IrohConnectionStatus.LISTENING, roomId = roomId)
+        override fun onForeground() {
+            onScreen = true
+            route.onForeground()
         }
 
-        override suspend fun initialize() = Unit
-        override suspend fun setMode(mode: ReplicationMode) = Unit
-        override suspend fun createRoom(name: String) = Unit
-        override suspend fun joinRoom(invite: String) = Unit
-        override suspend fun leaveRoom() = Unit
-        override suspend fun refreshInvite() = Unit
-        override suspend fun syncNow() = Unit
+        override suspend fun quarantineAccount() {
+            onScreen = false
+            route.quarantineAccount()
+        }
+
         override suspend fun afterLocalMutation() {
             mutations += 1
-            store.captureLocalOperations()
+            route.afterLocalMutation()
         }
+
         override suspend fun clearAccountData() {
             accountIsSignedIn = false
-            store.clearAccountData()
+            route.clearAccountData()
         }
-        override fun onForeground() = Unit
+    }
+
+    private object NoEndpoint : IrohEndpointBinding {
+        override suspend fun bind(): Endpoint = error("no endpoint in this test")
+        override fun ticket(endpoint: Endpoint): String = error("no endpoint in this test")
     }
 
     private companion object {
