@@ -84,6 +84,20 @@ internal class IrohRoomMetadataPersistence(
     private suspend fun activeWorkspaceIsRoomLog(): Boolean =
         RoomEventLog.isStoredRoomLog(dao.localWorkspaceSnapshot().local.eventLogStateJson)
 
+    private suspend fun openRoom(): IrohRoomEntity? =
+        replicationSettings().takeIf { it.mode == ReplicationMode.IROH.name }?.activeRoomId?.let { dao.irohRoom(it) }
+
+    // The workspace of an open room is not one to return to: the room holds the one it was opened from.
+    private suspend fun workspaceToReturnTo(): String =
+        openRoom()?.returnStateJson ?: WorkspaceCodec.encodeReturnState(dao.localWorkspaceSnapshot())
+
+    // Edits of a room with an event log reach its stored state only when the room is closed.
+    private suspend fun saveOpenRoomLog() {
+        if (!activeWorkspaceIsRoomLog()) return
+        val room = openRoom() ?: return
+        dao.updateIrohRoom(room.copy(roomStateJson = WorkspaceCodec.encodeRoomState(dao.localWorkspaceSnapshot())))
+    }
+
     private fun IrohRoomEntity.hasStoredEventLog(): Boolean = runCatching {
         RoomEventLog.isStoredRoomLog(WorkspaceCodec.decode(roomStateJson).local.eventLogStateJson)
     }.onFailure { CorruptStateReporter.report(CorruptStateCategory.Decoding) }.getOrDefault(false)
@@ -96,24 +110,25 @@ internal class IrohRoomMetadataPersistence(
             "Room name must contain 1 through 64 Unicode scalars"
         }
         validateRoomSecrets()
-        val returnState = dao.localWorkspaceSnapshot()
+        val shown = dao.localWorkspaceSnapshot()
         val secret = ByteArray(32).also(random::nextBytes)
         val roomId = IrohProtocolV1.roomId(secret)
         return try {
-            val genesis = projection.genesis(returnState)
-            val genesisRecord = IrohOperationRecord.genesis(returnState.local.deviceId, genesis).also {
+            val genesis = projection.genesis(shown)
+            val genesisRecord = IrohOperationRecord.genesis(shown.local.deviceId, genesis).also {
                 it.validate()
             }
-            val roomState = projection.makeGenesisState(returnState, genesis)
+            val roomState = projection.makeGenesisState(shown, genesis)
             val room = IrohRoomEntity(
                 roomId = roomId,
                 roomName = name,
                 encryptedRoomSecret = vault.encryptRoomSecret(roomId, secret),
-                returnStateJson = WorkspaceCodec.encodeReturnState(returnState),
+                returnStateJson = workspaceToReturnTo(),
                 roomStateJson = WorkspaceCodec.encodeRoomState(roomState),
                 createdAtMs = currentTimeMillis(),
                 activated = true,
             )
+            saveOpenRoomLog()
             dao.createIrohRoom(
                 room,
                 genesisRecord.toIrohEntity(roomId),
@@ -134,13 +149,12 @@ internal class IrohRoomMetadataPersistence(
         val existing = dao.irohRoom(invite.roomId)
         if (existing != null) return@withLock prepareExistingJoinedRoom(existing, invite, peer)
         validateRoomSecrets()
-        val returnState = dao.localWorkspaceSnapshot()
-        val roomState = projection.makeRoomDeviceState(returnState)
+        val roomState = projection.makeRoomDeviceState(dao.localWorkspaceSnapshot())
         val room = IrohRoomEntity(
             roomId = invite.roomId,
             roomName = invite.roomName,
             encryptedRoomSecret = vault.encryptRoomSecret(invite.roomId, invite.roomSecret),
-            returnStateJson = WorkspaceCodec.encodeReturnState(returnState),
+            returnStateJson = workspaceToReturnTo(),
             roomStateJson = WorkspaceCodec.encodeRoomState(roomState),
             createdAtMs = currentTimeMillis(),
             activated = false,
@@ -162,12 +176,8 @@ internal class IrohRoomMetadataPersistence(
         } finally {
             savedSecret.fill(0)
         }
-        val settings = replicationSettings()
-        // Opening the open room again must not replace its workspace or the one to return to.
-        val alreadyActive = settings.mode == ReplicationMode.IROH.name &&
-            settings.activeRoomId == existing.roomId
-        val prepared = if (existing.activated && !alreadyActive) {
-            existing.copy(returnStateJson = WorkspaceCodec.encodeReturnState(dao.localWorkspaceSnapshot()))
+        val prepared = if (existing.activated) {
+            existing.copy(returnStateJson = workspaceToReturnTo())
         } else {
             existing
         }
@@ -179,21 +189,12 @@ internal class IrohRoomMetadataPersistence(
         workspaceCoordinator.withLock { activateRoomLocked(roomId) }
 
     private suspend fun activateRoomLocked(roomId: String): IrohRoomProjection {
-        val settings = replicationSettings()
-        // Opening the open room again must not replace its workspace or the one to return to.
-        val alreadyActive = settings.mode == ReplicationMode.IROH.name && settings.activeRoomId == roomId
+        // Before reading the room: opening the open room again must not replace its workspace.
+        saveOpenRoomLog()
         val room = checkNotNull(dao.irohRoom(roomId)) { "Iroh room is missing" }
-        val projected = if (alreadyActive && activeWorkspaceIsRoomLog()) {
-            IrohRoomProjection(dao.localWorkspaceSnapshot(), 0)
-        } else {
-            storedRoomWorkspace(room)
-        }
+        val projected = storedRoomWorkspace(room)
         val updated = room.copy(
-            returnStateJson = if (alreadyActive) {
-                room.returnStateJson
-            } else {
-                WorkspaceCodec.encodeReturnState(dao.localWorkspaceSnapshot())
-            },
+            returnStateJson = workspaceToReturnTo(),
             roomStateJson = WorkspaceCodec.encodeRoomState(projected.snapshot),
             activated = true,
         )

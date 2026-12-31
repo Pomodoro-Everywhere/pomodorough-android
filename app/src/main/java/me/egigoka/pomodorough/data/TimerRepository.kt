@@ -1515,7 +1515,7 @@ class TimerRepository(
         clearCorruption: Boolean = false,
         reason: AccountWorkspaceReason,
     ) {
-        val cleared = clearedLocal(clearedSettings, resetSequence)
+        val cleared = withOpenRoomLog(clearedLocal(clearedSettings, resetSequence))
         val room = openRoomLogState(cleared, clearedSettings)
         val nextLocal = room?.local ?: cleared
         timerStore.clearAccount(nextLocal)
@@ -1541,7 +1541,11 @@ class TimerRepository(
         accountPublication.transition(quarantined = false)
         notice = nextNotice
         alarmCoordinator.cancelForAccountClear()
-        if (room != null) installEventLogProjectionLocked(room.local, room.settings, room.projection, room.nowMs)
+        if (room != null) {
+            installEventLogProjectionLocked(room.local, room.settings, room.projection, room.nowMs)
+        } else if (roomLogIsOpen()) {
+            scheduleWorkspaceReload()
+        }
         publish()
     }
 
@@ -1553,19 +1557,32 @@ class TimerRepository(
     )
 
     /**
-     * What the event log of the open room shows now, or null without such a log. A room does not
-     * belong to the account, so its log also survives a cleared account.
+     * A room does not belong to the account, so its log survives a cleared account. The state it
+     * last showed stays too, for the case that the log cannot be shown now.
      */
+    private fun withOpenRoomLog(cleared: LocalStateEntity): LocalStateEntity =
+        if (!roomLogIsOpen()) cleared
+        else cleared.copy(
+            canonicalTimerJson = local.canonicalTimerJson,
+            historyJson = local.historyJson,
+            tasksJson = local.tasksJson,
+            knownTasksJson = local.knownTasksJson,
+            selectedTaskId = local.selectedTaskId,
+            settingsJson = local.settingsJson,
+            canonicalAutoStartBreaks = local.canonicalAutoStartBreaks,
+            ownedTimerId = local.ownedTimerId,
+            eventLogStateJson = local.eventLogStateJson,
+        )
+
+    /** What the event log of the open room shows now, or null without such a log. */
     private fun openRoomLogState(baseLocal: LocalStateEntity, baseSettings: TimerSettings): RoomLogState? = try {
         currentEventLogState()?.takeIf { RoomEventLog.isRoomLog(it.ownerId) }?.let { roomLog ->
             val nowMs = currentTimeMillis()
-            val ownedTimerId = local.ownedTimerId
             val shown = EventLogRuntime.withOwnedSessionOpen(
-                roomLog, EventLogRuntime.reduceProjection(roomLog, coreJsonCaller, nowMs), ownedTimerId, coreJsonCaller,
+                roomLog, EventLogRuntime.reduceProjection(roomLog, coreJsonCaller, nowMs), baseLocal.ownedTimerId, coreJsonCaller,
             )
-            val (nextLocal, nextSettings) = EventLogRuntime.applyProjectionToLocal(
-                baseLocal.copy(ownedTimerId = ownedTimerId), roomLog, shown, baseSettings, json,
-            )
+            val (nextLocal, nextSettings) =
+                EventLogRuntime.applyProjectionToLocal(baseLocal, roomLog, shown, baseSettings, json)
             RoomLogState(nextLocal, nextSettings, shown, nowMs)
         }
     } catch (error: Exception) {
@@ -2588,7 +2605,7 @@ class TimerRepository(
     override suspend fun setTaskDone(taskId: String, done: Boolean) {
         initialize()
         var savedToRoom = false
-        actionMutex.withLock {
+        mutationLock.withLock {
             if (mutationsBlocked() || tasks.none { it.id == taskId } || taskScope.isEmpty()) return@withLock
             if (currentEventLogState() != null) {
                 try {

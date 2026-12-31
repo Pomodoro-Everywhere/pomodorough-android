@@ -509,9 +509,8 @@ internal object EventLogRuntime {
             intent.type !in setOf(CommandType.Start, CommandType.Resume)
         ) return projection
         val setGoingMs = Instant.parse(intent.occurredAt).toEpochMilli()
-        val compactedAtMs = persisted.snapshot?.get("compactedAtMs")?.jsonPrimitive?.longOrNull ?: 0L
         val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall, wireJson)
-        return decodeProjection(engine.reduce(maxOf(setGoingMs, compactedAtMs)))
+        return decodeProjection(engine.reduce(setGoingMs))
     }
 
     fun normalizePlanEditId(record: TaskPlanRecord): TaskPlanRecord {
