@@ -5045,8 +5045,13 @@ class TimerRepository(
     ): EventLogSyncOutcome? {
         if (!currentSyncAttempt(event.attempt.identity)) return null
         val persisted = currentEventLogState() ?: return null
-        val (nextPersisted, result) = EventLogRuntime.applySyncResponse(
+        val (nextPersisted, synced) = EventLogRuntime.applySyncResponse(
             persisted, event.response, event.attempt.request, coreJsonCaller,
+        )
+        val result = synced.copy(
+            projection = EventLogRuntime.withOwnedSessionOpen(
+                nextPersisted, synced.projection, local.ownedTimerId, coreJsonCaller,
+            ),
         )
         val clockSample = trustedClock.sampleServerTimeMs(
             serverMs = event.response.serverTimeMs,
@@ -5149,8 +5154,11 @@ class TimerRepository(
             baseLocal,
             retainedWallMs = maxOf(baseLocal.hlcWallMs, persisted.maxAtMs),
         ) ?: currentTimeMillis()
-        val (nextPersisted, projection) = EventLogRuntime.recordActions(
+        val (nextPersisted, recorded) = EventLogRuntime.recordActions(
             persisted, actions, wallNowMs, coreJsonCaller,
+        )
+        val projection = EventLogRuntime.withOwnedSessionOpen(
+            nextPersisted, recorded, baseLocal.ownedTimerId, coreJsonCaller,
         )
         val (nextLocal, nextSettings) = EventLogRuntime.applyProjectionToLocal(
             baseLocal, nextPersisted, projection, baseSettings, json,
@@ -5189,7 +5197,13 @@ class TimerRepository(
         canonicalTasks = eventProjection.tasks
         canonicalAutoStartBreaks = eventProjection.autoStartBreaks
         knownTasks = eventProjection.tasks.associateBy(FocusTask::id)
-        val projected = projectSynchronizedState(now = Instant.ofEpochMilli(projectionNowMs))
+        // The tick and the alarm that finish the owned session follow only a running timer.
+        val ownedSessionRuns = canonicalTimer?.let {
+            it.status == TimerStatus.Running && it.id == local.ownedTimerId
+        } == true
+        val projected = projectSynchronizedState(
+            now = if (ownedSessionRuns) null else Instant.ofEpochMilli(projectionNowMs),
+        )
         installCoreProjection(projected, commands = emptyList())
         val liveIds = eventProjection.tasks.mapTo(mutableSetOf()) { it.id }
         taskCompletions.installEventLogCompletions(eventProjection.taskCompletions, liveIds)

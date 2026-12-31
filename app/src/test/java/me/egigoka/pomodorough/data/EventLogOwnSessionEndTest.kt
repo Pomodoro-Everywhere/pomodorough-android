@@ -1,5 +1,6 @@
 package me.egigoka.pomodorough.data
 
+import android.app.AlarmManager
 import android.app.Application
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
@@ -13,6 +14,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** The log completes a session that ran out. The device that started it must still record the end. */
@@ -38,6 +40,7 @@ class EventLogOwnSessionEndTest {
 
         repository.markReportDone()
 
+        repository.assertTheEndIsStillDue()
         assertTrue("the ended focus was not finished", repository.finishExpiredTimer())
         assertEquals(TimerPhase.ShortBreak, repository.state.value.timer?.phase)
         assertEquals(TimerStatus.Running, repository.state.value.timer?.status)
@@ -50,9 +53,31 @@ class EventLogOwnSessionEndTest {
 
         val restarted = workspace.startProcess()
 
+        restarted.assertTheEndIsStillDue()
         assertTrue("the ended focus was not finished", restarted.finishExpiredTimer())
         assertEquals(TimerPhase.ShortBreak, restarted.state.value.timer?.phase)
         assertEquals(listOf("timer.start", "timer.finish", "timer.start"), timerEvents())
+    }
+
+    @Test
+    fun aSessionThisDeviceNoLongerOwnsStaysEnded() = runBlocking {
+        expiredFocusWithAutoBreaks()
+        workspace.dropStoredTimerOwnership()
+        workspace.startProcess().markReportDone()
+
+        val restarted = workspace.startProcess()
+        nowMs += 1_000L
+
+        assertTrue("the ended focus blocks a new task", restarted.addTask("Plan week"))
+        assertEquals(TimerStatus.Completed, restarted.state.value.history.single().status)
+        assertEquals(listOf("timer.start"), timerEvents())
+    }
+
+    /** The in-app tick follows a running timer. The alarm fires when the app is closed. */
+    private fun TimerRepository.assertTheEndIsStillDue() {
+        assertEquals(TimerStatus.Running, state.value.timer?.status)
+        val alarms = shadowOf(workspace.context.getSystemService(AlarmManager::class.java)).scheduledAlarms
+        assertEquals(1, alarms.size)
     }
 
     private suspend fun expiredFocusWithAutoBreaks(): TimerRepository {

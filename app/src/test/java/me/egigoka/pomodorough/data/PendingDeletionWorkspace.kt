@@ -151,6 +151,11 @@ internal class PendingDeletionWorkspace(
     /** The stored local workspace row, as the next process reads it. */
     suspend fun storedLocal(): LocalStateEntity = requireNotNull(database.timerDao().localState())
 
+    /** Leaves the stored timer without its owner, as a restart does after the session was shown as ended. */
+    suspend fun dropStoredTimerOwnership() {
+        database.timerDao().insertState(storedLocal().copy(ownedTimerId = null))
+    }
+
     /** Updates the stored local owner row, standing in for a workspace owner swap in storage. */
     suspend fun replaceStoredOwner(owner: User) {
         val current = storedLocal()

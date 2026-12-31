@@ -161,33 +161,33 @@ class EventLogRuntimeTest {
     }
 
     @Test
-    fun aSyncAfterTheEndLeavesTheOwnSessionToFinish() {
-        val afterSync = syncAfterAFocusRanOut(starter = "android-dev-1")
+    fun aSyncAfterTheEndLeavesTheOwnedSessionToFinish() {
+        val afterSync = syncAfterAFocusRanOut(ownedTimerId = RanOutTimerId)
 
         assertEquals(TimerStatus.Running, afterSync.canonicalTimer?.status)
         assertTrue(afterSync.history.isEmpty())
     }
 
     @Test
-    fun aSyncAfterTheEndCompletesTheSessionOfAnotherDevice() {
-        val afterSync = syncAfterAFocusRanOut(starter = "peer-1")
+    fun aSyncAfterTheEndCompletesASessionThisDeviceDoesNotOwn() {
+        val afterSync = syncAfterAFocusRanOut(ownedTimerId = null)
 
         assertEquals(TimerStatus.Completed, afterSync.canonicalTimer?.status)
         assertEquals(1, afterSync.history.size)
     }
 
-    private fun syncAfterAFocusRanOut(starter: String): EventLogReduceProjection {
+    private fun syncAfterAFocusRanOut(ownedTimerId: String?): EventLogReduceProjection {
         val adopted = EventLogRuntime.beginAdoption(freshLocal(0L), queuesEmpty = true, hasPendingBoardEdits = false)
         val persisted = EventLogRuntime.parseState(adopted)!!
         val start = SyncV2Event(
             seq = 1L,
             id = UUID.randomUUID().toString(),
-            deviceId = starter,
+            deviceId = "android-dev-1",
             originSeq = 1L,
             atMs = 1_750_000_000_000L,
             action = buildJsonObject {
                 put("type", "timer.start")
-                put("timerId", UUID.randomUUID().toString())
+                put("timerId", RanOutTimerId)
                 put("phase", "focus")
                 put("plannedDurationMs", 60_000L)
             },
@@ -196,7 +196,8 @@ class EventLogRuntimeTest {
             serverTimeMs = start.atMs + 61_000L, logEpoch = 1L, headSeq = 1L, events = listOf(start),
         )
         val request = EventLogRuntime.buildSyncRequest(persisted, ::coreCall)
-        return EventLogRuntime.applySyncResponse(persisted, response, request, ::coreCall).second.projection
+        val (synced, outcome) = EventLogRuntime.applySyncResponse(persisted, response, request, ::coreCall)
+        return EventLogRuntime.withOwnedSessionOpen(synced, outcome.projection, ownedTimerId, ::coreCall)
     }
 
     @Test
@@ -447,5 +448,9 @@ class EventLogRuntimeTest {
         } finally {
             runtime.shutdown()
         }
+    }
+
+    private companion object {
+        const val RanOutTimerId = "7b0c1f0e-3a55-4f0e-9d3c-5d1f6f1f2a10"
     }
 }
