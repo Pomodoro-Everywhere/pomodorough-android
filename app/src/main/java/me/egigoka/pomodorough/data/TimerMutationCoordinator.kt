@@ -45,6 +45,14 @@ internal data class TimerCommandMutationInput(
     val openEnded: Boolean = false,
 )
 
+internal data class TimerSkipMutationInput(
+    val state: TimerMutationState,
+    val endedTimer: CanonicalTimer,
+    val phase: String,
+    val reservation: TimerMutationReservation,
+    val physicalNowMs: Long,
+)
+
 internal data class TimerRetargetMutationInput(
     val state: TimerMutationState,
     val timerId: String,
@@ -219,6 +227,24 @@ internal class TimerMutationCoordinator(
         )
     }
 
+    // One plan carries the clear and the new phase, so no device stores one without the other.
+    fun skip(input: TimerSkipMutationInput): TimerMutationTransition<TimerCommandMutationPlan> {
+        val state = input.state
+        val clear = command(
+            TimerCommandMutationInput(
+                state = state.copy(projection = state.projection.copy(timer = input.endedTimer)),
+                type = CommandType.Clear,
+                startingPhase = null,
+                reservation = input.reservation,
+                physicalNowMs = input.physicalNowMs,
+            ),
+        )
+        if (clear !is TimerMutationTransition.Planned) return clear
+        val nextSettings = state.settings.choosingPhase(input.phase)
+        val nextLocal = clear.plan.local.copy(settingsJson = json.encodeToString(nextSettings))
+        return TimerMutationTransition.Planned(clear.plan.copy(local = nextLocal, settings = nextSettings))
+    }
+
     fun retarget(
         input: TimerRetargetMutationInput,
         pinnedSelectedTaskOperations: List<SelectedTaskOperation> = emptyList(),
@@ -294,9 +320,8 @@ internal class TimerMutationCoordinator(
             queues,
             Instant.ofEpochMilli(input.physicalNowMs),
         ).also { result -> commands.forEach(result::requireApplied) }
-        val nextSettings = input.state.settings.copy(
-            selectedPhase = phaseAfterCancellation(input.state, input.current, projected),
-        )
+        val phase = phaseAfterCancellation(input.state, input.current, projected)
+        val nextSettings = input.state.settings.followingPhase(phase)
         val finalStamp = input.reservation.stamps.last()
         val nextLocal = input.state.local.copy(
             deviceSequence = requireNotNull(finalStamp.deviceSequence),
@@ -330,7 +355,7 @@ internal class TimerMutationCoordinator(
         val commands = completionCommands(input, finish, completion, finishProjection.history, physicalOccurredAt)
         val dependencies = completionDependencies(input.state, finish, commands)
         val projected = completionProjection(input, commands, finishProjection)
-        val nextSettings = input.state.settings.copy(selectedPhase = completion.selectedPhase)
+        val nextSettings = input.state.settings.advancingPhase(completion.selectedPhase)
         val nextLocal = completedLocal(input, commands, nextSettings)
         return TimerMutationTransition.Planned(
             TimerCommandMutationPlan(commands, dependencies, nextLocal, nextSettings, projected),

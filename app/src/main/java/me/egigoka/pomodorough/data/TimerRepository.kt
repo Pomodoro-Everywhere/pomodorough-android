@@ -1987,7 +1987,7 @@ class TimerRepository(
         if (state.value.timer?.status in activeStatuses) cancelAndClearTimer()
         val destination = state.value.skipDestinationPhase ?: skipDestinationPhase()
         if (destination != null && destination != state.value.settings.selectedPhase) {
-            selectPhase(destination)
+            skipPhase(destination)
         }
     }
 
@@ -2183,8 +2183,8 @@ class TimerRepository(
             if (mutationsBlocked() || phase !in TimerPhase.all ||
                 projection.timer?.status in activeStatuses
             ) return@withLock
-            if (phase == settings.selectedPhase) return@withLock
-            val proposedSettings = settings.copy(selectedPhase = phase)
+            val proposedSettings = settings.choosingPhase(phase)
+            if (proposedSettings == settings) return@withLock
             val proposedLocal = local.copy(settingsJson = json.encodeToString(proposedSettings))
             try {
                 mutationLock.commitAndInstall {
@@ -2209,6 +2209,97 @@ class TimerRepository(
             saved = true
         }
         if (saved || deleted) afterLocalMutation()
+    }
+
+    // A skip after an ended session clears that session, so the other devices leave its break too.
+    override suspend fun skipPhase(destination: String) {
+        initialize()
+        val saved = mutationLock.withLock {
+            finishPendingTaskDeletionThen { skipPhaseLocked(destination) }
+        }
+        if (saved) afterLocalMutation()
+    }
+
+    private suspend fun skipPhaseLocked(destination: String): Boolean {
+        if (mutationsBlocked() || destination !in TimerPhase.all ||
+            projection.timer?.status in activeStatuses
+        ) return false
+        val timer = effectiveTimer()
+        if (timer != null) {
+            // A skip that Core cannot decide or that cannot send its clear changes nothing,
+            // so the devices stay together.
+            val decision = skipDecision(timer) ?: return false
+            if (decision.clearTimerId == timer.id) {
+                // A peer finish can load after the skip was offered. Its phase is then out of date.
+                if (decision.phase != destination) return false
+                val clear = planSkipLocked(timer, destination) ?: return false
+                return commitTimerMutationLocked(clear)
+            }
+        }
+        if (destination == settings.selectedPhase) return false
+        return commitPhaseLocked(settings.choosingPhase(destination))
+    }
+
+    private fun skipDecision(timer: CanonicalTimer): CoreSkipDecision? = try {
+        coreSkipDestination.skip(
+            CoreSkipDestinationInput(
+                sourcePhase = settings.selectedPhase,
+                history = projection.history,
+                reference = Instant.ofEpochMilli(currentTimeMillis()),
+                zoneId = ZoneId.systemDefault(),
+                canonicalTimer = timer,
+            ),
+        )
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        CrashReporter.report(error)
+        mutationFailure = projectionFailureMessage(error)
+        notice = mutationFailure
+        publish()
+        null
+    }
+
+    private suspend fun planSkipLocked(timer: CanonicalTimer, destination: String): TimerCommandMutationPlan? {
+        val reservation = reserveMutation(count = 1, withDeviceSequences = true) ?: return null
+        return plannedMutation {
+            mutationCoordinator.skip(
+                TimerSkipMutationInput(
+                    state = timerMutationState(),
+                    endedTimer = timer,
+                    phase = destination,
+                    reservation = reservation,
+                    physicalNowMs = currentTimeMillis(),
+                ),
+            )
+        }
+    }
+
+    // The display drops a timer that history holds. The workspace keeps it until a clear or a start.
+    private fun effectiveTimer(): CanonicalTimer? =
+        projection.timer ?: canonicalTimer?.takeIf { pending.isEmpty() }
+
+    private suspend fun commitPhaseLocked(nextSettings: TimerSettings): Boolean {
+        val nextLocal = local.copy(settingsJson = json.encodeToString(nextSettings))
+        try {
+            mutationLock.commitAndInstall {
+                timerStore.saveState(nextLocal)
+                settings = nextSettings
+                local = nextLocal
+                selectedPhaseGeneration += 1L
+                clearMutationStorageNotice()
+                publish()
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            // CrashReporter via PhaseSelectionReporter (bounded, no payload).
+            handlePhaseSelectionFailure(error)
+            notice = appContext.getString(R.string.sync_stopped_after_a_local_failure)
+            publish()
+            return false
+        }
+        return true
     }
 
     override suspend fun changeDuration(phase: String, delta: Int) {
@@ -3066,8 +3157,11 @@ class TimerRepository(
     }
 
     private suspend fun persistSelectedPhaseLocked(phase: String) {
-        if (phase !in TimerPhase.all || phase == settings.selectedPhase) return
-        val nextSettings = settings.copy(selectedPhase = phase)
+        if (phase !in TimerPhase.all) return
+        // Compare the settings, not the phase: an advance to the phase that the user chose
+        // earlier still ends that choice.
+        val nextSettings = settings.advancingPhase(phase)
+        if (nextSettings == settings) return
         val nextLocal = local.copy(settingsJson = json.encodeToString(nextSettings))
         timerStore.saveState(nextLocal)
         settings = nextSettings
@@ -4180,6 +4274,10 @@ class TimerRepository(
                 ),
             )
         } ?: return false
+        return commitTimerMutationLocked(mutation)
+    }
+
+    private suspend fun commitTimerMutationLocked(mutation: TimerCommandMutationPlan): Boolean {
         try {
             mutationLock.commitAndInstall {
                 if (currentEventLogState() != null) {
@@ -4618,8 +4716,11 @@ class TimerRepository(
         } else {
             previousCompletedIds
         }
-        nextPhaseAfterCompletion(filteredPrevious, current, projection.history)
-            ?.let { persistSelectedPhaseLocked(it) }
+        val nextPhase = nextPhaseAfterCompletion(filteredPrevious, current, projection.history) ?: return false
+        // With no timer left, the peer already skipped the session it finished, so the break is
+        // over too. A stored choice is older than this completion, so the completion ends it in
+        // both cases.
+        persistSelectedPhaseLocked(if (current == null) TimerPhase.Focus else nextPhase)
         return false
     }
 
@@ -4961,7 +5062,7 @@ class TimerRepository(
             null
         }
         val nextSettings = if (advancedPhase != null && advancedPhase != projectedSettings.selectedPhase) {
-            projectedSettings.copy(selectedPhase = advancedPhase)
+            projectedSettings.advancingPhase(advancedPhase)
         } else {
             projectedSettings
         }

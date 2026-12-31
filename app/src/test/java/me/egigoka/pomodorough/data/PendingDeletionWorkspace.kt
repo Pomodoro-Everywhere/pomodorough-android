@@ -135,6 +135,17 @@ internal class PendingDeletionWorkspace(
         return FocusTask(output.getValue("id").jsonPrimitive.content, output.getValue("title").jsonPrimitive.content)
     }
 
+    suspend fun queuedCommandTypes(): List<String> = database.timerDao().pendingCommands().map { it.type }
+
+    /** Moves the workspace to the event log, as a finished cutover leaves it. */
+    suspend fun activateEventLog() {
+        val current = storedLocal()
+        val state = PersistedEventLogState(
+            ownerId = current.ownerUserId, active = true, deviceId = current.deviceId,
+        )
+        database.timerDao().insertState(current.copy(eventLogStateJson = EventLogRuntime.encodeState(state)))
+    }
+
     /** The stored local workspace row, as the next process reads it. */
     suspend fun storedLocal(): LocalStateEntity = requireNotNull(database.timerDao().localState())
 

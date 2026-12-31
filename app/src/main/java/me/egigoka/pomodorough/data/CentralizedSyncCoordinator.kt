@@ -568,8 +568,7 @@ internal class CentralizedSyncCoordinator(
         val projection = provisional
         val settings = snapshot.settings.withDurations(projection.durationsMs).copy(
             autoStartBreaks = projection.autoStartBreaks,
-            selectedPhase = phase,
-        )
+        ).followingPhase(phase)
         return reconciled.copy(queues = queues) to
             CentralizedProjectedState(queues, settings, projection)
     }
@@ -600,8 +599,7 @@ internal class CentralizedSyncCoordinator(
         )
         val settings = snapshot.settings.withDurations(projection.durationsMs).copy(
             autoStartBreaks = projection.autoStartBreaks,
-            selectedPhase = phase,
-        )
+        ).followingPhase(phase)
         return CentralizedProjectedState(reconciled.queues, settings, projection)
     }
 
@@ -633,8 +631,7 @@ internal class CentralizedSyncCoordinator(
         )
         val settings = snapshot.settings.withDurations(projection.durationsMs).copy(
             autoStartBreaks = projection.autoStartBreaks,
-            selectedPhase = phase,
-        )
+        ).followingPhase(phase)
         return CentralizedProjectedState(reconciled.queues, settings, projection)
     }
 

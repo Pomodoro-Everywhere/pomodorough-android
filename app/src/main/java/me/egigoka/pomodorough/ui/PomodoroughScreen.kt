@@ -150,6 +150,7 @@ fun PomodoroughScreen(
     onUnplanTask: (String) -> Unit = {}, onSetTaskEstimate: (String, Int?) -> Unit = { _, _ -> },
     onComputeLandscape: (List<LandscapeSpan>, List<HistoryItem>) -> LandscapeResult? = { _, _ -> null },
     launchDestination: AppDestinationRoute? = null, onConsumeLaunchDestination: () -> Unit = {},
+    onSkipPhase: (String) -> Unit = onSelectPhase,
 ) {
     Surface(
         modifier = Modifier.fillMaxSize().fadeOnChange(state.ready to state.localStorageReadFailed),
@@ -167,7 +168,7 @@ fun PomodoroughScreen(
             onLeaveIrohRoom, onRefreshIrohInvite, onSyncIrohNow, onConfirmIrohIdentityRecovery, onShareIrohInvite,
             onDeleteAccount, onOpenPrivacy, joinInviteDraft, onJoinInviteChange, taskEditing, joinInviteFailed,
             onApplyPreset, onClearTimer, onParseStartText, onSubmitStartText, onPlanTaskForToday, onUnplanTask,
-            onSetTaskEstimate, onComputeLandscape,
+            onSetTaskEstimate, onComputeLandscape, onSkipPhase,
         )
         TimerScreen(state, actions, launchDestination, onConsumeLaunchDestination)
     }
@@ -228,4 +229,5 @@ internal data class TimerScreenActions(
     val onUnplanTask: (String) -> Unit = {},
     val onSetTaskEstimate: (String, Int?) -> Unit = { _, _ -> },
     val onComputeLandscape: (List<LandscapeSpan>, List<HistoryItem>) -> LandscapeResult? = { _, _ -> null },
+    val onSkipPhase: (String) -> Unit = onSelectPhase,
 )

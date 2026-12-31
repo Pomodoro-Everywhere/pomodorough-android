@@ -78,7 +78,7 @@ internal class CompletionNotificationActionHandler(
             Log.w(Tag, "Skip next ignored: the core now proposes another destination")
             return CompletionNotificationOutcome.OfferedPhaseChanged
         }
-        repository.selectPhase(destination)
+        repository.skipPhase(destination)
         return CompletionNotificationOutcome.PhaseSkipped
     }
 
