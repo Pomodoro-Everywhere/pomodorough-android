@@ -10,10 +10,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.egigoka.pomodorough.R
 import me.egigoka.pomodorough.core.SharedCore
+import me.egigoka.pomodorough.core.SharedCoreException
 import me.egigoka.pomodorough.data.BootstrapResolutionRequest
 import me.egigoka.pomodorough.data.CanonicalTimer
 import me.egigoka.pomodorough.data.CommandType
@@ -63,6 +65,7 @@ class SkipReachesRoomTest {
         SharedCore.load(requireNotNull(javaClass.classLoader?.getResourceAsStream("pomodorough_core.wasm")))
     }
     private var nowMs = Instant.parse("2026-12-30T10:00:00Z").toEpochMilli()
+    @Volatile private var skipDecisionFails = false
     private val roomId = IrohProtocolV1.roomId(ByteArray(32) { 11 })
     private val repositories = mutableListOf<TimerRepository>()
 
@@ -371,6 +374,20 @@ class SkipReachesRoomTest {
     }
 
     @Test
+    fun aSkipThatCoreCannotDecideChangesNothing() = runBlocking {
+        val (_, _, repo) = createActiveIrohRepository()
+        finishFocus(repo)
+        skipDecisionFails = true
+
+        repo.skipPhase(TimerPhase.Focus)
+
+        assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
+        assertEquals(TimerPhase.ShortBreak, storedSettings().selectedPhase)
+        assertEquals(emptyList<String>(), clearedTimers())
+        assertEquals(context.getString(R.string.shared_core_invalid_output), repo.state.value.notice)
+    }
+
+    @Test
     fun aSkippedBreakStartsTheNextFocus() = runBlocking {
         val (_, _, repo) = createActiveIrohRepository()
         finishFocus(repo)
@@ -472,6 +489,13 @@ class SkipReachesRoomTest {
         )
     }
 
+    private fun dispatch(operation: String, input: String): JsonElement {
+        if (skipDecisionFails && operation == "timer.completionState.v1") {
+            throw SharedCoreException.Operation(operation, "test refuses the skip decision")
+        }
+        return core.dispatch(operation, input)
+    }
+
     private suspend fun createActiveIrohRepository(): Triple<IrohRoomStore, LocalIrohTestController, TimerRepository> {
         val dao = db.timerDao()
         createActiveRoom(dao)
@@ -492,7 +516,7 @@ class SkipReachesRoomTest {
             currentTimeMillis = { nowMs },
             elapsedRealtimeMillis = { nowMs },
             bootId = { "boot-qa" },
-            sharedCoreDispatch = core::dispatch,
+            sharedCoreDispatch = ::dispatch,
             replication = controller,
             workspaceCoordinator = store.coordinator,
         ).also(repositories::add)

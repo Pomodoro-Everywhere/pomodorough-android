@@ -2222,35 +2222,38 @@ class TimerRepository(
         if (mutationsBlocked() || destination !in TimerPhase.all ||
             projection.timer?.status in activeStatuses
         ) return false
-        val endedTimer = timerClearedBySkip()
-        if (endedTimer != null) {
-            // A skip that cannot send its clear changes nothing, so the devices stay together.
-            val clear = planSkipLocked(endedTimer, destination) ?: return false
-            return commitTimerMutationLocked(clear)
+        val timer = effectiveTimer()
+        if (timer != null) {
+            // A skip that Core cannot decide or that cannot send its clear changes nothing,
+            // so the devices stay together.
+            val decision = skipDecision(timer) ?: return false
+            if (decision.clearTimerId == timer.id) {
+                val clear = planSkipLocked(timer, destination) ?: return false
+                return commitTimerMutationLocked(clear)
+            }
         }
         if (destination == settings.selectedPhase) return false
         return commitPhaseLocked(settings.choosingPhase(destination))
     }
 
-    private fun timerClearedBySkip(): CanonicalTimer? {
-        val timer = effectiveTimer() ?: return null
-        val decision = try {
-            coreSkipDestination.skip(
-                CoreSkipDestinationInput(
-                    sourcePhase = settings.selectedPhase,
-                    history = projection.history,
-                    reference = Instant.ofEpochMilli(currentTimeMillis()),
-                    zoneId = ZoneId.systemDefault(),
-                    canonicalTimer = timer,
-                ),
-            )
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            CrashReporter.report(error)
-            return null
-        }
-        return timer.takeIf { it.id == decision.clearTimerId }
+    private fun skipDecision(timer: CanonicalTimer): CoreSkipDecision? = try {
+        coreSkipDestination.skip(
+            CoreSkipDestinationInput(
+                sourcePhase = settings.selectedPhase,
+                history = projection.history,
+                reference = Instant.ofEpochMilli(currentTimeMillis()),
+                zoneId = ZoneId.systemDefault(),
+                canonicalTimer = timer,
+            ),
+        )
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        CrashReporter.report(error)
+        mutationFailure = projectionFailureMessage(error)
+        notice = mutationFailure
+        publish()
+        null
     }
 
     private suspend fun planSkipLocked(timer: CanonicalTimer, destination: String): TimerCommandMutationPlan? {
