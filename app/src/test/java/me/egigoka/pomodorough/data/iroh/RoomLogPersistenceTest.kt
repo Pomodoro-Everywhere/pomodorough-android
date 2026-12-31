@@ -235,6 +235,19 @@ class RoomLogPersistenceTest {
     }
 
     @Test
+    fun theLogOfTheAccountIsNotTakenForTheLogOfTheRoom() = runBlocking {
+        openRoom(log = null, tasks = listOf(Taxes))
+        saveGenesis()
+        val account = seededLog(Own, EventLogReduceProjection(tasks = listOf(CallDad))).copy(ownerId = "account")
+        db.timerDao().updateState(storedLocal().copy(eventLogStateJson = EventLogRuntime.encodeState(account)))
+
+        store.roomLog.start(roomId)
+
+        assertEquals(RoomEventLog.ownerId(roomId), storedLog().ownerId)
+        assertEquals(listOf(Taxes), shownTasks())
+    }
+
+    @Test
     fun aJoinedRoomShowsOnlyWhatThePeerSent() = runBlocking {
         showInOwnWorkspace(Taxes)
         saveRoom(activated = false)
@@ -283,6 +296,18 @@ class RoomLogPersistenceTest {
         store.activateJoinedRoom(roomId, deltaOf(peerWith(CallDad)))
 
         assertEquals(setOf(Taxes, CallDad), shownTasks().toSet())
+    }
+
+    @Test
+    fun joiningARoomWithConflictingRecordsKeepsWhatItShowedLastAndEndsTheConflict() = runBlocking {
+        saveRoom(activated = true, state = localWith(Taxes))
+        saveGenesis()
+        db.timerDao().upsertIrohConflict(IrohConflictEntity(roomId, "task", "op", "a", "b", nowMs))
+
+        store.activateJoinedRoom(roomId, deltaOf(peerWith(CallDad)))
+
+        assertEquals(setOf(Taxes, CallDad), shownTasks().toSet())
+        assertNull(db.timerDao().irohConflict(roomId))
     }
 
     @Test

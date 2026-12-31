@@ -95,8 +95,9 @@ class R54A03RepositoryFirstForegroundTest {
             session.captureFailures.set(1)
             session.bindFailure = bindFailure
             val viewModel = session.viewModel()
+            // The report of the first failure must be in before the reports are cleared.
             awaitCondition("deferred initialization") {
-                session.captures.get() == 1 && session.ready()
+                session.captures.get() == 1 && session.ready() && reports.isNotEmpty()
             }
             reports.clear()
             viewModel.onForeground()
