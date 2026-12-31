@@ -164,7 +164,7 @@ class IrohOrchestrationCrashReportingTest {
         )
         try {
             val cancellation = CancellationException("gone")
-            harness.captureLocalOperationsFailure = cancellation
+            harness.openRoomLogFailure = cancellation
             val failure = runCatching {
                 harness.orchestration.initialize()
             }.exceptionOrNull()
@@ -187,7 +187,7 @@ class IrohOrchestrationCrashReportingTest {
             activeRoomId = "room-test0001",
         )
         try {
-            harness.captureLocalOperationsFailure = RuntimeException("ops exploded")
+            harness.openRoomLogFailure = RuntimeException("ops exploded")
             harness.orchestration.initialize()
             assertEquals(IrohConnectionStatus.UNAVAILABLE, harness.state.value.status)
             assertEquals(1, reported.size)
@@ -207,7 +207,7 @@ class IrohOrchestrationCrashReportingTest {
             activeRoomId = "room-test0001",
         )
         try {
-            harness.captureLocalOperationsFailure =
+            harness.openRoomLogFailure =
                 IrohSecretVaultException(IrohIdentityRecoveryKind.ENDPOINT_CORRUPTED)
             harness.orchestration.initialize()
             assertTrue(reported.isEmpty())

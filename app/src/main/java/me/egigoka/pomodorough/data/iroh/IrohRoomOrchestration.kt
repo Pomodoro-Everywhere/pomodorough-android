@@ -22,6 +22,7 @@ import me.egigoka.pomodorough.data.CorruptStateReporter
 import me.egigoka.pomodorough.data.iroh.protocol.OutdatedIrohInviteException
 import me.egigoka.pomodorough.data.local.IrohRoomEntity
 import me.egigoka.pomodorough.data.local.LocalStateEntity
+import me.egigoka.pomodorough.data.local.LocalWorkspaceSnapshot
 import me.egigoka.pomodorough.data.local.ReplicationSettingsEntity
 
 internal data class IrohRoomServicePort(
@@ -32,7 +33,7 @@ internal data class IrohRoomServicePort(
     val stop: suspend () -> Unit,
     val close: suspend () -> Unit,
     val stopIf: suspend (() -> Boolean) -> Unit,
-    val join: suspend (IrohRoomInvite) -> IrohRoomProjection,
+    val join: suspend (IrohRoomInvite) -> LocalWorkspaceSnapshot,
     val endpointIdForTicket: (String) -> String,
     val syncNow: suspend () -> Unit,
     val pendingIdentityRecovery: () -> IrohIdentityRecoveryKind? = { null },
@@ -49,8 +50,8 @@ internal data class IrohRoomPersistencePort(
     val discardIncompleteRooms: suspend () -> Unit,
     val setMode: suspend (ReplicationMode) -> Unit,
     val snapshot: suspend (String) -> IrohNetworkState,
-    val captureLocalOperations: suspend () -> IrohRoomProjection,
-    val createRoom: suspend (String?) -> Pair<IrohRoomEntity, IrohRoomProjection>,
+    val openRoomLog: suspend () -> Unit,
+    val createRoom: suspend (String?) -> IrohRoomEntity,
     val activeRoom: suspend () -> IrohRoomEntity?,
     val activeRoomSecret: suspend () -> ByteArray?,
     val prepareJoinedRoom: suspend (IrohRoomInvite, String) -> Pair<IrohRoomEntity, Boolean>,
@@ -172,7 +173,7 @@ internal class IrohRoomOrchestration(
                 service.stop()
             }
             val normalized = name.trim().ifEmpty { null }
-            val (room, _) = persistence.createRoom(normalized)
+            val room = persistence.createRoom(normalized)
             roomId = room.roomId
             publish(persistence.snapshot(room.roomId).copy(
                 mode = ReplicationMode.IROH,
@@ -283,14 +284,12 @@ internal class IrohRoomOrchestration(
 
     suspend fun refreshLocalProjection() = runIrohAction {
         if (service.state.value.mode != ReplicationMode.IROH) return@runIrohAction
-        val projection = persistence.captureLocalOperations()
-        publish(service.state.value.copy(operationCount = projection.operationCount))
+        persistence.openRoomLog()
     }
 
     suspend fun afterLocalMutation() = runIrohAction {
         if (service.state.value.mode != ReplicationMode.IROH) return@runIrohAction
-        val projection = persistence.captureLocalOperations()
-        publish(service.state.value.copy(operationCount = projection.operationCount))
+        persistence.openRoomLog()
         syncAfterCapture()
     }
 
@@ -417,8 +416,6 @@ internal class IrohRoomOrchestration(
         }
         publish((snapshot ?: IrohNetworkState()).copy(mode = mode))
         if (!recoverLocalOperations(mode)) return true
-        // The event log settles a conflict that the room's old records were left in.
-        if (snapshot?.conflict != null) publish(persistence.snapshot(checkNotNull(room).roomId).copy(mode = mode))
         initialized = true
         val startsEndpoint = mode == ReplicationMode.IROH && isForeground()
         return !startsEndpoint || startInitialEndpoint()
@@ -459,7 +456,7 @@ internal class IrohRoomOrchestration(
 
     private suspend fun recoverLocalOperations(mode: ReplicationMode): Boolean {
         if (mode != ReplicationMode.IROH) return true
-        return runCatching { persistence.captureLocalOperations() }.fold(
+        return runCatching { persistence.openRoomLog() }.fold(
             onSuccess = { true },
             onFailure = { error ->
                 if (error is CancellationException) throw error
@@ -623,8 +620,7 @@ internal class IrohRoomOrchestration(
 
     private suspend fun flushActiveIrohLocked() {
         if (service.state.value.mode != ReplicationMode.IROH) return
-        val projection = persistence.captureLocalOperations()
-        publish(service.state.value.copy(operationCount = projection.operationCount))
+        persistence.openRoomLog()
     }
 
     // R54-A13: the state carries the action's typed failure, never exception text.
@@ -644,9 +640,7 @@ internal class IrohRoomOrchestration(
             failure = shown,
             transitioning = false,
         ))
-        if (route != null && route.mode == ReplicationMode.IROH && route.conflict == null &&
-            isForeground()
-        ) {
+        if (route != null && route.mode == ReplicationMode.IROH && isForeground()) {
             if (!startUnlessIdentityRecoveryRequired()) return
             publish(service.state.value.copy(
                 failure = shown,

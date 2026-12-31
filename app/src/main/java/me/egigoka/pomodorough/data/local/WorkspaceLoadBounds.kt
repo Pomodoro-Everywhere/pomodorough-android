@@ -1,7 +1,6 @@
 package me.egigoka.pomodorough.data.local
 
 internal object WorkspaceLoadBounds {
-    const val MaxIrohOperations = 10_000
     const val MaxPendingCommands = 5_000
     const val MaxPendingTaskOperations = 5_000
     const val MaxPendingDurationOperations = 5_000
@@ -14,14 +13,6 @@ internal object WorkspaceLoadBounds {
         require(values.size <= limit) { "$name exceeds $limit" }
         return values
     }
-}
-
-internal suspend fun IrohRecordsDao.loadOperationsBounded(
-    roomId: String,
-    limit: Int = WorkspaceLoadBounds.MaxIrohOperations,
-): List<IrohOperationEntity> {
-    val loaded = irohOperationsCapped(roomId, limit + 1)
-    return WorkspaceLoadBounds.requireBounded(loaded, limit, "iroh_operations")
 }
 
 internal suspend fun IrohRoomMetadataDao.loadRoomsBounded(

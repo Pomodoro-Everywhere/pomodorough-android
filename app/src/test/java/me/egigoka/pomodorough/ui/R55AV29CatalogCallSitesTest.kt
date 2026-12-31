@@ -54,7 +54,6 @@ class R55AV29CatalogCallSitesTest {
             roomId = "room-identifier-1",
             roomName = "Platform nine",
             peerCount = 3,
-            operationCount = 12,
         )
         compose.setContent {
             PomodoroughTheme(darkTheme = false) {
@@ -66,7 +65,7 @@ class R55AV29CatalogCallSitesTest {
                 )
             }
         }
-        compose.onNodeWithText("3 saved peers · 12 durable records", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("3 saved peers", useUnmergedTree = true).assertExists()
     }
 
     @Test

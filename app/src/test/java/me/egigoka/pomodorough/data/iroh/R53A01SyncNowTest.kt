@@ -143,12 +143,10 @@ class R53A01SyncNowTest {
             harness.state.value = harness.state.value.copy(invite = "retained-invite")
             val room = harness.room
             val settings = harness.settings
-            val projection = harness.capturedProjection
             val secret = harness.roomSecret?.copyOf()
             test(harness, reports)
             assertEquals(room, harness.room)
             assertEquals(settings, harness.settings)
-            assertEquals(projection, harness.capturedProjection)
             assertArrayEquals(secret, harness.roomSecret)
         } finally {
             harness.orchestration.close()
@@ -164,8 +162,6 @@ class R53A01SyncNowTest {
         assertEquals("room-test0001", harness.room?.roomId)
         assertEquals("room-test0001", harness.settings.activeRoomId)
         assertEquals(ReplicationMode.IROH.name, harness.settings.mode)
-        assertEquals(2, harness.state.value.operationCount)
-        assertEquals(5, harness.capturedProjection.operationCount)
         assertArrayEquals(ByteArray(32) { (it + 1).toByte() }, harness.roomSecret)
         assertEquals(0, harness.clearCount + harness.scrubCount + harness.discardedRooms.size)
     }

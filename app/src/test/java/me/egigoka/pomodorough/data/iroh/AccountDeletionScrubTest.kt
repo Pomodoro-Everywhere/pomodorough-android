@@ -26,7 +26,6 @@ class AccountDeletionScrubTest {
         assertEquals(ReplicationMode.OFFLINE.name, harness.settings.mode)
         assertNull(harness.settings.activeRoomId)
         assertEquals(ReplicationMode.OFFLINE, harness.state.value.mode)
-        assertEquals(0, harness.state.value.operationCount)
     }
 
     @Test

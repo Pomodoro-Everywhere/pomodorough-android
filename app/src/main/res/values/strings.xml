@@ -115,14 +115,12 @@
     <string name="ready_for_peers">Ready for peers</string>
     <string name="exchanging_changes">Exchanging changes</string>
     <string name="waiting_for_peers">Waiting for peers</string>
-    <string name="repair_required">Repair required</string>
     <string name="route_unavailable">Route unavailable</string>
     <string name="no_peer_endpoint_is_running">No peer endpoint is running.</string>
     <string name="binding_encrypted_iroh_transport">Starting the encrypted peer route.</string>
     <string name="foreground_endpoint_is_listening_on_pomodorough_sync_v1">Foreground endpoint is listening on Pomodorough Sync v2.</string>
     <string name="pulling_bounded_inventory_and_immutable_operations">Pulling bounded inventory and immutable operations.</string>
     <string name="no_peer_is_online_local_changes_remain_durable">No peer is online. Local changes remain durable.</string>
-    <string name="two_payloads_claim_one_immutable_operation_id_replication">Two payloads claim one immutable operation ID. Replication is stopped.</string>
     <string name="use_on_device_or_cloud_mode_while_this">Use on-device or cloud mode while this route is unavailable.</string>
     <string name="new_task">New task</string>
     <string name="create_task">Create</string>
@@ -192,7 +190,6 @@
     <string name="pomodorough">pomodorough</string>
     <string name="opening_peer_route">Opening peer route</string>
     <string name="syncing_with_peers">Syncing with peers</string>
-    <string name="peer_conflict">Peer conflict</string>
     <string name="peer_route_unavailable">Peer route unavailable</string>
     <string name="peer_route_stopped">Peer route stopped</string>
     <string name="history_choice_needed">History choice needed</string>
@@ -234,8 +231,6 @@
     <string name="confirm_choice">Confirm %1$s</string>
     <string name="room_identifier">ROOM %1$s…%2$s</string>
     <plurals name="saved_peers"><item quantity="one">%1$d saved peer</item><item quantity="other">%1$d saved peers</item></plurals>
-    <plurals name="durable_records"><item quantity="one">%1$d durable record</item><item quantity="other">%1$d durable records</item></plurals>
-    <string name="network_counts">%1$s · %2$s</string>
     <plurals name="pomodoro_today"><item quantity="one">%1$d pomodoro · %2$s today</item><item quantity="other">%1$d pomodoros · %2$s today</item></plurals>
     <plurals name="finished_today"><item quantity="one">%1$d finished · %2$s today</item><item quantity="other">%1$d finished · %2$s today</item></plurals>
     <string name="start_phase">Start %1$s</string>
@@ -283,7 +278,6 @@
     <string name="sign_in_with_local_data_owner_to_continue_syncing">Sign in with the account that owns this local data to continue syncing.</string>
     <string name="local_state_corrupted_sync_blocked">Persisted timer state is corrupted. Sync and local mutations are blocked.</string>
     <string name="local_clock_outside_sync_range">Local clock or sequence is outside the synchronization range.</string>
-    <string name="iroh_room_immutable_operation_conflict">Room has an immutable operation conflict.</string>
     <string name="session_expired_sign_in_again">Your session expired. Sign in again.</string>
     <string name="session_expired_sign_in_again_history_choice">Session expired. Sign in again to retry the exact saved history choice.</string>
     <string name="could_not_switch_accounts_without_risking_local_data">Could not switch accounts without risking local data.</string>

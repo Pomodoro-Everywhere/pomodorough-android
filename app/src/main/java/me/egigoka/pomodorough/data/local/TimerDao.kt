@@ -6,6 +6,5 @@ import androidx.room.Dao
 interface TimerDao :
     CentralizedSyncDao,
     IrohPersistenceDao,
-    IrohTaskPlanCommitDao,
     LegacyDependencyPersistence,
     TaskPlanDao

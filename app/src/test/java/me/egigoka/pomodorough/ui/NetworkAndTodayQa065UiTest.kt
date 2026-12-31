@@ -75,7 +75,6 @@ class NetworkAndTodayQa065UiTest {
                 roomName = "QA Room",
                 invite = "pomodorough1.test-invite-token-payload",
                 peerCount = 1,
-                operationCount = 12,
             ),
         )
         compose.setContent {

@@ -4,8 +4,6 @@ import android.app.Application
 import kotlinx.coroutines.runBlocking
 import me.egigoka.pomodorough.data.PendingDeletionWorkspace.CredentialProvider
 import me.egigoka.pomodorough.data.PendingTaskDeletionMarker.Companion.SignedOutWorkspaceOwner
-import me.egigoka.pomodorough.data.iroh.IrohConflictEvidence
-import me.egigoka.pomodorough.data.iroh.IrohDomain
 import me.egigoka.pomodorough.data.iroh.ReplicationMode
 import me.egigoka.pomodorough.data.local.LocalWorkspaceSnapshot
 import org.junit.After
@@ -91,15 +89,15 @@ class PendingTaskDeletionWorkspaceSwapTest {
         assertEquals(emptySet<String>(), workspace.markerTaskIds(AccountA.id))
     }
 
-    // A room conflict blocks the room's mutations, so the delete is refused before the swap.
+    // A route change in progress blocks the room's mutations, so the delete is refused before the swap.
     @Test
     fun refusedDeleteBeforeTheSwapShowsTheTaskAgainAndDeletesNothing() = runBlocking {
         val (workspace, route) = workspaceWithRoute(ReplicationMode.IROH)
         val repository = workspace.startProcess(route)
         val task = seedTaskInBothWorkspaces(repository, route)
         repository.requestTaskDeletion(task.id)
-        route.reportConflict(RoomConflict)
-        awaitDeletionCondition("conflict published") { repository.state.value.network.conflict != null }
+        route.beginRouteChange()
+        awaitDeletionCondition("route change published") { repository.state.value.network.transitioning }
 
         repository.leaveIrohRoom()
 
@@ -147,6 +145,5 @@ class PendingTaskDeletionWorkspaceSwapTest {
 
     private companion object {
         val AccountA = User("account-a", "a@example.test", "A", "")
-        val RoomConflict = IrohConflictEvidence(IrohDomain.task, "operation-1", "local", "received", 1L)
     }
 }

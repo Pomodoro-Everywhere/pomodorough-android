@@ -31,7 +31,6 @@ import me.egigoka.pomodorough.data.auth.AuthSession
 import me.egigoka.pomodorough.data.auth.GoogleCredentialProvider
 import me.egigoka.pomodorough.data.local.IrohRoomEntity
 import me.egigoka.pomodorough.data.local.LocalStateEntity
-import me.egigoka.pomodorough.data.local.LocalWorkspaceSnapshot
 import me.egigoka.pomodorough.data.local.PomodoroughDatabase
 import me.egigoka.pomodorough.data.local.ReplicationSettingsEntity
 import me.egigoka.pomodorough.ui.PomodoroughViewModel
@@ -92,12 +91,12 @@ class R54A03RepositoryFirstForegroundTest {
     fun firstForegroundAfterDeferredInitializationBindsOnceAndRetrySucceeds() = runBlocking {
         val bindFailure = IOException("r54 a03 synthetic secret invite and user text")
         withReopenedRoom { session ->
-            session.captureFailures.set(1)
+            session.roomLogFailures.set(1)
             session.bindFailure = bindFailure
             val viewModel = session.viewModel()
             // The report of the first failure must be in before the reports are cleared.
             awaitCondition("deferred initialization") {
-                session.captures.get() == 1 && session.ready() && reports.isNotEmpty()
+                session.roomLogOpens.get() == 1 && session.ready() && reports.isNotEmpty()
             }
             reports.clear()
             viewModel.onForeground()
@@ -219,8 +218,8 @@ class R54A03RepositoryFirstForegroundTest {
         val secret = ByteArray(32) { (it + 1).toByte() }
         val binds = AtomicInteger()
         val syncs = AtomicInteger()
-        val captures = AtomicInteger()
-        val captureFailures = AtomicInteger()
+        val roomLogOpens = AtomicInteger()
+        val roomLogFailures = AtomicInteger()
         @Volatile var bindFailure: Exception? = null
         @Volatile private var gate: InitializationGate? = null
         @Volatile private var viewModel: PomodoroughViewModel? = null
@@ -296,7 +295,7 @@ class R54A03RepositoryFirstForegroundTest {
             replicationSettings = { checkNotNull(dao.replicationSettings()) },
             discardIncompleteRooms = { awaitGate() }, setMode = { error("unexpected route change") },
             snapshot = { IrohNetworkState(mode = ReplicationMode.IROH, roomId = it) },
-            captureLocalOperations = ::captureLocalOperations,
+            openRoomLog = ::openRoomLog,
             createRoom = { error("unexpected create") }, activeRoom = { dao.irohRoom(RoomId) },
             activeRoomSecret = { secret.copyOf() }, prepareJoinedRoom = { _, _ -> error("unexpected join") },
             discardIncompleteInactiveRoom = { error("unexpected discard") },
@@ -310,12 +309,11 @@ class R54A03RepositoryFirstForegroundTest {
             held.release.await()
         }
 
-        private suspend fun captureLocalOperations(): IrohRoomProjection {
-            captures.incrementAndGet()
-            if (captureFailures.getAndUpdate { maxOf(it - 1, 0) } > 0) {
-                throw IOException("r54 a03 transient capture failure")
+        private fun openRoomLog() {
+            roomLogOpens.incrementAndGet()
+            if (roomLogFailures.getAndUpdate { maxOf(it - 1, 0) } > 0) {
+                throw IOException("r54 a03 transient room log failure")
             }
-            return IrohRoomProjection(LocalWorkspaceSnapshot(checkNotNull(dao.localState())), 0)
         }
     }
 

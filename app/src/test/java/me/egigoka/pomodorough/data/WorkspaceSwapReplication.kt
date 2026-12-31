@@ -2,7 +2,6 @@ package me.egigoka.pomodorough.data
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import me.egigoka.pomodorough.data.iroh.IrohConflictEvidence
 import me.egigoka.pomodorough.data.iroh.IrohNetworkState
 import me.egigoka.pomodorough.data.iroh.IrohReplicationController
 import me.egigoka.pomodorough.data.iroh.ReplicationMode
@@ -29,9 +28,9 @@ internal class WorkspaceSwapReplication(
         away = dao.localWorkspaceSnapshot()
     }
 
-    /** Publishes a room conflict, which blocks the room's mutations until the route changes. */
-    fun reportConflict(evidence: IrohConflictEvidence) {
-        route.value = route.value.copy(conflict = evidence)
+    /** Publishes a route change in progress, which blocks the room's mutations until it ends. */
+    fun beginRouteChange() {
+        route.value = route.value.copy(transitioning = true)
     }
 
     override suspend fun initialize() = Unit

@@ -120,7 +120,7 @@ class IrohInviteRelayRefreshTest {
                 stop = {},
                 close = {},
                 stopIf = {},
-                join = { harness.capturedProjection },
+                join = { harness.workspace },
                 endpointIdForTicket = { "endpoint-1" },
                 syncNow = {},
                 endpointTicket = ticketUpdates,
@@ -132,7 +132,7 @@ class IrohInviteRelayRefreshTest {
                 discardIncompleteRooms = {},
                 setMode = {},
                 snapshot = { harness.snapshot.copy(roomId = it) },
-                captureLocalOperations = { harness.capturedProjection },
+                openRoomLog = {},
                 createRoom = { name ->
                     val created = IrohRoomEntity(
                         roomId = roomId,
@@ -145,7 +145,7 @@ class IrohInviteRelayRefreshTest {
                     )
                     harness.room = created
                     harness.settings = ReplicationSettingsEntity(mode = ReplicationMode.IROH.name, activeRoomId = roomId)
-                    created to harness.capturedProjection
+                    created
                 },
                 activeRoom = { harness.room },
                 activeRoomSecret = { secret.copyOf() },
@@ -197,7 +197,7 @@ class IrohInviteRelayRefreshTest {
                 stop = {},
                 close = {},
                 stopIf = {},
-                join = { harness.capturedProjection },
+                join = { harness.workspace },
                 endpointIdForTicket = { "endpoint-1" },
                 syncNow = {},
                 endpointTicket = ticketUpdates,
@@ -209,7 +209,7 @@ class IrohInviteRelayRefreshTest {
                 discardIncompleteRooms = {},
                 setMode = {},
                 snapshot = { harness.snapshot.copy(roomId = it) },
-                captureLocalOperations = { harness.capturedProjection },
+                openRoomLog = {},
                 createRoom = { name ->
                     val created = IrohRoomEntity(
                         roomId = roomId,
@@ -222,7 +222,7 @@ class IrohInviteRelayRefreshTest {
                     )
                     harness.room = created
                     harness.settings = ReplicationSettingsEntity(mode = ReplicationMode.IROH.name, activeRoomId = roomId)
-                    created to harness.capturedProjection
+                    created
                 },
                 activeRoom = { harness.room },
                 activeRoomSecret = {

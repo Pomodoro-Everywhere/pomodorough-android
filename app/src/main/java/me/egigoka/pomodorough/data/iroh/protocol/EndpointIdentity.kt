@@ -2,9 +2,7 @@ package me.egigoka.pomodorough.data.iroh.protocol
 
 import java.security.MessageDigest
 import java.util.Base64
-import java.util.UUID
 import me.egigoka.pomodorough.data.SyncWireBounds
-import me.egigoka.pomodorough.data.UuidV7
 
 object Base64Url {
     private val pattern = Regex("^[A-Za-z0-9_-]+$")
@@ -41,18 +39,6 @@ internal object EndpointIdentity {
 
     fun isDisplayName(value: String?): Boolean = value == null ||
         value.hasWellFormedUtf16() && value.codePointCount() in 1..64
-
-    fun isRequestId(value: String): Boolean = runCatching {
-        UuidV7.parts(UUID.fromString(value))
-        true
-    }.getOrDefault(false)
-
-    fun requestId(nowMs: Long = System.currentTimeMillis()): String =
-        UuidV7.reserve(nowMs, previous = null).single().toString()
-
-    fun utf8Compare(left: String, right: String): Int {
-        return SyncWireBounds.compareUtf8(left, right)
-    }
 
     private fun String.codePointCount(): Int = codePointCount(0, length)
 

@@ -73,7 +73,7 @@ class IrohReplicationServiceTest {
                 Instant.now().toString(), System.currentTimeMillis(), 0,
             )
             database.timerDao().insertTaskOperation(PendingTaskOperationEntity.from(queued))
-            val room = store.createRoom(null).first
+            val room = store.createRoom(null)
             store.openRoomLog()
             return room.roomId
         }

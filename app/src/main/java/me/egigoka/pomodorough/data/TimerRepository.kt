@@ -4903,7 +4903,7 @@ class TimerRepository(
         knownTasks = stored.knownTasks
         user = stored.user
         authStatus = if (user != null && auth.hasTokens()) AuthStatus.SignedIn else AuthStatus.SignedOut
-        conflict = networkState.conflict?.let { appContext.getString(R.string.iroh_room_immutable_operation_conflict) }
+        conflict = null
         projectionCheckpoints.install(stored.projectionCheckpoint, fullProjectionRequest().pending)
         rebuildProjections()
         openTaskCompletions()
@@ -6487,7 +6487,6 @@ class TimerRepository(
             replicationStartupReadFailed ||
             local.accountDeletionState != null ||
             replication?.state?.value?.transitioning == true ||
-            (replicationMode() == ReplicationMode.IROH && networkState.conflict != null) ||
             historyResolution != null ||
             accountSwitch != null ||
             currentEventLogState()?.active == false

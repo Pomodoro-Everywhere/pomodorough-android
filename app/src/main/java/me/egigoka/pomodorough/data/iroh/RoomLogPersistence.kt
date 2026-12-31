@@ -73,10 +73,9 @@ internal class RoomLogPersistence(
     suspend fun start(roomId: String, onStored: suspend () -> Unit = {}) = workspaceCoordinator.withLock {
         if (storedLog(openRoom(roomId), roomId) != null) return@withLock
         val stored = savedWithLog(roomId) ?: dao.localWorkspaceSnapshot()
-        // The seed holds the queued edits, and a conflict of the records has no meaning for the log.
         val opened = opened(roomId, stored)
         withContext(NonCancellable) {
-            dao.openRoomLog(roomId, opened)
+            dao.replaceWorkspace(opened)
             onStored()
         }
     }
@@ -87,6 +86,14 @@ internal class RoomLogPersistence(
         stored: LocalWorkspaceSnapshot,
         copy: IrohEventLogDelta,
     ): LocalWorkspaceSnapshot = opened(roomId, stored) { applied(it, copy) }
+
+    /** The workspace of a new room, which starts with what [state] shows. */
+    suspend fun created(roomId: String, state: LocalWorkspaceSnapshot): LocalWorkspaceSnapshot =
+        LocalWorkspaceSnapshot(showing(state.local, seeded(roomId, state)))
+
+    /** What this device last had of a room, with a log when an older version saved it without one. */
+    suspend fun withLog(roomId: String, stored: LocalWorkspaceSnapshot): LocalWorkspaceSnapshot =
+        if (storedLog(stored.local, roomId) != null) stored else opened(roomId, stored)
 
     private suspend fun opened(
         roomId: String,
@@ -140,8 +147,7 @@ internal class RoomLogPersistence(
     }
 
     private fun showing(local: LocalStateEntity, log: PersistedEventLogState): LocalStateEntity {
-        val next = IrohRoomProjection(LocalWorkspaceSnapshot(shown(local, log)), 0)
-        return projection.followingPeerClear(local, next).snapshot.local
+        return projection.followingPeerClear(local, shown(local, log))
     }
 
     private fun shown(local: LocalStateEntity, log: PersistedEventLogState): LocalStateEntity {

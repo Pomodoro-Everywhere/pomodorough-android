@@ -380,8 +380,6 @@ class RoomEventLogWorkspaceTest {
         completion: TaskCompletion = CompletedTaxes,
     ): EventLogReduceProjection {
         val projection = IrohRoomProjectionPersistence(
-            rooms = db.timerDao(),
-            records = db.timerDao(),
             sharedCoreDispatch = core::dispatch,
             currentTimeMillis = { nowMs },
         )
@@ -427,8 +425,8 @@ class RoomEventLogWorkspaceTest {
         store.activateExistingRoom(roomId)
         assertTrue(startProcess().addTask("Room task"))
         val roomLog = storedLocal().eventLogStateJson
-        store.captureLocalOperations()
-        store.activateJoinedRoom("other")
+        store.openRoomLog {}
+        store.activateExistingRoom("other")
         assertNotEquals(roomLog, storedLocal().eventLogStateJson)
         return roomLog
     }

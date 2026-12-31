@@ -54,7 +54,7 @@ class R54A07StartupRouteReadTest {
             assertTrue("cancellation is not a storage failure", reports.isEmpty())
             harness.discardFailure = null
             harness.orchestration.initialize()
-            assertEquals(1, harness.captureCount)
+            assertEquals(1, harness.roomLogOpenCount)
             assertEquals(RoomId, harness.state.value.roomId)
         }
     }
@@ -64,11 +64,11 @@ class R54A07StartupRouteReadTest {
         withRetainedRoom { harness, reports ->
             harness.settingsFailure = IOException("r54 a07 route read of $RoomId")
             harness.orchestration.syncNow()
-            assertEquals(0, harness.startCount + harness.syncCount + harness.captureCount)
+            assertEquals(0, harness.startCount + harness.syncCount + harness.roomLogOpenCount)
             assertRouteReport(reports)
             harness.settingsFailure = null
             harness.orchestration.initialize()
-            assertEquals(1, harness.captureCount)
+            assertEquals(1, harness.roomLogOpenCount)
         }
     }
 
@@ -119,14 +119,13 @@ class R54A07StartupRouteReadTest {
             }
             assertEquals("each initialize() reads the route again", 2, harness.discardCount)
             assertEquals("nothing is published before the route is read", unpublished, harness.state.value)
-            assertEquals(0, harness.startCount + harness.captureCount)
+            assertEquals(0, harness.startCount + harness.roomLogOpenCount)
             assertRouteReport(reports)
             arm(harness, null)
             harness.orchestration.initialize()
-            assertEquals(1, harness.captureCount)
+            assertEquals(1, harness.roomLogOpenCount)
             assertEquals(ReplicationMode.IROH, harness.state.value.mode)
             assertEquals(RoomId, harness.state.value.roomId)
-            assertEquals(2, harness.state.value.operationCount)
             assertRouteReport(reports)
         }
     }

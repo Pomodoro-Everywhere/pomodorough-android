@@ -480,11 +480,7 @@ private fun NetworkRoomDetails(network: IrohNetworkState, roomId: String) {
         style = MaterialTheme.typography.labelMedium,
     )
     Text(
-        stringResource(
-            R.string.network_counts,
-            catalogPluralStringResource(R.plurals.saved_peers, network.peerCount, network.peerCount),
-            catalogPluralStringResource(R.plurals.durable_records, network.operationCount, network.operationCount),
-        ),
+        catalogPluralStringResource(R.plurals.saved_peers, network.peerCount, network.peerCount),
         style = MaterialTheme.typography.bodyMedium,
     )
 }
@@ -683,7 +679,6 @@ internal fun networkStatusTitle(status: IrohConnectionStatus): String = when (st
     IrohConnectionStatus.LISTENING -> stringResource(R.string.ready_for_peers)
     IrohConnectionStatus.SYNCING -> stringResource(R.string.exchanging_changes)
     IrohConnectionStatus.WAITING_FOR_PEERS -> stringResource(R.string.waiting_for_peers)
-    IrohConnectionStatus.CONFLICT -> stringResource(R.string.repair_required)
     IrohConnectionStatus.UNAVAILABLE -> stringResource(R.string.route_unavailable)
 }
 
@@ -694,7 +689,6 @@ internal fun networkStatusDescription(status: IrohConnectionStatus): String = wh
     IrohConnectionStatus.LISTENING -> stringResource(R.string.foreground_endpoint_is_listening_on_pomodorough_sync_v1)
     IrohConnectionStatus.SYNCING -> stringResource(R.string.pulling_bounded_inventory_and_immutable_operations)
     IrohConnectionStatus.WAITING_FOR_PEERS -> stringResource(R.string.no_peer_is_online_local_changes_remain_durable)
-    IrohConnectionStatus.CONFLICT -> stringResource(R.string.two_payloads_claim_one_immutable_operation_id_replication)
     IrohConnectionStatus.UNAVAILABLE -> stringResource(R.string.use_on_device_or_cloud_mode_while_this)
 }
 
