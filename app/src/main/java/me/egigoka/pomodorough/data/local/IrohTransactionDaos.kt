@@ -268,6 +268,13 @@ interface IrohPersistenceDao :
     IrohInventoryDao,
     IrohTaskPlanRecordsDao,
     IrohConflictsDao {
+    /** The log replaces the records of the room: its queues go, and their conflict with them. */
+    @Transaction
+    suspend fun openRoomLog(roomId: String, snapshot: LocalWorkspaceSnapshot) {
+        replaceWorkspace(snapshot)
+        deleteIrohConflict(roomId)
+    }
+
     @Transaction
     suspend fun scrubDeletedIrohWorkspace(settings: ReplicationSettingsEntity) {
         deleteAllIrohRoomCheckpoints()

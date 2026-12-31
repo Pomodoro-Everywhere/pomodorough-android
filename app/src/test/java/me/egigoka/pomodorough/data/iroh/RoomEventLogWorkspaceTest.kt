@@ -16,11 +16,13 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.egigoka.pomodorough.core.SharedCore
 import me.egigoka.pomodorough.data.CanonicalTimer
 import me.egigoka.pomodorough.data.EventLogReduceProjection
 import me.egigoka.pomodorough.data.EventLogRuntime
+import me.egigoka.pomodorough.data.EventLogSyncEngine
 import me.egigoka.pomodorough.data.FocusTask
 import me.egigoka.pomodorough.data.PendingDeletionWorkspace
 import me.egigoka.pomodorough.data.PersistedEventLogState
@@ -275,6 +277,35 @@ class RoomEventLogWorkspaceTest {
     }
 
     @Test
+    fun signingOutAgainConnectsTheRoomAgain() = runBlocking {
+        val repository = openRoom()
+        repository.onForeground()
+        repository.logout()
+
+        repository.logout()
+
+        assertTrue(room.onScreen)
+    }
+
+    @Test
+    fun aSessionThatEndsRightAfterAPeerDeltaKeepsBoth() = runBlocking {
+        val state = EventLogReduceProjection(tasks = listOf(Taxes))
+        val repository = openRoom(state)
+        repository.toggleTimer()
+        nowMs += requireNotNull(repository.state.value.timer).plannedDurationMs + 1_000L
+        val peer = EventLogSyncEngine.fromPersisted(roomLog(state).copy(deviceId = "device-2"), ::coreCall)
+        val peerEdit = """{"type":"task.upsert","taskId":"${CallDad.id}","title":"${CallDad.title}"}"""
+        peer.recordLocalAction(json.parseToJsonElement(peerEdit).jsonObject, nowMs)
+        val delta = peer.buildIrohDelta(roomId, store.roomLog.hello(roomId, 1), 1)
+
+        store.roomLog.apply(roomId, delta) { repository.reloadWorkspace(ReplicationMode.IROH) }
+        assertTrue(repository.finishExpiredTimer())
+
+        assertEquals(listOf("timer.start", "timer.finish"), eventTypes())
+        assertEquals(setOf(Taxes, CallDad), repository.state.value.tasks.toSet())
+    }
+
+    @Test
     fun signingOutKeepsARoomLogThatCannotBeShown() = runBlocking {
         val repository = openRoom()
         assertTrue(repository.addTask("Room task"))
@@ -514,6 +545,7 @@ class RoomEventLogWorkspaceTest {
         const val Focus = "timer-peer"
         const val FocusMs = 60_000L
         val Taxes = FocusTask("167a0fe5-9ab6-86f6-9c82-7b695782770d", "Taxes")
+        val CallDad = FocusTask("36de63e9-1bc3-8f38-9d4c-db18ca594f7a", "Call dad")
         val CompletedTaxes = TaskCompletion(Taxes.id, true, "edit-done", 1_767_225_600_000)
         val PlannedTaxes = TaskPlanRecord(
             Taxes.id, "2026-12-31", 1024, 2, "3f2b8c1e-5d4a-4e6f-8a7b-9c0d1e2f3a4b", 1_767_225_600_000,

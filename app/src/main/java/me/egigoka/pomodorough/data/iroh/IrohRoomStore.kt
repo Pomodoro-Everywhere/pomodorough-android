@@ -2,6 +2,7 @@ package me.egigoka.pomodorough.data.iroh
 
 import java.security.SecureRandom
 import kotlinx.serialization.json.JsonElement
+import me.egigoka.pomodorough.data.TaskCompletion
 import me.egigoka.pomodorough.data.local.IrohPeerEntity
 import me.egigoka.pomodorough.data.local.IrohPersistenceDao
 import me.egigoka.pomodorough.data.local.IrohRoomEntity
@@ -22,6 +23,7 @@ class IrohRoomStore(
     private val workspaceCoordinator: LocalWorkspaceCoordinator = LocalWorkspaceCoordinator(),
     random: SecureRandom = SecureRandom(),
     currentTimeMillis: () -> Long = System::currentTimeMillis,
+    roomCompletions: (scope: String) -> List<TaskCompletion> = { emptyList() },
 ) : IrohReplicationStore {
     private val projection = IrohRoomProjectionPersistence(
         rooms = dao,
@@ -64,6 +66,15 @@ class IrohRoomStore(
         peers = dao,
         metadata = metadata,
         canonicalRecords = canonicalRecords,
+    )
+
+    internal val roomLog = RoomLogPersistence(
+        dao = dao,
+        projection = projection,
+        sharedCoreDispatch = sharedCoreDispatch,
+        workspaceCoordinator = workspaceCoordinator,
+        currentTimeMillis = currentTimeMillis,
+        roomCompletions = roomCompletions,
     )
 
     internal val coordinator: LocalWorkspaceCoordinator

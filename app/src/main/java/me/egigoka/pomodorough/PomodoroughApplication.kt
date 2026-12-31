@@ -12,6 +12,7 @@ import me.egigoka.pomodorough.core.SharedCore
 import me.egigoka.pomodorough.crash.CrashReportingConsent
 import me.egigoka.pomodorough.crash.CrashReportingRuntime
 import me.egigoka.pomodorough.data.BackgroundSyncScheduler
+import me.egigoka.pomodorough.data.TaskCompletionStore
 import me.egigoka.pomodorough.data.TimerRepository
 import me.egigoka.pomodorough.data.api.PomodoroughApi
 import me.egigoka.pomodorough.data.auth.AuthRepository
@@ -99,6 +100,7 @@ private class ApplicationDependencyGraph(
         irohVault,
         sharedCoreDispatch,
         workspaceCoordinator,
+        roomCompletions = TaskCompletionStore.of(application)::saved,
     )
 
     private fun createAuthRepository() = AuthRepository(

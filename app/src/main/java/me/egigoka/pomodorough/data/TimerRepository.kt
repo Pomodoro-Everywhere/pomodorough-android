@@ -197,9 +197,7 @@ class TimerRepository(
     )
     private val trustedClock = TrustedClock(currentTimeMillis, elapsedRealtimeMillis, bootId)
     private val statePublisher = RepositoryStatePublisher()
-    private val taskCompletions by lazy {
-        TaskCompletionStore(appContext.getSharedPreferences("task-board", Context.MODE_PRIVATE))
-    }
+    private val taskCompletions by lazy { TaskCompletionStore.of(appContext) }
     private val coreTaskPlans by lazy { CoreTaskPlanDispatcher(coreDispatch) }
     private val taskPlans by lazy {
         TaskPlanStore(
@@ -1442,6 +1440,7 @@ class TimerRepository(
                 if (local.ownerUserId == null) {
                     clearUnownedSession()
                     replication?.releaseAccountQuarantine()
+                    if (foreground) replication?.onForeground()
                     accountAdmissionResolved = true
                     publish()
                     return@withLock
