@@ -2222,8 +2222,12 @@ class TimerRepository(
         if (mutationsBlocked() || destination !in TimerPhase.all ||
             projection.timer?.status in activeStatuses
         ) return false
-        val clear = timerClearedBySkip()?.let { planSkipLocked(it, destination) }
-        if (clear != null) return commitTimerMutationLocked(clear)
+        val endedTimer = timerClearedBySkip()
+        if (endedTimer != null) {
+            // A skip that cannot send its clear changes nothing, so the devices stay together.
+            val clear = planSkipLocked(endedTimer, destination) ?: return false
+            return commitTimerMutationLocked(clear)
+        }
         if (destination == settings.selectedPhase) return false
         return commitPhaseLocked(settings.choosingPhase(destination))
     }

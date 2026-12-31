@@ -12,6 +12,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import me.egigoka.pomodorough.R
 import me.egigoka.pomodorough.core.SharedCore
 import me.egigoka.pomodorough.data.BootstrapResolutionRequest
 import me.egigoka.pomodorough.data.CanonicalTimer
@@ -353,6 +354,20 @@ class SkipReachesRoomTest {
         assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
         assertEquals(TimerPhase.ShortBreak, storedSettings().selectedPhase)
         assertEquals(emptyList<String>(), clearedTimers())
+    }
+
+    @Test
+    fun aSkipThatCannotBeQueuedChangesNothing() = runBlocking {
+        val (_, _, repo) = createActiveIrohRepository()
+        finishFocus(repo)
+        nowMs -= 60L * 60_000L
+
+        repo.skipPhase(TimerPhase.Focus)
+
+        assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
+        assertEquals(TimerPhase.ShortBreak, storedSettings().selectedPhase)
+        assertEquals(emptyList<String>(), clearedTimers())
+        assertEquals(context.getString(R.string.local_clock_out_of_range), repo.state.value.notice)
     }
 
     @Test

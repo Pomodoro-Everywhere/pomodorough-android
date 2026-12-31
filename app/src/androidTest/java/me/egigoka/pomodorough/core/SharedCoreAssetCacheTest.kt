@@ -1,9 +1,11 @@
 package me.egigoka.pomodorough.core
 
+import android.content.pm.ApplicationInfo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -20,5 +22,12 @@ class SharedCoreAssetCacheTest {
             "me.egigoka.pomodorough.core.aot.PomodoroughCoreMachine",
             first.machineClassName,
         )
+    }
+
+    @Test
+    fun appAsksForTheHeapTheParsedCoreNeeds() {
+        val info = ApplicationProvider.getApplicationContext<android.content.Context>().applicationInfo
+
+        assertTrue(info.flags and ApplicationInfo.FLAG_LARGE_HEAP != 0)
     }
 }
