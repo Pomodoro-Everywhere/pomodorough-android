@@ -1,0 +1,386 @@
+package me.egigoka.pomodorough.data.iroh
+
+import android.app.Application
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import java.time.Instant
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonPrimitive
+import me.egigoka.pomodorough.core.SharedCore
+import me.egigoka.pomodorough.data.CanonicalTimer
+import me.egigoka.pomodorough.data.EventLogReduceProjection
+import me.egigoka.pomodorough.data.EventLogRuntime
+import me.egigoka.pomodorough.data.FocusTask
+import me.egigoka.pomodorough.data.PendingDeletionWorkspace
+import me.egigoka.pomodorough.data.PersistedEventLogState
+import me.egigoka.pomodorough.data.TaskCompletion
+import me.egigoka.pomodorough.data.TaskPlanRecord
+import me.egigoka.pomodorough.data.TimerPhase
+import me.egigoka.pomodorough.data.TimerRepository
+import me.egigoka.pomodorough.data.TimerSettings
+import me.egigoka.pomodorough.data.TimerStatus
+import me.egigoka.pomodorough.data.User
+import me.egigoka.pomodorough.data.local.IrohRoomEntity
+import me.egigoka.pomodorough.data.local.LocalStateEntity
+import me.egigoka.pomodorough.data.local.LocalWorkspaceSnapshot
+import me.egigoka.pomodorough.data.local.PomodoroughDatabase
+import me.egigoka.pomodorough.ui.MainDispatcherRule
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** A room that keeps an event log: where the log is stored, and which edits and ends go into it. */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class RoomEventLogWorkspaceTest {
+    @get:Rule val mainDispatcher = MainDispatcherRule(UnconfinedTestDispatcher())
+
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+    private val core by lazy { SharedCore.fromAssets(context.assets) }
+
+    // The repository reads part of its time from the system clock, so the test runs in the past.
+    @Volatile private var nowMs = System.currentTimeMillis() - 2 * 60 * 60_000L
+    private val roomId = IrohProtocolV1.roomId(ByteArray(32) { 11 })
+    private val repositories = mutableListOf<TimerRepository>()
+    private lateinit var db: PomodoroughDatabase
+    private lateinit var store: IrohRoomStore
+    private lateinit var room: RoomRoute
+
+    @Before
+    fun setUp() = runBlocking {
+        db = Room.inMemoryDatabaseBuilder(context, PomodoroughDatabase::class.java).allowMainThreadQueries().build()
+        store = IrohRoomStore(
+            dao = db.timerDao(),
+            vault = IrohSecretVault(context, "room-log-${System.nanoTime()}"),
+            sharedCoreDispatch = core::dispatch,
+            currentTimeMillis = { nowMs },
+        )
+        room = RoomRoute(store)
+        db.timerDao().insertState(accountState())
+    }
+
+    @After
+    fun tearDown() = runBlocking {
+        repositories.asReversed().forEach { it.shutdownForTest() }
+        db.close()
+    }
+
+    @Test
+    fun aSeedKeepsAnOwnSessionThatRanOutOpen() {
+        val seeded = seededFrom(runOutFocus(owned = true))
+
+        assertEquals(TimerStatus.Running, seeded.canonicalTimer?.status)
+        assertEquals(emptyList<String>(), seeded.history.map { it.timerId })
+        assertEquals(listOf(CompletedTaxes), seeded.taskCompletions)
+        assertEquals(listOf(PlannedTaxes), seeded.taskPlans)
+    }
+
+    @Test
+    fun aSeedCompletesASessionOfAnotherDeviceThatRanOut() {
+        val seeded = seededFrom(runOutFocus(owned = false))
+
+        assertEquals(listOf(Focus to TimerStatus.Completed), seeded.history.map { it.timerId to it.status })
+    }
+
+    @Test
+    fun theLogOfARoomIsDatedAfterItsSeed() {
+        val log = roomLog(EventLogReduceProjection(tasks = listOf(Taxes), taskCompletions = listOf(CompletedTaxes)))
+
+        assertTrue("later events sort behind the seed", log.maxAtMs >= CompletedTaxes.updatedAtMs)
+        assertTrue(RoomEventLog.isRoomLog(log.ownerId))
+    }
+
+    @Test
+    fun aRoomStateKeepsTheLogOfTheRoomOnly() {
+        val account = LocalWorkspaceSnapshot(accountState())
+        val roomState = LocalWorkspaceSnapshot(roomState(roomLog(EventLogReduceProjection())))
+
+        assertNull(stored(account).local.eventLogStateJson)
+        assertEquals(roomState.local.eventLogStateJson, stored(roomState).local.eventLogStateJson)
+    }
+
+    @Test
+    fun leavingAndReopeningTheRoomKeepsBothLogs() = runBlocking {
+        insertRoom()
+        store.activateExistingRoom(roomId)
+        assertTrue(startProcess().addTask("Room task"))
+        val roomLog = storedLocal().eventLogStateJson
+
+        store.leaveActiveRoom()
+
+        assertEquals("user-1", storedLog().ownerId)
+        store.activateExistingRoom(roomId)
+        assertEquals(roomLog, storedLocal().eventLogStateJson)
+    }
+
+    @Test
+    fun openingTheOpenRoomAgainKeepsTheNewestLog() = runBlocking {
+        insertRoom()
+        store.activateExistingRoom(roomId)
+        assertTrue(startProcess().addTask("Room task"))
+        val roomLog = storedLocal().eventLogStateJson
+
+        store.activateExistingRoom(roomId)
+
+        assertEquals(roomLog, storedLocal().eventLogStateJson)
+        store.leaveActiveRoom()
+        assertEquals("user-1", storedLog().ownerId)
+    }
+
+    @Test
+    fun onlyARoomWithoutALogAndWithoutRecordsIsDiscarded() = runBlocking {
+        insertRoom()
+        insertRoom(id = "unfinished", log = null)
+
+        store.discardIncompleteRooms()
+
+        assertEquals(listOf(roomId), db.timerDao().irohRooms().map { it.roomId })
+        store.discardIncompleteInactiveRoom(roomId)
+        assertEquals(listOf(roomId), db.timerDao().irohRooms().map { it.roomId })
+    }
+
+    @Test
+    fun editsInTheRoomGoToItsLogAndNotToTheOldQueues() = runBlocking {
+        val repository = openRoom()
+
+        assertTrue(repository.addTask("Write report"))
+        repository.setAutoStart(true)
+        repository.setTaskDone(repository.state.value.tasks.single().id, true)
+        nowMs += 1_000L
+        repository.toggleTimer()
+
+        val edits = listOf("task.upsert", "pref.selectedTask", "pref.autoStart", "task.complete", "timer.start")
+        assertEquals(edits, eventTypes())
+        val stored = db.timerDao().localWorkspaceSnapshot()
+        val queued = stored.commands.size + stored.taskOperations.size + stored.autoStartOperations.size
+        assertEquals(0, queued)
+        assertEquals(0, repository.state.value.pendingCount)
+        assertEquals("every edit has to reach the peers", 4, room.mutations)
+    }
+
+    @Test
+    fun anOwnSessionThatRunsOutIsFinishedOnceAndStartsTheBreak() = runBlocking {
+        val repository = openRoom()
+        repository.setAutoStart(true)
+        nowMs += 1_000L
+        repository.toggleTimer()
+        nowMs += requireNotNull(repository.state.value.timer).plannedDurationMs + 1_000L
+
+        assertTrue(repository.finishExpiredTimer())
+
+        assertEquals(TimerPhase.ShortBreak, repository.state.value.timer?.phase)
+        assertEquals(TimerPhase.ShortBreak, repository.state.value.settings.selectedPhase)
+        assertFalse(repository.finishExpiredTimer())
+        assertEquals(listOf("timer.start", "timer.finish", "timer.start"), eventTypes().filter { "timer." in it })
+    }
+
+    @Test
+    fun aSessionOfAPeerThatRunsOutMovesToTheBreakAndRecordsNothing() = runBlocking {
+        val repository = openRoom(EventLogReduceProjection(canonicalTimer = focus(), autoStartBreaks = true))
+        assertEquals(TimerStatus.Running, repository.state.value.timer?.status)
+        nowMs += FocusMs + 1_000L
+
+        repository.finishExpiredTimer()
+
+        assertEquals(TimerPhase.ShortBreak, repository.state.value.settings.selectedPhase)
+        val history = repository.state.value.history.map { it.timerId to it.status }
+        assertEquals(listOf(Focus to TimerStatus.Completed), history)
+        assertEquals(emptyList<String>(), eventTypes())
+    }
+
+    @Test
+    fun signingOutInTheRoomKeepsItsLogAndDropsTheAccount() = runBlocking {
+        val repository = openRoom()
+        assertTrue(repository.addTask("Room task"))
+        val roomLog = storedLocal().eventLogStateJson
+
+        repository.logout()
+
+        assertEquals(roomLog, storedLocal().eventLogStateJson)
+        assertEquals(listOf("Room task"), repository.state.value.tasks.map { it.title })
+        assertNull(storedLocal().ownerUserId)
+        assertEquals(listOf("Room task"), startProcess().state.value.tasks.map { it.title })
+        store.leaveActiveRoom()
+        assertNull(storedLocal().eventLogStateJson)
+    }
+
+    @Test
+    fun clearingTheAccountDataOfRoomsKeepsTheRoomLogOnly() = runBlocking {
+        assertTrue(openRoom().addTask("Room task"))
+        val roomLog = storedLocal().eventLogStateJson
+
+        store.clearAccountData()
+
+        assertEquals(roomLog, storedLocal().eventLogStateJson)
+        assertNull(storedLocal().ownerUserId)
+        store.leaveActiveRoom()
+        assertNull(storedLocal().eventLogStateJson)
+    }
+
+    private fun seededFrom(local: LocalStateEntity): EventLogReduceProjection {
+        val projection = IrohRoomProjectionPersistence(
+            rooms = db.timerDao(),
+            records = db.timerDao(),
+            sharedCoreDispatch = core::dispatch,
+            currentTimeMillis = { nowMs },
+        )
+        val state = projection.eventLogSeed(
+            LocalWorkspaceSnapshot(local), listOf(CompletedTaxes), listOf(PlannedTaxes),
+        )
+        val log = roomLog(state)
+        val shown = EventLogRuntime.reduceProjection(log, ::coreCall, nowMs)
+        return EventLogRuntime.withOwnedSessionOpen(log, shown, local.ownedTimerId, ::coreCall)
+    }
+
+    private fun runOutFocus(owned: Boolean): LocalStateEntity {
+        val started = focus()
+        nowMs += FocusMs + 60_000L
+        return accountState().copy(
+            tasksJson = json.encodeToString(listOf(Taxes)),
+            knownTasksJson = json.encodeToString(listOf(Taxes)),
+            canonicalTimerJson = json.encodeToString(started),
+            ownedTimerId = Focus.takeIf { owned },
+            eventLogStateJson = null,
+        )
+    }
+
+    private fun focus() = CanonicalTimer(
+        id = Focus,
+        phase = TimerPhase.Focus,
+        status = TimerStatus.Running,
+        plannedDurationMs = FocusMs,
+        elapsedAtAnchorMs = 0,
+        anchorAt = Instant.ofEpochMilli(nowMs).toString(),
+        startedAt = Instant.ofEpochMilli(nowMs).toString(),
+    )
+
+    private suspend fun openRoom(state: EventLogReduceProjection = EventLogReduceProjection()): TimerRepository {
+        insertRoom(log = roomLog(state))
+        store.activateExistingRoom(roomId)
+        return startProcess()
+    }
+
+    private suspend fun startProcess(): TimerRepository {
+        room.open(roomId)
+        val signedIn = storedLocal().ownerUserId != null || room.accountIsSignedIn
+        val repository = TimerRepository(
+            context = context,
+            dao = db.timerDao(),
+            api = PendingDeletionWorkspace.AccountService(),
+            auth = PendingDeletionWorkspace.RecordingAuth(signedIn),
+            json = json,
+            networkAvailable = { false },
+            currentTimeMillis = { nowMs },
+            sharedCoreDispatch = core::dispatch,
+            replication = room,
+            workspaceCoordinator = store.coordinator,
+        ).also(repositories::add)
+        repository.initialize()
+        return repository
+    }
+
+    private suspend fun insertRoom(
+        id: String = roomId,
+        log: PersistedEventLogState? = roomLog(EventLogReduceProjection()),
+    ) {
+        db.timerDao().insertIrohRoom(
+            IrohRoomEntity(
+                roomId = id,
+                roomName = "Room",
+                encryptedRoomSecret = ByteArray(32) { 11 },
+                returnStateJson = WorkspaceCodec.encodeReturnState(LocalWorkspaceSnapshot(accountState())),
+                roomStateJson = WorkspaceCodec.encodeRoomState(LocalWorkspaceSnapshot(roomState(log))),
+                createdAtMs = nowMs,
+                activated = true,
+            ),
+        )
+    }
+
+    private fun roomLog(state: EventLogReduceProjection) = RoomEventLog.seed(roomId, "device-1", state, ::coreCall)
+
+    private fun roomState(log: PersistedEventLogState?): LocalStateEntity {
+        val empty = accountState().copy(eventLogStateJson = null)
+        if (log == null) return empty
+        val shown = EventLogRuntime.reduceProjection(log, ::coreCall, nowMs)
+        return EventLogRuntime.applyProjectionToLocal(empty, log, shown, TimerSettings(), json).first
+    }
+
+    private fun accountState(): LocalStateEntity {
+        val account = User("user-1", "person@example.com", "Person", "")
+        val log = PersistedEventLogState(ownerId = account.id, active = true, deviceId = "device-1")
+        return LocalStateEntity(
+            deviceId = "device-1",
+            settingsJson = json.encodeToString(TimerSettings()),
+            userJson = json.encodeToString(account),
+            ownerUserId = account.id,
+            eventLogStateJson = EventLogRuntime.encodeState(log),
+        )
+    }
+
+    private fun stored(snapshot: LocalWorkspaceSnapshot) =
+        WorkspaceCodec.decode(WorkspaceCodec.encodeRoomState(snapshot))
+
+    private fun coreCall(operation: String, input: String): String = core.dispatch(operation, input).toString()
+
+    private suspend fun storedLocal(): LocalStateEntity = requireNotNull(db.timerDao().localState())
+
+    private suspend fun storedLog(): PersistedEventLogState = requireNotNull(EventLogRuntime.parseState(storedLocal()))
+
+    private suspend fun eventTypes(): List<String> = storedLog().pendingEvents.values
+        .sortedBy { it.originSeq }
+        .map { it.action.getValue("type").jsonPrimitive.content }
+
+    /** The route of the open room without its network. */
+    private class RoomRoute(private val store: IrohRoomStore) : IrohReplicationController {
+        override val state = MutableStateFlow(IrohNetworkState())
+        var mutations = 0
+        var accountIsSignedIn = true
+
+        fun open(roomId: String) {
+            state.value = IrohNetworkState(ReplicationMode.IROH, IrohConnectionStatus.LISTENING, roomId = roomId)
+        }
+
+        override suspend fun initialize() = Unit
+        override suspend fun setMode(mode: ReplicationMode) = Unit
+        override suspend fun createRoom(name: String) = Unit
+        override suspend fun joinRoom(invite: String) = Unit
+        override suspend fun leaveRoom() = Unit
+        override suspend fun refreshInvite() = Unit
+        override suspend fun syncNow() = Unit
+        override suspend fun afterLocalMutation() {
+            mutations += 1
+            store.captureLocalOperations()
+        }
+        override suspend fun clearAccountData() {
+            accountIsSignedIn = false
+            store.clearAccountData()
+        }
+        override fun onForeground() = Unit
+    }
+
+    private companion object {
+        const val Focus = "timer-peer"
+        const val FocusMs = 60_000L
+        val Taxes = FocusTask("167a0fe5-9ab6-86f6-9c82-7b695782770d", "Taxes")
+        val CompletedTaxes = TaskCompletion(Taxes.id, true, "edit-done", 1_767_225_600_000)
+        val PlannedTaxes = TaskPlanRecord(
+            Taxes.id, "2026-12-31", 1024, 2, "3f2b8c1e-5d4a-4e6f-8a7b-9c0d1e2f3a4b", 1_767_225_600_000,
+        )
+    }
+}

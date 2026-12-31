@@ -45,11 +45,11 @@ interface IrohRoomMetadataDao {
     suspend fun deleteAllIrohRooms()
 
     @Query(
-        "DELETE FROM iroh_rooms WHERE NOT EXISTS (" +
+        "SELECT * FROM iroh_rooms WHERE NOT EXISTS (" +
             "SELECT 1 FROM iroh_operations WHERE iroh_operations.roomId = iroh_rooms.roomId " +
             "AND domain = 'genesis' AND operationId = 'genesis')",
     )
-    suspend fun deleteIncompleteIrohRooms()
+    suspend fun irohRoomsWithoutGenesis(): List<IrohRoomEntity>
 }
 
 @Dao

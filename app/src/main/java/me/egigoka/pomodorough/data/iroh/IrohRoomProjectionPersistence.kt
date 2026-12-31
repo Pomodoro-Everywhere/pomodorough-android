@@ -10,12 +10,16 @@ import me.egigoka.pomodorough.data.CoreProjectionResult
 import me.egigoka.pomodorough.data.CoreSkipDestinationDispatcher
 import me.egigoka.pomodorough.data.DeviceOperation
 import me.egigoka.pomodorough.data.DurationOperation
+import me.egigoka.pomodorough.data.EventLogReduceProjection
 import me.egigoka.pomodorough.data.FocusTask
 import me.egigoka.pomodorough.data.SelectedTaskOperation
+import me.egigoka.pomodorough.data.TaskCompletion
 import me.egigoka.pomodorough.data.TaskOperation
+import me.egigoka.pomodorough.data.TaskPlanRecord
 import me.egigoka.pomodorough.data.TimerCommand
 import me.egigoka.pomodorough.data.TimerPhase
 import me.egigoka.pomodorough.data.TimerSettings
+import me.egigoka.pomodorough.data.TimerStatus
 import me.egigoka.pomodorough.data.local.IrohOperationEntity
 import me.egigoka.pomodorough.data.local.IrohRecordsDao
 import me.egigoka.pomodorough.data.local.IrohRoomCheckpointsDao
@@ -464,7 +468,46 @@ internal class IrohRoomProjectionPersistence(
         )
     }
 
-    private fun projectSnapshot(snapshot: LocalWorkspaceSnapshot): CoreProjectionResult {
+    /**
+     * The state that starts the event log of a room which still has its records. A session of this
+     * device that ran out while the app was closed has to stay open: only its owner may record the
+     * end, start the break and announce it.
+     */
+    fun eventLogSeed(
+        snapshot: LocalWorkspaceSnapshot,
+        completions: List<TaskCompletion>,
+        plans: List<TaskPlanRecord>,
+    ): EventLogReduceProjection {
+        val shown = beforeOwnedSessionRanOut(snapshot) ?: projectSnapshot(snapshot)
+        return EventLogReduceProjection(
+            canonicalTimer = shown.canonicalTimer,
+            history = canonicalRoomHistory(shown.history),
+            tasks = shown.tasks,
+            taskCompletions = completions,
+            taskPlans = plans,
+            durationsMs = shown.durationsMs.run {
+                mapOf("focus" to focus, "short_break" to shortBreak, "long_break" to longBreak)
+            },
+            autoStartBreaks = shown.autoStartBreaks,
+            selectedTaskId = shown.selectedTaskId,
+        )
+    }
+
+    private fun beforeOwnedSessionRanOut(snapshot: LocalWorkspaceSnapshot): CoreProjectionResult? {
+        val ownedTimerId = snapshot.local.ownedTimerId ?: return null
+        val endedAt = projectSnapshot(snapshot).history
+            .firstOrNull { it.timerId == ownedTimerId }?.completedAt ?: return null
+        val earlier = projectSnapshot(snapshot, Instant.parse(endedAt).minusMillis(1))
+        // A recorded end completes the session at any time, so it does not reopen.
+        return earlier.takeIf {
+            it.canonicalTimer?.id == ownedTimerId && it.canonicalTimer.status == TimerStatus.Running
+        }
+    }
+
+    private fun projectSnapshot(
+        snapshot: LocalWorkspaceSnapshot,
+        now: Instant = Instant.ofEpochMilli(currentTimeMillis()),
+    ): CoreProjectionResult {
         val local = snapshot.local
         val settings = IrohJson.strict.decodeFromString<TimerSettings>(local.settingsJson)
         val baseTimer = local.canonicalTimerJson?.let {
@@ -490,7 +533,7 @@ internal class IrohRoomProjectionPersistence(
                     DeviceOperation(local.deviceId, it.toModel())
                 },
             ),
-            now = Instant.ofEpochMilli(currentTimeMillis()),
+            now = now,
         ).withTimerProvenance(
             starterByTimerId = buildMap {
                 baseTimer?.let { timer ->
@@ -559,6 +602,8 @@ internal class IrohRoomProjectionPersistence(
             safeBaseSelectedTaskId = null,
             safeCanonicalHeadWallMs = null,
             safeCanonicalHeadCounter = null,
+            // The account's event log stays with the account.
+            eventLogStateJson = null,
         ),
         commands = emptyList(),
         taskOperations = emptyList(),

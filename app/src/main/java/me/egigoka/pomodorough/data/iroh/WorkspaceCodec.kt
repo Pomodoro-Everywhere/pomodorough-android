@@ -182,7 +182,7 @@ private fun LocalWorkspaceSnapshot.toStored(carrySafeBase: Boolean) = StoredWork
             StoredSafeBase(
                 safeBaseDurationsJson, safeBaseSelectedTaskId, safeCanonicalHeadWallMs, safeCanonicalHeadCounter,
             ).takeIf { carrySafeBase },
-            eventLogStateJson.takeIf { carrySafeBase },
+            eventLogStateJson.takeIf { carrySafeBase || RoomEventLog.isStoredRoomLog(it) },
         )
     },
     commands = commands.map { value -> value.run {

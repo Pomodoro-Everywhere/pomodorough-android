@@ -391,7 +391,7 @@ private class RegistryPersistenceHarness : IrohRoomTransactionsDao {
 
     override suspend fun deleteAllIrohRooms() { calls += "deleteAllRooms" }
 
-    override suspend fun deleteIncompleteIrohRooms() { calls += "deleteIncompleteRooms" }
+    override suspend fun irohRoomsWithoutGenesis(): List<IrohRoomEntity> { calls += "roomsWithoutGenesis"; return emptyList() }
     override suspend fun irohPeers(roomId: String): List<IrohPeerEntity> {
         calls += "listPeers"
         return peers.toList()

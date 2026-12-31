@@ -2,6 +2,8 @@ package me.egigoka.pomodorough.data.iroh
 
 import java.security.SecureRandom
 import kotlinx.serialization.encodeToString
+import me.egigoka.pomodorough.data.CorruptStateCategory
+import me.egigoka.pomodorough.data.CorruptStateReporter
 import me.egigoka.pomodorough.data.TimerSettings
 import me.egigoka.pomodorough.data.local.IrohConflictsDao
 import me.egigoka.pomodorough.data.local.IrohPeerEntity
@@ -67,13 +69,24 @@ internal class IrohRoomMetadataPersistence(
     }
 
     suspend fun discardIncompleteRooms() {
-        val settings = replicationSettings()
-        val activeRoomId = settings.activeRoomId
-        if (activeRoomId != null && !hasGenesis(activeRoomId)) {
+        val activeRoomId = replicationSettings().activeRoomId
+        val incomplete = dao.irohRoomsWithoutGenesis().filterNot { room ->
+            room.hasStoredEventLog() || (room.roomId == activeRoomId && activeWorkspaceIsRoomLog())
+        }
+        val activeRoomIsMissing = activeRoomId != null && dao.irohRoom(activeRoomId) == null
+        if (activeRoomIsMissing || incomplete.any { it.roomId == activeRoomId }) {
             dao.upsertReplicationSettings(ReplicationSettingsEntity(mode = ReplicationMode.OFFLINE.name))
         }
-        dao.deleteIncompleteIrohRooms()
+        incomplete.forEach { dao.deleteIrohRoom(it.roomId) }
     }
+
+    // The open workspace is newer than the state its room was opened with.
+    private suspend fun activeWorkspaceIsRoomLog(): Boolean =
+        RoomEventLog.isStoredRoomLog(dao.localWorkspaceSnapshot().local.eventLogStateJson)
+
+    private fun IrohRoomEntity.hasStoredEventLog(): Boolean = runCatching {
+        RoomEventLog.isStoredRoomLog(WorkspaceCodec.decode(roomStateJson).local.eventLogStateJson)
+    }.onFailure { CorruptStateReporter.report(CorruptStateCategory.Decoding) }.getOrDefault(false)
 
     suspend fun createRoom(name: String?): Pair<IrohRoomEntity, IrohRoomProjection> =
         workspaceCoordinator.withLock { createRoomLocked(name) }
@@ -150,6 +163,7 @@ internal class IrohRoomMetadataPersistence(
             savedSecret.fill(0)
         }
         val settings = replicationSettings()
+        // Opening the open room again must not replace its workspace or the one to return to.
         val alreadyActive = settings.mode == ReplicationMode.IROH.name &&
             settings.activeRoomId == existing.roomId
         val prepared = if (existing.activated && !alreadyActive) {
@@ -162,13 +176,18 @@ internal class IrohRoomMetadataPersistence(
     }
 
     suspend fun activateJoinedRoom(roomId: String): IrohRoomProjection =
-        workspaceCoordinator.withLock { activateJoinedRoomLocked(roomId) }
+        workspaceCoordinator.withLock { activateRoomLocked(roomId) }
 
-    private suspend fun activateJoinedRoomLocked(roomId: String): IrohRoomProjection {
+    private suspend fun activateRoomLocked(roomId: String): IrohRoomProjection {
         val settings = replicationSettings()
+        // Opening the open room again must not replace its workspace or the one to return to.
         val alreadyActive = settings.mode == ReplicationMode.IROH.name && settings.activeRoomId == roomId
-        val projected = projection.project(roomId)
         val room = checkNotNull(dao.irohRoom(roomId)) { "Iroh room is missing" }
+        val projected = if (alreadyActive && activeWorkspaceIsRoomLog()) {
+            IrohRoomProjection(dao.localWorkspaceSnapshot(), 0)
+        } else {
+            storedRoomWorkspace(room)
+        }
         val updated = room.copy(
             returnStateJson = if (alreadyActive) {
                 room.returnStateJson
@@ -191,25 +210,21 @@ internal class IrohRoomMetadataPersistence(
         workspaceCoordinator.withLock { activateExistingRoomLocked(roomId) }
 
     private suspend fun activateExistingRoomLocked(roomId: String): IrohRoomProjection {
-        val room = checkNotNull(dao.irohRoom(roomId)) { "Iroh room is missing" }
+        checkNotNull(dao.irohRoom(roomId)) { "Iroh room is missing" }
         require(conflicts.irohConflict(roomId) == null) { "Iroh room requires repair" }
-        val returnState = dao.localWorkspaceSnapshot()
-        val projected = projection.project(roomId)
-        val updated = room.copy(
-            returnStateJson = WorkspaceCodec.encodeReturnState(returnState),
-            roomStateJson = WorkspaceCodec.encodeRoomState(projected.snapshot),
-            activated = true,
-        )
-        dao.activateIrohWorkspace(
-            room = updated,
-            settings = ReplicationSettingsEntity(mode = ReplicationMode.IROH.name, activeRoomId = roomId),
-            snapshot = projected.snapshot,
-        )
-        mergeStoredRoomTaskPlans(roomId, projected.snapshot)
-        return projected
+        return activateRoomLocked(roomId)
     }
 
+    private suspend fun storedRoomWorkspace(room: IrohRoomEntity): IrohRoomProjection =
+        if (room.hasStoredEventLog()) {
+            IrohRoomProjection(WorkspaceCodec.decode(room.roomStateJson), 0)
+        } else {
+            projection.project(room.roomId)
+        }
+
     private suspend fun mergeStoredRoomTaskPlans(roomId: String, snapshot: LocalWorkspaceSnapshot) {
+        // The event log holds the plans itself.
+        if (RoomEventLog.isStoredRoomLog(snapshot.local.eventLogStateJson)) return
         val sync = taskPlanSync ?: return
         val records = dao.irohOperationsByDomain(roomId, IrohDomain.taskPlan.name)
             .map { it.toIrohRecord().also(IrohOperationRecord::validate) }
@@ -257,14 +272,15 @@ internal class IrohRoomMetadataPersistence(
 
     suspend fun discardIncompleteInactiveRoom(roomId: String) {
         require(replicationSettings().activeRoomId != roomId) { "Active Iroh room cannot be discarded" }
-        if (!hasGenesis(roomId) && conflicts.irohConflict(roomId) == null) {
+        val room = dao.irohRoom(roomId) ?: return
+        if (!hasGenesis(roomId) && !room.hasStoredEventLog() && conflicts.irohConflict(roomId) == null) {
             dao.deleteIrohRoom(roomId)
         }
     }
 
     suspend fun clearAccountData() = workspaceCoordinator.withLock {
         val stored = dao.localWorkspaceSnapshot()
-        val current = stored.withoutIrohAccount(preserveDomain = stored.local.ownerUserId == null)
+        val current = stored.withoutIrohAccount()
         val malformedRoomIds = mutableListOf<String>()
         val clearedRooms = dao.loadRoomsBounded().mapNotNull { room ->
             runCatching {
@@ -272,10 +288,10 @@ internal class IrohRoomMetadataPersistence(
                 val roomState = WorkspaceCodec.decode(room.roomStateJson)
                 room.copy(
                     returnStateJson = WorkspaceCodec.encodeReturnState(
-                        returned.withoutIrohAccount(preserveDomain = returned.local.ownerUserId == null),
+                        returned.withoutIrohAccount(),
                     ),
                     roomStateJson = WorkspaceCodec.encodeRoomState(
-                        roomState.withoutIrohAccount(preserveDomain = roomState.local.ownerUserId == null),
+                        roomState.withoutIrohAccount(),
                     ),
                 )
             }.getOrElse {
@@ -309,6 +325,12 @@ internal class IrohRoomMetadataPersistence(
             ReplicationSettingsEntity(mode = ReplicationMode.OFFLINE.name),
         )
     }
+}
+
+private fun LocalWorkspaceSnapshot.withoutIrohAccount(): LocalWorkspaceSnapshot {
+    // A room with an event log belongs to the room, not to the account that is signed in.
+    val preserveDomain = local.ownerUserId == null || RoomEventLog.isStoredRoomLog(local.eventLogStateJson)
+    return withoutIrohAccount(preserveDomain)
 }
 
 private fun LocalWorkspaceSnapshot.withoutIrohAccount(preserveDomain: Boolean): LocalWorkspaceSnapshot = copy(
@@ -347,7 +369,7 @@ private fun LocalStateEntity.withoutIrohAccount(preserveDomain: Boolean): LocalS
         safeBaseSelectedTaskId = safeBaseSelectedTaskId.takeIf { preserveDomain },
         safeCanonicalHeadWallMs = safeCanonicalHeadWallMs.takeIf { preserveDomain },
         safeCanonicalHeadCounter = safeCanonicalHeadCounter.takeIf { preserveDomain },
-        eventLogStateJson = null,
+        eventLogStateJson = eventLogStateJson.takeIf { RoomEventLog.isStoredRoomLog(it) },
         // The markers describe the retained queue, so they go with it.
         legacyDependencyInputJson = legacyDependencyInputJson.takeIf { preserveDomain },
         legacyDependencyResultJson = legacyDependencyResultJson.takeIf { preserveDomain },

@@ -149,7 +149,7 @@ class R52A02RoomSafeBaseOwnershipTest {
         override suspend fun updateIrohRoom(room: IrohRoomEntity) = Unit
         override suspend fun deleteIrohRoom(roomId: String) = Unit
         override suspend fun deleteAllIrohRooms() = Unit
-        override suspend fun deleteIncompleteIrohRooms() = Unit
+        override suspend fun irohRoomsWithoutGenesis(): List<IrohRoomEntity> = emptyList()
     }
 
     private fun stubRecords() = object : IrohRecordsDao {
