@@ -249,8 +249,15 @@ class TimerRepository(
         )
     }
     private val sharedCore by lazy { SharedCore.fromAssets(appContext.assets) }
+    // A Core that failed at the ABI level refuses every later call, so no reload can project.
+    @Volatile private var coreStopped = false
     private val coreDispatch: (String, String) -> JsonElement = { operation, input ->
-        sharedCoreDispatch?.invoke(operation, input) ?: sharedCore.dispatch(operation, input)
+        try {
+            sharedCoreDispatch?.invoke(operation, input) ?: sharedCore.dispatch(operation, input)
+        } catch (error: SharedCoreException.Abi) {
+            coreStopped = true
+            throw error
+        }
     }
     private val coreProjection by lazy {
         CoreProjectionDispatcher(coreDispatch)
@@ -4415,8 +4422,7 @@ class TimerRepository(
     private fun taskFromSharedCore(title: String): FocusTask? {
         val value = try {
             val input = json.encodeToString(mapOf("title" to title))
-            sharedCoreDispatch?.invoke("task.identity.v1", input)
-                ?: sharedCore.dispatch("task.identity.v1", input)
+            coreDispatch("task.identity.v1", input)
         } catch (error: SharedCoreException.Operation) {
             // expected-silent: invalid task input surfaces as validation notice, not a crash.
             notice = appContext.getString(
@@ -6378,7 +6384,7 @@ class TimerRepository(
             LegacyDependencyStartup.blocked(local)
 
     private fun localWorkspaceAdmissionBlocked(allowWhileLoading: Boolean = true): Boolean =
-        !::local.isInitialized || workspaceHeld || mutationsBlocked(allowWhileLoading) ||
+        !::local.isInitialized || workspaceHeld || coreStopped || mutationsBlocked(allowWhileLoading) ||
             auth.credentialState() !in setOf(AuthCredentialState.Empty, AuthCredentialState.Active)
 
     private fun mutationsBlocked(allowWhileLoading: Boolean = false): Boolean =

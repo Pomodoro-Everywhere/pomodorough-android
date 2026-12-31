@@ -68,6 +68,8 @@ class SkipReachesRoomTest {
     }
     private var nowMs = Instant.parse("2026-12-30T10:00:00Z").toEpochMilli()
     @Volatile private var skipDecisionFails = false
+    @Volatile private var skipDecisionStopsCore = false
+    @Volatile private var coreStopped = false
     private val roomId = IrohProtocolV1.roomId(ByteArray(32) { 11 })
     private val repositories = mutableListOf<TimerRepository>()
 
@@ -435,6 +437,21 @@ class SkipReachesRoomTest {
     }
 
     @Test
+    fun aSkipThatStopsCoreKeepsTheLoadedWorkspaceWhenThePeerUpdates() = runBlocking {
+        val (store, _, repo) = createActiveIrohRepository()
+        val focusId = finishFocus(repo)
+        skipDecisionStopsCore = true
+        repo.skipShown(TimerPhase.Focus)
+        val shown = repo.state.value
+        assertEquals(context.getString(R.string.shared_core_invalid_output), shown.notice)
+
+        insertRemoteClear(store, focusId)
+        repo.reloadWorkspace(ReplicationMode.IROH)
+
+        assertEquals(shown, repo.state.value)
+    }
+
+    @Test
     fun aSkipOfferedForAnEarlierSessionKeepsThePeersNewerOne() = runBlocking {
         val (store, _, repo) = createActiveIrohRepository()
         finishFocus(repo)
@@ -651,6 +668,9 @@ class SkipReachesRoomTest {
         if (skipDecisionFails && operation == "timer.completionState.v1") {
             throw SharedCoreException.Operation(operation, "test refuses the skip decision")
         }
+        // A stopped Core refuses every later call, as SharedCore does after a trap.
+        if (skipDecisionStopsCore && operation == "timer.completionState.v1") coreStopped = true
+        if (coreStopped) throw SharedCoreException.Abi("test stopped the shared core during $operation")
         return core.dispatch(operation, input)
     }
 
