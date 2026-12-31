@@ -25,8 +25,8 @@ import me.egigoka.pomodorough.data.IrohEventLogHello
 const val IROH_V3_ALPN = "me.egigoka.pomodorough/sync/3"
 const val IROH_V3_INVITE_PREFIX = "pomodorough3."
 private const val IROH_V3_FRAME_MAC_PREFIX = "pomodorough-iroh-frame-v3\u0000"
-private const val MAX_V3_FRAME_BYTES = 16 * 1024 * 1024
-private const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
+internal const val MAX_V3_FRAME_BYTES = 16 * 1024 * 1024
+internal const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
 
 @Serializable
 data class IrohInviteV3(
@@ -159,15 +159,8 @@ class IrohV3RoomSession(
 
     fun currentSecret(): ByteArray = IrohV3Codec.decodeSecret(room.roomSecret)
 
-    fun authorizePeer(peerId: String, keyEpoch: Long): Boolean {
-        val req = buildJsonObject {
-            put("state", json.encodeToJsonElement(IrohRoomMembershipState.serializer(), room.membership))
-            put("peerId", peerId)
-            put("peerKeyEpoch", keyEpoch)
-        }
-        val out = json.parseToJsonElement(coreCall("iroh.authorizePeer.v1", req.toString())).jsonObject
-        return out["authorized"]?.jsonPrimitive?.booleanOrNull == true
-    }
+    fun authorizePeer(peerId: String, keyEpoch: Long): Boolean =
+        authorizeIrohPeer(room.membership, peerId, keyEpoch, coreCall)
 
     fun buildHello(): IrohEventLogHello =
         engine.buildIrohHello(room.membership.roomId, keyEpoch = room.membership.keyEpoch)

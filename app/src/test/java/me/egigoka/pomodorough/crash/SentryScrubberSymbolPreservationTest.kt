@@ -140,6 +140,20 @@ class SentryScrubberSymbolPreservationTest {
     }
 
     @Test
+    fun invitesOfBothRoomVersionsAreRedacted() {
+        listOf("pomodorough1", "pomodorough3").forEach { version ->
+            val event = SentryEvent().apply {
+                exceptions = listOf(SentryException().apply { value = "cannot read $version.eyJ2IjozfQ-_8" })
+            }
+
+            SentryScrubber.scrubEvent(event)
+
+            assertEquals("cannot read ${SentryScrubber.REDACTED_INVITE}", event.exceptions!!.single().value)
+            assertFalse(SentryKeyPolicy.isDiagnosticName(version))
+        }
+    }
+
+    @Test
     fun invitesBearerTokensAndSecretValuesRemainRedacted() {
         val invite = "pomodorough1.eyJ2IjoxLCJyb29tSWQiOiJhYmMifQ-_8"
         val bearer = "Bearer PureAlphabeticBearerSecretToken"

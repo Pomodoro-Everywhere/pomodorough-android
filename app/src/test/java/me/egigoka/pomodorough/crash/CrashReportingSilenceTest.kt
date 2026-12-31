@@ -16,6 +16,7 @@ class CrashReportingSilenceTest {
         "me/egigoka/pomodorough/data/CentralizedSyncRuntime.kt",
         "me/egigoka/pomodorough/data/RevisionStreamLifecycle.kt",
         "me/egigoka/pomodorough/data/iroh/IrohPeerSynchronization.kt",
+        "me/egigoka/pomodorough/data/iroh/RoomPeerRoutes.kt",
         "me/egigoka/pomodorough/data/auth/AuthRepository.kt",
         "me/egigoka/pomodorough/data/time/TrustedClock.kt",
         "me/egigoka/pomodorough/data/CoreProjectionDispatcher.kt",

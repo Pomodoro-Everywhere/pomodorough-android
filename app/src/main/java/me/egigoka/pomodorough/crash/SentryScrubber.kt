@@ -107,10 +107,10 @@ object SentryScrubber {
         "(?i)('(token|id[-_]?token|access[-_]?token|refresh[-_]?token|csrf[-_]?token|csrf|nonce|challenge|code[-_]?challenge|verifier|code[-_]?verifier|client[-_]?secret|session[-_]?id|[a-z0-9_-]*ssid|[a-z0-9_-]*sid|auth[-_]?token|room[-_]?id|room[-_]?secret|endpoint[-_]?ticket|endpoint[-_]?id|peer[-_]?id|state|device[-_]?id|authorization|password|passwd|credential|secret|cookie|invite|session|api_key|apikey|auth|private_key|privatekey|bearer|ticket|dsn|device|peer|endpoint|room|code)'\\s*:\\s*')[^']+'",
     )
     private val textQueryRules = listOf(KeyedValueRule(textQueryKey, textQueryValue))
-    // A31: invites are `pomodorough1.` + base64url (`A-Za-z0-9_-`); the dot
+    // A31: invites are `pomodorough1.` or `pomodorough3.` + base64url; the dot
     // is optional so pre-dot payloads still match. Strictly broader than
     // the old `[A-Za-z0-9]+` tail.
-    private val invite = Regex("pomodorough1\\.?[A-Za-z0-9_-]+")
+    private val invite = Regex("pomodorough[13]\\.?[A-Za-z0-9_-]+")
     // A28: direct peers learn IPs and phone numbers can sit in free text
     // where key filtering cannot see them. IPv6 first so mapped
     // `::ffff:1.2.3.4` drops as one unit.
