@@ -148,6 +148,9 @@ interface IrohConflictsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertIrohConflict(conflict: IrohConflictEntity)
 
+    @Query("DELETE FROM iroh_conflicts WHERE roomId = :roomId")
+    suspend fun deleteIrohConflict(roomId: String)
+
     @Query("DELETE FROM iroh_conflicts")
     suspend fun deleteAllIrohConflicts()
 }

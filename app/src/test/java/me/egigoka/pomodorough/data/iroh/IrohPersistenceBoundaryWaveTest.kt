@@ -350,6 +350,9 @@ private class InventoryPersistenceHarness(currentTimeMillis: () -> Long = { 1L }
         override suspend fun upsertIrohConflict(conflict: IrohConflictEntity) {
             savedConflicts += conflict
         }
+        override suspend fun deleteIrohConflict(roomId: String) {
+            savedConflicts.removeAll { it.roomId == roomId }
+        }
         override suspend fun deleteAllIrohConflicts() {
             savedConflicts.clear()
         }
