@@ -14,6 +14,8 @@ class SharedCoreAssetCacheTest {
     @Test
     fun assetLoadsReuseProcessWideThreadSafeAdapter() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        // The parsed Core does not fit safely in the normal app heap.
+        assertTrue(context.applicationInfo.flags and ApplicationInfo.FLAG_LARGE_HEAP != 0)
         val first = SharedCore.fromAssets(context.assets)
         val second = SharedCore.fromAssets(context.assets)
 
@@ -22,12 +24,5 @@ class SharedCoreAssetCacheTest {
             "me.egigoka.pomodorough.core.aot.PomodoroughCoreMachine",
             first.machineClassName,
         )
-    }
-
-    @Test
-    fun appAsksForTheHeapTheParsedCoreNeeds() {
-        val info = ApplicationProvider.getApplicationContext<android.content.Context>().applicationInfo
-
-        assertTrue(info.flags and ApplicationInfo.FLAG_LARGE_HEAP != 0)
     }
 }
