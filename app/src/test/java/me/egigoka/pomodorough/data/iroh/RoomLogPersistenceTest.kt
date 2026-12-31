@@ -97,6 +97,37 @@ class RoomLogPersistenceTest {
     }
 
     @Test
+    fun aLaterDeltaWithNothingNewOnlySavesWhenThePeerWasSeen() = runBlocking {
+        openRoom(emptyLog(Own))
+        val peer = peerWith(Taxes)
+        apply(peer)
+        val before = storedLocal()
+        nowMs += 5_000L
+
+        apply(peer)
+
+        assertEquals(nowMs, storedLog().peerCursors.getValue(Peer).lastSeenAtMs)
+        assertEquals(before, storedLocal().copy(eventLogStateJson = before.eventLogStateJson))
+        assertEquals(1, reloads)
+    }
+
+    @Test
+    fun aPeerEditReplacedByAnOlderLogComesBackWithTheNextExchange() = runBlocking {
+        openRoom(emptyLog(Own))
+        val before = storedLocal()
+        val peer = peerWith(Taxes)
+        apply(peer)
+        // What an expiry writes when the reload after the first delta failed.
+        db.timerDao().updateState(before)
+
+        val delta = peer.buildIrohDelta(roomId, store.roomLog.hello(roomId, 1), 1)
+        store.roomLog.apply(roomId, delta) { reloads += 1 }
+
+        assertEquals(listOf(Taxes), shownTasks())
+        assertEquals(2, reloads)
+    }
+
+    @Test
     fun aSnapshotWithoutEventsIsShown() = runBlocking {
         openRoom(emptyLog(Own))
 

@@ -43,13 +43,17 @@ internal class RoomLogPersistence(
     /**
      * [onStored] has to load the workspace again. It runs before the lock opens: an edit made from
      * the state in memory would otherwise replace the stored log and lose what the peer sent.
-     * A delta that changes nothing is not stored. One without events can still bring a snapshot.
+     * A delta without events can still bring a snapshot. A delta with nothing new only saves when
+     * the peer was seen, which compaction needs, and leaves the shown workspace alone.
      */
     suspend fun apply(roomId: String, delta: IrohEventLogDelta, onStored: suspend () -> Unit) =
         workspaceCoordinator.withLock {
             val (local, log) = openLog(roomId)
             val next = applied(log, delta)
-            if (next == log) return@withLock
+            if (next.copy(peerCursors = log.peerCursors) == log) {
+                dao.updateState(local.copy(eventLogStateJson = EventLogRuntime.encodeState(next)))
+                return@withLock
+            }
             val shown = showing(local, next)
             withContext(NonCancellable) {
                 dao.updateState(shown)
