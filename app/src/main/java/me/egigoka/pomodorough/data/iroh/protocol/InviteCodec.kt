@@ -13,6 +13,7 @@ class OutdatedIrohInviteException(message: String) : IllegalArgumentException(me
 private data class InvitePayload(
     val v: Int,
     val roomId: String,
+    val keyEpoch: Long,
     val roomName: String? = null,
     val endpointTicket: String,
     val roomSecret: String,
@@ -40,8 +41,9 @@ data class IrohRoomInvite(
     fun encode(): String {
         val payload = JsonObject(
             buildMap {
-                put("v", JsonPrimitive(IrohProtocolV1.Version))
+                put("v", JsonPrimitive(IrohProtocolV1.InviteVersion))
                 put("roomId", JsonPrimitive(roomId))
+                put("keyEpoch", JsonPrimitive(RoomKeyEpoch))
                 roomName?.let { put("roomName", JsonPrimitive(it)) }
                 put("endpointTicket", JsonPrimitive(endpointTicket))
                 put("roomSecret", JsonPrimitive(Base64Url.encode(roomSecret)))
@@ -59,7 +61,14 @@ data class IrohRoomInvite(
         internal const val MaxPayloadBytes = 128 * 1_024
         internal const val MaxEncodedPayloadCharacters = (MaxPayloadBytes * 4 + 2) / 3
 
+        // Rooms do not save a key epoch yet, so a later epoch could join but never sync.
+        private const val RoomKeyEpoch = 1L
+        private val RequiredFields = setOf("v", "roomId", "keyEpoch", "endpointTicket", "roomSecret")
+
         fun decode(text: String): IrohRoomInvite {
+            if (text.startsWith(IrohProtocolV1.OutdatedInvitePrefix)) {
+                throw OutdatedIrohInviteException("This invite is from an older app version")
+            }
             require(text.startsWith(IrohProtocolV1.InvitePrefix)) {
                 "Invite must start with ${IrohProtocolV1.InvitePrefix}"
             }
@@ -74,23 +83,20 @@ data class IrohRoomInvite(
                 IrohJson.strict.parseToJsonElement(
                     strictJson(
                         bytes,
-                        canonicalRootIntegerFields = setOf("v"),
+                        canonicalRootIntegerFields = setOf("v", "keyEpoch"),
                     ),
                 ).jsonObject
             }.getOrElse { throw IllegalArgumentException("Invite payload must be a JSON object", it) }
-            val required = setOf("v", "roomId", "endpointTicket", "roomSecret")
-            val allowed = required + "roomName"
-            require(objectValue.keys.containsAll(required) && objectValue.keys.all { it in allowed }) {
-                "Invite payload has missing or unknown fields"
-            }
+            require(objectValue.keys.containsAll(RequiredFields)) { "Invite payload has missing fields" }
             require(objectValue["roomName"] !is JsonNull) { "roomName must be omitted instead of null" }
             val payload = runCatching {
-                IrohJson.strict.decodeFromJsonElement<InvitePayload>(objectValue)
+                // A newer app may add fields. They are left out here, because the format refuses unknown ones.
+                IrohJson.strict.decodeFromJsonElement<InvitePayload>(
+                    JsonObject(objectValue.filterKeys { it in RequiredFields || it == "roomName" }),
+                )
             }.getOrElse { throw IllegalArgumentException("Invite payload field types are invalid", it) }
-            if (payload.v == 1) {
-                throw OutdatedIrohInviteException("This invite is from an older app version")
-            }
-            require(payload.v == IrohProtocolV2.Version) { "Unsupported invite version" }
+            require(payload.v == IrohProtocolV1.InviteVersion) { "Unsupported invite version" }
+            require(payload.keyEpoch == RoomKeyEpoch) { "Unsupported room key epoch" }
             require(IrohProtocolV1.isRoomId(payload.roomId)) { "Room ID is malformed" }
             val secret = Base64Url.decode(payload.roomSecret)
             require(secret.size == 32) { "Room secret must contain 32 bytes" }

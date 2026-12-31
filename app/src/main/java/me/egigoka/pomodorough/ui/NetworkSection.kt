@@ -561,7 +561,7 @@ private fun JoinRoomCard(
                 enabled = enabled,
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = inviteLabel },
                 label = { Text(inviteLabel, Modifier.clearAndSetSemantics {}) },
-                placeholder = { Text(stringResource(R.string.pomodorough1)) },
+                placeholder = { Text(stringResource(R.string.invite_placeholder)) },
                 // AND-16: a failed join names itself under the field, where the user typed.
                 isError = joinFailed,
                 supportingText = if (joinFailed) {

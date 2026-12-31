@@ -83,7 +83,7 @@
     <string name="copy_1_64_characters_when_set">1–64 characters when set</string>
     <string name="create_iroh_room">Create room</string>
     <string name="join_a_room">Join a room</string>
-    <string name="pomodorough1">pomodorough1.…</string>
+    <string name="invite_placeholder">pomodorough3.…</string>
     <string name="join_room">Join room</string>
     <string name="room_pass">Room pass</string>
     <string name="iroh_room_invite_treat_as_full_read_and">Room invite. Treat as full read and write access.</string>

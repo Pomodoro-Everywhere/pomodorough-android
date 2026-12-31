@@ -8,7 +8,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.egigoka.pomodorough.core.SharedCore
-import me.egigoka.pomodorough.data.iroh.IrohInviteV3
 import me.egigoka.pomodorough.data.iroh.IrohRoomMembershipState
 import me.egigoka.pomodorough.data.iroh.IrohRoomState
 import me.egigoka.pomodorough.data.iroh.IrohV3Codec
@@ -187,17 +186,6 @@ class EventLogSyncImprovementsTest {
     fun irohV3CodecAndMemberRevocationKeyRotation() {
         val secret1 = ByteArray(32) { (it + 1).toByte() }
         val secret1B64 = IrohV3Codec.encodeSecret(secret1)
-        val invite = IrohInviteV3(
-            roomId = "room-v3",
-            keyEpoch = 1L,
-            roomSecret = secret1B64,
-            endpointTicket = "endpoint-test",
-            roomName = "Focus",
-        )
-        val encodedInvite = IrohV3Codec.encodeInviteV3(invite)
-        assertTrue(encodedInvite.startsWith("pomodorough3."))
-        assertEquals(invite, IrohV3Codec.decodeInviteV3(encodedInvite))
-
         val body = """{"hello":"world"}""".toByteArray(Charsets.UTF_8)
         val frame = IrohV3Codec.encodeEpochFrame(1L, secret1, body)
         assertEquals(36 + body.size, frame.size)

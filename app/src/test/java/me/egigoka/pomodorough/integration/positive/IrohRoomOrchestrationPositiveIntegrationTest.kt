@@ -20,7 +20,7 @@ class IrohRoomOrchestrationPositiveIntegrationTest {
 
         assertEquals(listOf("Team room"), harness.createdNames)
         assertNotNull(invite)
-        assertTrue(invite!!.startsWith("pomodorough1."))
+        assertTrue(invite!!.startsWith("pomodorough3."))
         assertEquals(ReplicationMode.IROH, harness.state.value.mode)
         assertEquals(1, harness.startCount)
 
