@@ -29,6 +29,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Before
@@ -404,6 +405,26 @@ class IrohRoomStoreTest {
 
         assertEquals(99L, WorkspaceCodec.decode(prepared.returnStateJson).local.revision)
         assertEquals(current, database.timerDao().localState())
+    }
+
+    @Test
+    fun aRoomCreatedInAnotherRoomReturnsToTheAccountAndKeepsTheLogOfTheFirst() = runBlocking {
+        val original = state().copy(revision = 7)
+        database.timerDao().insertState(original)
+        val first = store.createRoom("First").first
+        val opened = requireNotNull(database.timerDao().localState())
+        val roomLog = "{\"ownerId\":\"${RoomEventLog.ownerId(first.roomId)}\"}"
+        database.timerDao().updateState(opened.copy(eventLogStateJson = roomLog))
+
+        store.createRoom("Second")
+
+        assertNull(database.timerDao().localState()?.eventLogStateJson)
+        store.leaveActiveRoom()
+        assertEquals(original, database.timerDao().localState())
+        store.activateExistingRoom(first.roomId)
+        assertEquals(roomLog, database.timerDao().localState()?.eventLogStateJson)
+        store.leaveActiveRoom()
+        assertEquals(original, database.timerDao().localState())
     }
 
     @Test

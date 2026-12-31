@@ -65,6 +65,7 @@ import me.egigoka.pomodorough.data.storage.TimerStore
 import me.egigoka.pomodorough.data.time.TrustedClock
 import me.egigoka.pomodorough.data.iroh.IrohReplicationController
 import me.egigoka.pomodorough.data.iroh.IrohRouteReadException
+import me.egigoka.pomodorough.data.iroh.RoomEventLog
 import me.egigoka.pomodorough.data.iroh.protocol.IrohNetworkState
 import me.egigoka.pomodorough.data.iroh.protocol.ReplicationMode
 import me.egigoka.pomodorough.domain.SettingsReducer
@@ -1514,7 +1515,11 @@ class TimerRepository(
         clearCorruption: Boolean = false,
         reason: AccountWorkspaceReason,
     ) {
-        val nextLocal = clearedLocal(clearedSettings, resetSequence)
+        val cleared = clearedLocal(clearedSettings, resetSequence)
+        val withRoomLog = withOpenRoomLog(cleared)
+        val room = openRoomLogState(withRoomLog, clearedSettings)
+        // Broken state that the log cannot replace has to go, or the reset would repair nothing.
+        val nextLocal = room?.local ?: if (clearCorruption) cleared else withRoomLog
         timerStore.clearAccount(nextLocal)
         try {
             taskCompletions.clear()
@@ -1538,7 +1543,54 @@ class TimerRepository(
         accountPublication.transition(quarantined = false)
         notice = nextNotice
         alarmCoordinator.cancelForAccountClear()
+        if (room != null) {
+            installEventLogProjectionLocked(room.local, room.settings, room.projection, room.nowMs)
+        } else if (roomLogIsOpen()) {
+            scheduleWorkspaceReload()
+        }
+        if (foreground) replication?.onForeground()
         publish()
+    }
+
+    private data class RoomLogState(
+        val local: LocalStateEntity,
+        val settings: TimerSettings,
+        val projection: EventLogReduceProjection,
+        val nowMs: Long,
+    )
+
+    /**
+     * A room does not belong to the account, so its log survives a cleared account. The state it
+     * last showed stays too, for the case that the log cannot be shown now.
+     */
+    private fun withOpenRoomLog(cleared: LocalStateEntity): LocalStateEntity =
+        if (!roomLogIsOpen()) cleared
+        else cleared.copy(
+            canonicalTimerJson = local.canonicalTimerJson,
+            historyJson = local.historyJson,
+            tasksJson = local.tasksJson,
+            knownTasksJson = local.knownTasksJson,
+            selectedTaskId = local.selectedTaskId,
+            settingsJson = local.settingsJson,
+            canonicalAutoStartBreaks = local.canonicalAutoStartBreaks,
+            ownedTimerId = local.ownedTimerId,
+            eventLogStateJson = local.eventLogStateJson,
+        )
+
+    /** What the event log of the open room shows now, or null without such a log. */
+    private fun openRoomLogState(baseLocal: LocalStateEntity, baseSettings: TimerSettings): RoomLogState? = try {
+        currentEventLogState()?.takeIf { RoomEventLog.isRoomLog(it.ownerId) }?.let { roomLog ->
+            val nowMs = currentTimeMillis()
+            val shown = EventLogRuntime.withOwnedSessionOpen(
+                roomLog, EventLogRuntime.reduceProjection(roomLog, coreJsonCaller, nowMs), baseLocal.ownedTimerId, coreJsonCaller,
+            )
+            val (nextLocal, nextSettings) =
+                EventLogRuntime.applyProjectionToLocal(baseLocal, roomLog, shown, baseSettings, json)
+            RoomLogState(nextLocal, nextSettings, shown, nowMs)
+        }
+    } catch (error: Exception) {
+        CrashReporter.report(error)
+        null
     }
 
     private fun clearedLocal(
@@ -2555,13 +2607,15 @@ class TimerRepository(
 
     override suspend fun setTaskDone(taskId: String, done: Boolean) {
         initialize()
-        actionMutex.withLock {
+        var savedToRoom = false
+        mutationLock.withLock {
             if (mutationsBlocked() || tasks.none { it.id == taskId } || taskScope.isEmpty()) return@withLock
             if (currentEventLogState() != null) {
                 try {
                     mutationLock.commitAndInstall {
                         commitEventLogActionsLocked(listOf(EventLogRuntime.taskCompletionAction(taskId, done)))
                     }
+                    savedToRoom = replicationMode() == ReplicationMode.IROH
                     if (authStatus == AuthStatus.SignedIn && replicationMode() == ReplicationMode.CENTRALIZED) {
                         requestSync(force = true)
                     }
@@ -2584,6 +2638,7 @@ class TimerRepository(
                 publishMutationCommitFailure(error) // CrashReporter via MutationPersistenceReporter
             }
         }
+        if (savedToRoom) afterLocalMutation()
     }
 
     override suspend fun selectNextTask(taskId: String?) {
@@ -3113,10 +3168,11 @@ class TimerRepository(
             TimerPresentation.elapsedAt(timer, currentTimeMillis()) < timer.elapsedLimitMs
         ) return false
         if (!initializeReplication()) return false
-        if (replicationMode() != ReplicationMode.CENTRALIZED) {
+        val ownedInRoomLog = actionMutex.withLock { roomLogIsOpen() && timer.id == local.ownedTimerId }
+        if (replicationMode() != ReplicationMode.CENTRALIZED && !ownedInRoomLog) {
             reloadWorkspace(replicationMode(), suppressExpiryTimerId = timer.id)
         }
-        val finished = if (replicationMode() == ReplicationMode.IROH) {
+        val finished = if (replicationMode() == ReplicationMode.IROH && !ownedInRoomLog) {
             finishExpiredIrohTimer(timer)
         } else {
             finishLocalTimer(onlyIfExpired = true, allowWhileLoading = true, expectedTimerId = expectedTimerId)
@@ -3124,6 +3180,8 @@ class TimerRepository(
         if (!finished && mutationFailure != null) failedExpiryTimerId = timer.id
         return finished
     }
+
+    private fun roomLogIsOpen(): Boolean = replicationMode() == ReplicationMode.IROH && currentEventLogState() != null
 
     private fun expirableTimer(): CanonicalTimer? = projection.timer
         ?.takeIf { it.status in activeStatuses }
@@ -3139,6 +3197,11 @@ class TimerRepository(
         var savedBreak = false
         val expired = mutationLock.withLock {
             if (localWorkspaceAdmissionBlocked()) return@withLock false
+            // The stored state still shows a session that ran out as running.
+            openRoomLogState(local, settings)?.let { room ->
+                timerStore.saveState(room.local)
+                installEventLogProjectionLocked(room.local, room.settings, room.projection, room.nowMs)
+            }
             val outcome = applyIrohExpiryLocked(timer)
             savedBreak = outcome.savedBreak
             if (outcome.savedBreak || outcome.expired) {
@@ -4702,6 +4765,7 @@ class TimerRepository(
             installStoredWorkspace(timerStore.loadWorkspace())
             lastReloadedWorkspaceKey = workspaceKey
             openTaskPlans()
+            restoreEventLogBoardProjectionLocked()
             val current = effectiveProjectedTimer()
             if (sameIrohRoom) {
                 savedBreak = reconcileReloadedIrohCompletionLocked(
@@ -4865,6 +4929,8 @@ class TimerRepository(
 
     private fun pendingQueuesEmpty(): Boolean {
         val eventLog = currentEventLogState()
+        // Pending is what the server lacks. Peers fetch the events of a room themselves.
+        if (eventLog != null && RoomEventLog.isRoomLog(eventLog.ownerId)) return true
         if (eventLog != null) return eventLog.active && eventLog.pendingEventCount == 0
         return pending.isEmpty() &&
             pendingTaskOperations.isEmpty() &&
@@ -4880,7 +4946,7 @@ class TimerRepository(
     @Volatile private var cachedEventLog: Pair<String, PersistedEventLogState>? = null
 
     private fun currentEventLogState(): PersistedEventLogState? {
-        if (!::local.isInitialized || replicationMode() == ReplicationMode.IROH) return null
+        if (!::local.isInitialized) return null
         val raw = local.eventLogStateJson ?: return null
         val cached = cachedEventLog
         val parsed = if (cached != null && cached.first == raw) {
@@ -4888,6 +4954,9 @@ class TimerRepository(
         } else {
             EventLogRuntime.parseState(local)?.also { cachedEventLog = raw to it }
         } ?: return null
+        val roomIsOpen = replicationMode() == ReplicationMode.IROH
+        if (RoomEventLog.isRoomLog(parsed.ownerId) != roomIsOpen) return null
+        if (roomIsOpen) return parsed
         val owner = local.ownerUserId
         if (owner != null && parsed.ownerId != null && parsed.ownerId != owner) return null
         return parsed
@@ -4965,7 +5034,7 @@ class TimerRepository(
     private suspend fun restoreEventLogBoardProjectionLocked() {
         try {
             val persisted = currentEventLogState() ?: return
-            if (!persisted.active || replicationMode() == ReplicationMode.IROH) return
+            if (!persisted.active) return
             val projection = EventLogRuntime.reduceProjection(persisted, coreJsonCaller, currentTimeMillis())
             val liveIds = projection.tasks.mapTo(mutableSetOf()) { it.id }
             taskCompletions.installEventLogCompletions(projection.taskCompletions, liveIds)
@@ -6622,7 +6691,9 @@ class TimerRepository(
 
     private fun publishedPendingCounts(accountQuarantined: Boolean): List<Int> {
         if (accountQuarantined) return List(7) { 0 }
-        currentEventLogState()?.let { return listOf(it.pendingEventCount) }
+        currentEventLogState()?.let { eventLog ->
+            return listOf(eventLog.pendingEventCount.takeUnless { RoomEventLog.isRoomLog(eventLog.ownerId) } ?: 0)
+        }
         return listOf(
             pending.size,
             pendingTaskOperations.size,
@@ -6636,6 +6707,7 @@ class TimerRepository(
 
     private fun oldestPendingAtMs(): Long? {
         currentEventLogState()?.let { eventLog ->
+            if (RoomEventLog.isRoomLog(eventLog.ownerId)) return null
             return eventLog.pendingEvents.values.minOfOrNull { it.atMs }
         }
         return listOfNotNull(

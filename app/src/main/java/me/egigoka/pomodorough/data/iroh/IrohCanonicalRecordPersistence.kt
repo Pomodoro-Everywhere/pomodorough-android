@@ -30,6 +30,8 @@ internal class IrohCanonicalRecordPersistence(
         val room = checkNotNull(metadata.activeRoom()) { "No Iroh room is active" }
         require(conflicts.irohConflict(room.roomId) == null) { "Iroh room requires repair" }
         val current = dao.localWorkspaceSnapshot()
+        // Edits of a room with an event log are already in the log.
+        if (RoomEventLog.isStoredRoomLog(current.local.eventLogStateJson)) return IrohRoomProjection(current, 0)
         val pendingCommands = projection.eligibleRoomCommands(current)
         val (planRecords, capturedPlanTaskIds) = taskPlanSync?.pendingRecords(room.roomId, current.local.deviceId)
             ?: (emptyList<IrohOperationRecord>() to emptyList())

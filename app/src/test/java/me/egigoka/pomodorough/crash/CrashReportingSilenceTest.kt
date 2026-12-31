@@ -48,6 +48,7 @@ class CrashReportingSilenceTest {
         "me/egigoka/pomodorough/data/iroh/IrohRoomMetadataPersistence.kt",
         "me/egigoka/pomodorough/data/iroh/IrohRoomCheckpointFolder.kt",
         "me/egigoka/pomodorough/data/iroh/IrohSecretVault.kt",
+        "me/egigoka/pomodorough/data/iroh/RoomEventLog.kt",
         "me/egigoka/pomodorough/data/iroh/protocol/CanonicalRecordCodec.kt",
         "me/egigoka/pomodorough/data/iroh/protocol/EndpointIdentity.kt",
         "me/egigoka/pomodorough/data/iroh/protocol/InviteCodec.kt",
