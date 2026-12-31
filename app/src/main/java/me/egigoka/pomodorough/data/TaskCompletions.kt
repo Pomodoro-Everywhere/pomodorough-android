@@ -1,5 +1,6 @@
 package me.egigoka.pomodorough.data
 
+import android.content.Context
 import android.content.SharedPreferences
 import java.io.IOException
 import java.util.UUID
@@ -91,6 +92,11 @@ internal class TaskCompletionStore(private val preferences: SharedPreferences) {
     var journal = TaskCompletionJournal()
         private set
 
+    /** The saved marks of a workspace that is not open here. */
+    fun saved(scope: String): List<TaskCompletion> = preferences.getString("completion:$scope", null)
+        ?.let { Json.decodeFromString<TaskCompletionJournal>(it).flags.values.toList() }
+        .orEmpty()
+
     fun open(scope: String, tasks: List<FocusTask>, adoptLocal: Boolean = false, reset: Boolean = false) {
         val nextKey = "completion:$scope"
         val saved = preferences.getString(nextKey, null)
@@ -138,5 +144,10 @@ internal class TaskCompletionStore(private val preferences: SharedPreferences) {
         if (!editor.putString(name, Json.encodeToString(value)).commit()) {
             throw IOException("Could not save task completions")
         }
+    }
+
+    companion object {
+        fun of(context: Context) =
+            TaskCompletionStore(context.getSharedPreferences("task-board", Context.MODE_PRIVATE))
     }
 }
