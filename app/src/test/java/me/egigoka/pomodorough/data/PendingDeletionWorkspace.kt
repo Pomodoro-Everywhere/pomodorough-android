@@ -40,6 +40,7 @@ import org.junit.Assert.assertTrue
 internal class PendingDeletionWorkspace(
     private val account: User? = null,
     private val online: Boolean = false,
+    private val clockMs: () -> Long = System::currentTimeMillis,
 ) {
     val context: Context = ApplicationProvider.getApplicationContext()
     val markers = PendingTaskDeletionMarkerStore(
@@ -82,6 +83,7 @@ internal class PendingDeletionWorkspace(
             auth = auth,
             json = json,
             networkAvailable = { online },
+            currentTimeMillis = clockMs,
             sharedCoreDispatch = ::dispatch,
             replication = replication,
             workspaceCoordinator = coordinator,

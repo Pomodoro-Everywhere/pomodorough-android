@@ -1,6 +1,7 @@
 package me.egigoka.pomodorough.data
 
 import java.security.MessageDigest
+import java.time.Instant
 import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -11,6 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import me.egigoka.pomodorough.data.local.LocalStateEntity
 
@@ -148,7 +150,7 @@ internal object EventLogRuntime {
     ): Pair<PersistedEventLogState, EventLogSyncOutcome> {
         val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall, wireJson)
         val apply = engine.applySyncResponse(response)
-        val projection = decodeProjection(engine.reduce(response.serverTimeMs))
+        val projection = project(engine, response.serverTimeMs)
         val divergence = apply.fingerprintMismatch
         val healTriggered = divergence != null && !persisted.divergenceHealing
         var nextStaging: HealingStagingState? = null
@@ -178,7 +180,7 @@ internal object EventLogRuntime {
         val apply = stagingEngine.applySyncResponse(response)
         val nowActive = persisted.active || !apply.hasMore
         if (!apply.hasMore) {
-            val projection = decodeProjection(stagingEngine.reduce(response.serverTimeMs))
+            val projection = project(stagingEngine, response.serverTimeMs)
             if (apply.fingerprintMismatch == null && response.fingerprint != null) {
                 stagingEngine.clearDivergenceHealing()
             } else {
@@ -210,7 +212,7 @@ internal object EventLogRuntime {
             healingStaging = nextStaging,
         )
         val liveEngine = EventLogSyncEngine.fromPersisted(preserved, coreCall, wireJson)
-        val projection = decodeProjection(liveEngine.reduce(response.serverTimeMs))
+        val projection = project(liveEngine, response.serverTimeMs)
         return preserved to buildOutcome(persisted, liveEngine, apply, nowActive, projection, true)
     }
 
@@ -243,7 +245,7 @@ internal object EventLogRuntime {
     ): Pair<PersistedEventLogState, EventLogReduceProjection> {
         val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall, wireJson)
         val restored = engine.restoreRejectedEdit(eventId, wallNowMs)
-        val projection = decodeProjection(engine.reduce(restored.atMs))
+        val projection = project(engine, restored.atMs)
         return engine.toPersisted(
             persisted.ownerId, persisted.active, persisted.cutoverRevision, persisted.healingStaging,
         ) to projection
@@ -296,7 +298,7 @@ internal object EventLogRuntime {
                 throw SyncProtocolException(reason)
             }
         }
-        val projection = decodeProjection(rawProjection)
+        val projection = withOwnSessionOpen(engine, decodeProjection(rawProjection))
         val nextPersisted = engine.toPersisted(
             persisted.ownerId,
             active = true,
@@ -486,8 +488,29 @@ internal object EventLogRuntime {
         nowMs: Long,
     ): EventLogReduceProjection {
         val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall)
-        val raw = engine.reduce(maxOf(nowMs, persisted.maxAtMs, 1L))
-        return decodeProjection(raw)
+        return project(engine, maxOf(nowMs, persisted.maxAtMs, 1L))
+    }
+
+    private fun project(engine: EventLogSyncEngine, nowMs: Long): EventLogReduceProjection =
+        withOwnSessionOpen(engine, decodeProjection(engine.reduce(nowMs)))
+
+    /**
+     * Shows a session this device started as running until it finishes it. The log completes a
+     * session that ran out, but this device still has to record its end, start its break and
+     * announce it.
+     */
+    private fun withOwnSessionOpen(
+        engine: EventLogSyncEngine,
+        projection: EventLogReduceProjection,
+    ): EventLogReduceProjection {
+        val timer = projection.canonicalTimer ?: return projection
+        val intent = timer.lastIntent ?: return projection
+        if (timer.status != TimerStatus.Completed || timer.startedByDeviceId != engine.deviceId ||
+            intent.type !in setOf(CommandType.Start, CommandType.Resume)
+        ) return projection
+        val setGoingMs = Instant.parse(intent.occurredAt).toEpochMilli()
+        val compactedAtMs = engine.snapshot?.get("compactedAtMs")?.jsonPrimitive?.longOrNull ?: 0L
+        return decodeProjection(engine.reduce(maxOf(setGoingMs, compactedAtMs)))
     }
 
     fun normalizePlanEditId(record: TaskPlanRecord): TaskPlanRecord {

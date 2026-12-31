@@ -161,6 +161,45 @@ class EventLogRuntimeTest {
     }
 
     @Test
+    fun aSyncAfterTheEndLeavesTheOwnSessionToFinish() {
+        val afterSync = syncAfterAFocusRanOut(starter = "android-dev-1")
+
+        assertEquals(TimerStatus.Running, afterSync.canonicalTimer?.status)
+        assertTrue(afterSync.history.isEmpty())
+    }
+
+    @Test
+    fun aSyncAfterTheEndCompletesTheSessionOfAnotherDevice() {
+        val afterSync = syncAfterAFocusRanOut(starter = "peer-1")
+
+        assertEquals(TimerStatus.Completed, afterSync.canonicalTimer?.status)
+        assertEquals(1, afterSync.history.size)
+    }
+
+    private fun syncAfterAFocusRanOut(starter: String): EventLogReduceProjection {
+        val adopted = EventLogRuntime.beginAdoption(freshLocal(0L), queuesEmpty = true, hasPendingBoardEdits = false)
+        val persisted = EventLogRuntime.parseState(adopted)!!
+        val start = SyncV2Event(
+            seq = 1L,
+            id = UUID.randomUUID().toString(),
+            deviceId = starter,
+            originSeq = 1L,
+            atMs = 1_750_000_000_000L,
+            action = buildJsonObject {
+                put("type", "timer.start")
+                put("timerId", UUID.randomUUID().toString())
+                put("phase", "focus")
+                put("plannedDurationMs", 60_000L)
+            },
+        )
+        val response = SyncV2Response(
+            serverTimeMs = start.atMs + 61_000L, logEpoch = 1L, headSeq = 1L, events = listOf(start),
+        )
+        val request = EventLogRuntime.buildSyncRequest(persisted, ::coreCall)
+        return EventLogRuntime.applySyncResponse(persisted, response, request, ::coreCall).second.projection
+    }
+
+    @Test
     fun activeV2RecordsAllActionsAndBlocksWhileCutoverIncomplete() {
         val base = freshLocal(0L)
         val adopted = EventLogRuntime.beginAdoption(base, queuesEmpty = true, hasPendingBoardEdits = false)
