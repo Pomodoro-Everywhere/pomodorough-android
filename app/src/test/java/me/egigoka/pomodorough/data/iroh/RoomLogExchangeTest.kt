@@ -101,13 +101,19 @@ class RoomLogExchangeTest {
             "no key epoch" to frame(hello("keyEpoch" to null)),
             "a repeated field" to frame(hello().replaceFirst("{", "{\"keyEpoch\":1,")),
             "a list" to frame("[]"),
-            "an empty frame" to ByteArray(36),
-            "a huge frame" to ByteBuffer.allocate(36).putInt(MAX_V3_FRAME_BYTES + 1).array(),
         )
         for ((what, bytes) in refused) {
             val laptop = Device("device-laptop").apply { edit() }
             assertTrue(what, laptop.refusalOf(bytes) is Exception)
             assertEquals(what, 0, laptop.answered)
+        }
+    }
+
+    @Test
+    fun aFrameLengthIsCheckedBeforeItsBodyIsRead() = runTest {
+        for (length in listOf(0, -1, MAX_V3_FRAME_BYTES + 1)) {
+            val header = ByteBuffer.allocate(36).putInt(length).array()
+            assertEquals("Invalid v3 frame length", Device("device-laptop").refusalOf(header)?.message)
         }
     }
 

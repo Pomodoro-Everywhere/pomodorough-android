@@ -49,7 +49,7 @@ internal class RoomLogExchange(
         val answer = answerHello(recv)
         sendDelta(send, answer)
         send.finish()
-        while (recv.read(16u).isNotEmpty()) Unit
+        awaitPeerFinish(recv)
     }
 
     suspend fun asResponder(stream: BiStream) = exchange(stream) { send, recv ->
@@ -58,6 +58,12 @@ internal class RoomLogExchange(
         sendHello(send)
         applyDelta(recv)
         send.finish()
+    }
+
+    private suspend fun awaitPeerFinish(recv: RecvStream) {
+        do {
+            val rest = recv.read(16u)
+        } while (rest.isNotEmpty())
     }
 
     private suspend fun exchange(stream: BiStream, steps: suspend (SendStream, RecvStream) -> Unit) {
@@ -72,7 +78,6 @@ internal class RoomLogExchange(
         }
     }
 
-    /** The log's own fields win over the routes that travel with them. */
     private suspend fun sendHello(send: SendStream) {
         val hello = wireJson.encodeToJsonElement(IrohEventLogHello.serializer(), log.hello(roomId, keyEpoch))
         writeFrame(send, JsonObject(routes.helloFields() + hello.jsonObject))
@@ -128,9 +133,9 @@ private val wireJson = Json {
     explicitNulls = false
 }
 
-/** Whoever holds the room's key is a member, unless the room revoked that peer. */
+/** Whoever holds the room's key is a member. Core still refuses a peer the room revoked. */
 private fun IrohRoomMembershipState.admitting(peerId: String): IrohRoomMembershipState =
-    if (peerId in activePeerIds || peerId in revokedPeerIds) this else copy(activePeerIds = activePeerIds + peerId)
+    if (peerId in activePeerIds) this else copy(activePeerIds = activePeerIds + peerId)
 
 internal fun authorizeIrohPeer(
     membership: IrohRoomMembershipState,
