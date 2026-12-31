@@ -69,7 +69,8 @@ internal class CompletionNotificationActionHandler(
     }
 
     private suspend fun skipNext(offeredPhase: String?, timerId: String?): CompletionNotificationOutcome {
-        val destination = CompletionNextPhases.from(repository.state.value).skipTo
+        val state = repository.state.value
+        val destination = CompletionNextPhases.from(state).skipTo
         if (destination == null) {
             Log.w(Tag, "Skip next ignored: core proposes no skip destination")
             return CompletionNotificationOutcome.NoSkipDestination
@@ -78,7 +79,7 @@ internal class CompletionNotificationActionHandler(
             Log.w(Tag, "Skip next ignored: the core now proposes another destination")
             return CompletionNotificationOutcome.OfferedPhaseChanged
         }
-        repository.skipPhase(destination, timerId)
+        repository.skipPhase(destination, timerId ?: state.skipTimerId)
         return CompletionNotificationOutcome.PhaseSkipped
     }
 

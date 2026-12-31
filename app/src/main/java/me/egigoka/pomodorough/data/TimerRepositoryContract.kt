@@ -32,8 +32,8 @@ interface TimerRepositoryContract {
     suspend fun cancelAndClearTimer()
     suspend fun clearTimer()
     suspend fun selectPhase(phase: String)
-    /** [endedTimerId] is the session the skip was offered for; null means the one now shown. */
-    suspend fun skipPhase(destination: String, endedTimerId: String? = null) = selectPhase(destination)
+    /** [endedTimerId] is the [AppState.skipTimerId] shown with the skip; null means no session was shown. */
+    suspend fun skipPhase(destination: String, endedTimerId: String?) = selectPhase(destination)
     suspend fun changeDuration(phase: String, delta: Int)
     suspend fun setAutoStart(enabled: Boolean)
     suspend fun selectTask(taskId: String?)

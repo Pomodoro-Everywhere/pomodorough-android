@@ -35,7 +35,7 @@ class SkipClearsEndedTimerTest {
         val repository = workspace.startProcess()
         repository.finishFocus()
 
-        repository.skipPhase(TimerPhase.Focus)
+        repository.skipPhase(TimerPhase.Focus, repository.state.value.skipTimerId)
 
         assertEquals(TimerPhase.Focus, repository.state.value.settings.selectedPhase)
         assertNull(repository.state.value.timer)
@@ -54,7 +54,7 @@ class SkipClearsEndedTimerTest {
         repository.finishFocus()
         val noticeBefore = repository.state.value.notice
 
-        repository.skipPhase(TimerPhase.Focus)
+        repository.skipPhase(TimerPhase.Focus, repository.state.value.skipTimerId)
 
         assertEquals(TimerPhase.Focus, repository.state.value.settings.selectedPhase)
         assertNull(repository.state.value.timer)
@@ -71,7 +71,7 @@ class SkipClearsEndedTimerTest {
         val repository = workspace.startProcess()
         repository.toggleTimer()
 
-        repository.skipPhase(TimerPhase.ShortBreak)
+        repository.skipPhase(TimerPhase.ShortBreak, repository.state.value.skipTimerId)
 
         assertEquals(TimerPhase.Focus, repository.state.value.settings.selectedPhase)
         assertEquals(listOf(CommandType.Start), workspace.queuedCommandTypes())

@@ -81,6 +81,7 @@ class PomodoroughViewModelTest {
         viewModel.cancelTimer()
         viewModel.clearTimer()
         viewModel.selectPhase("short_break")
+        viewModel.skipPhase("focus", "timer-shown")
         viewModel.changeDuration("focus", 5)
         viewModel.setAutoStart(true)
         viewModel.selectTask("task-1")
@@ -118,6 +119,7 @@ class PomodoroughViewModelTest {
                 "cancelAndClearTimer",
                 "clearTimer",
                 "selectPhase:short_break",
+                "skipPhase:focus:timer-shown",
                 "changeDuration:focus:5",
                 "setAutoStart:true",
                 "selectTask:task-1",
@@ -136,7 +138,7 @@ class PomodoroughViewModelTest {
             ),
             repository.events.toSet(),
         )
-        assertEquals(27, repository.events.size)
+        assertEquals(28, repository.events.size)
     }
 
     @Test
@@ -445,6 +447,8 @@ private class RecordingTimerRepository : TimerRepositoryContract {
     override suspend fun cancelAndClearTimer() = record("cancelAndClearTimer")
     override suspend fun clearTimer() = record("clearTimer")
     override suspend fun selectPhase(phase: String) = record("selectPhase:$phase")
+    override suspend fun skipPhase(destination: String, endedTimerId: String?) =
+        record("skipPhase:$destination:$endedTimerId")
     override suspend fun changeDuration(phase: String, delta: Int) {
         record("changeDuration:$phase:$delta")
         val settings = state.value.settings

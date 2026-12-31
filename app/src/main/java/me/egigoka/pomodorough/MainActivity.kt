@@ -123,6 +123,8 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun PomodoroughContent() {
         val state by viewModel.state.collectAsStateWithLifecycle()
+        // Captured per frame: a tap must name the session on screen, not one that loaded since.
+        val skipTimerId = state.skipTimerId
         PomodoroughTheme(breakTimer = state.timer) {
             PomodoroughScreen(
                 state = state,
@@ -130,7 +132,7 @@ class MainActivity : ComponentActivity() {
                 onResetLocalAccount = viewModel::resetLocalAccount, onRefresh = viewModel::refresh,
                 onToggleTimer = ::startOrToggleTimer, onFinishTimer = viewModel::finishTimer,
                 onCancelTimer = viewModel::cancelTimer, onClearTimer = viewModel::clearTimer,
-                onSelectPhase = viewModel::selectPhase, onSkipPhase = viewModel::skipPhase,
+                onSelectPhase = viewModel::selectPhase, onSkipPhase = { viewModel.skipPhase(it, skipTimerId) },
                 onChangeDuration = viewModel::changeDuration,
                 onApplyPreset = viewModel::applyPreset, onSetAutoStart = viewModel::setAutoStart,
                 onSelectTask = viewModel::selectTask, onAddTask = viewModel::addTask,

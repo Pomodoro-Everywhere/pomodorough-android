@@ -118,6 +118,8 @@ data class AppState(
     val todayPlan: List<TodayPlannedTask> = emptyList(),
     val laterPlan: List<LaterPlannedTask> = emptyList(),
     val planSyncError: Boolean = false,
+    /** The session that a skip from this state would clear, or null when none has ended. */
+    val skipTimerId: String? = null,
 ) {
     /** Named reset state; Boolean remains a constructor component for source compatibility. */
     val accountStatus: AccountStatus
@@ -368,7 +370,7 @@ class TimerRepository(
     // Startup or a held legacy queue left no workspace to reload or expire. A failed action keeps
     // the stored workspace whole, so it sets only mutationFailure and peer updates still load.
     private var workspaceHeld = false
-    @Volatile private var offeredSkipTimerId: String? = null
+    @Volatile private var failedRoomExpiryTimerId: String? = null
     private var failedExpiryTimerId: String? = null
     private var selectedPhaseGeneration = 0L
     private var lastReloadedWorkspaceKey: String? = null
@@ -1995,9 +1997,10 @@ class TimerRepository(
 
     private suspend fun executeStartSkip() {
         if (state.value.timer?.status in activeStatuses) cancelAndClearTimer()
-        val destination = state.value.skipDestinationPhase ?: skipDestinationPhase()
-        if (destination != null && destination != state.value.settings.selectedPhase) {
-            skipPhase(destination)
+        val shown = state.value
+        val destination = shown.skipDestinationPhase ?: skipDestinationPhase()
+        if (destination != null && destination != shown.settings.selectedPhase) {
+            skipPhase(destination, shown.skipTimerId)
         }
     }
 
@@ -2223,23 +2226,21 @@ class TimerRepository(
 
     // A skip after an ended session clears that session, so the other devices leave its break too.
     override suspend fun skipPhase(destination: String, endedTimerId: String?) {
-        // Read before initialize(), which can load a session that a peer ran after the offer.
-        val offeredTimerId = endedTimerId ?: offeredSkipTimerId
         initialize()
         val saved = mutationLock.withLock {
-            finishPendingTaskDeletionThen { skipPhaseLocked(destination, offeredTimerId) }
+            finishPendingTaskDeletionThen { skipPhaseLocked(destination, endedTimerId) }
         }
         if (saved) afterLocalMutation()
     }
 
-    private suspend fun skipPhaseLocked(destination: String, offeredTimerId: String?): Boolean {
+    private suspend fun skipPhaseLocked(destination: String, endedTimerId: String?): Boolean {
         if (mutationsBlocked() || destination !in TimerPhase.all ||
             projection.timer?.status in activeStatuses
         ) return false
         val timer = effectiveTimer()
         if (timer != null) {
-            // The skip was offered for an earlier session. It must not clear this newer one.
-            if (timer.id != offeredTimerId) return false
+            // The skip was offered for another session, or for none. It must not clear this one.
+            if (timer.id != endedTimerId) return false
             // A skip that Core cannot decide or that cannot send its clear changes nothing,
             // so the devices stay together.
             val decision = skipDecision(timer) ?: return false
@@ -3099,6 +3100,8 @@ class TimerRepository(
         } ?: return false
         // The tick asks twice a second. One failed finish waits for the next saved action.
         if (mutationFailure != null && failedExpiryTimerId == timer.id) return false
+        // A failed room finish waits for the next room update or for the app to return.
+        if (failedRoomExpiryTimerId == timer.id) return false
         if (timer.status != TimerStatus.Running ||
             TimerPresentation.elapsedAt(timer, currentTimeMillis()) < timer.elapsedLimitMs
         ) return false
@@ -3143,6 +3146,7 @@ class TimerRepository(
         throw error
     } catch (error: Exception) {
         CrashReporter.report(error)
+        failedRoomExpiryTimerId = timer.id
         conflict = error.message ?: appContext.getString(R.string.iroh_room_projection_could_not_be_refreshed)
         publish()
         false
@@ -3768,6 +3772,7 @@ class TimerRepository(
 
     override fun onForeground() {
         centralizedSyncRuntime.markForeground(true)
+        failedRoomExpiryTimerId = null
         val accountQuarantined = accountNetworkBlocked()
         if (!accountQuarantined) replication?.onForeground()
         if (!accountQuarantined && replicationMode() == ReplicationMode.CENTRALIZED) {
@@ -4678,6 +4683,8 @@ class TimerRepository(
         var savedBreak = false
         mutationLock.withLock {
             if (!workspaceReloadAdmitted(mode)) return@withLock
+            // The finish attempt's own reloads name their timer. Any other reload carries new data.
+            if (suppressExpiryTimerId == null) failedRoomExpiryTimerId = null
             val previousTimer = pendingNaturalExpiryTimer ?: projection.timer
             val workspaceKey = workspaceReloadKey(mode)
             val sameIrohRoom = mode == ReplicationMode.IROH && lastReloadedWorkspaceKey == workspaceKey
@@ -6622,8 +6629,8 @@ class TimerRepository(
     }
 
     private fun publishSnapshot(accountQuarantined: Boolean) {
-        offeredSkipTimerId = if (accountQuarantined) null else effectiveTimer()?.id
         statePublisher.publish(RepositoryPublication(
+            skipTimerId = if (accountQuarantined) null else effectiveTimer()?.id,
             ready = initialized.isCompleted && !replicationStartupReadFailed,
             localStorageReadFailed = (localStorageReadFailed && !initialized.isCompleted) ||
                 replicationStartupReadFailed,

@@ -43,6 +43,7 @@ internal data class RepositoryPublication(
     val todayPlan: List<TodayPlannedTask> = emptyList(),
     val laterPlan: List<LaterPlannedTask> = emptyList(),
     val planSyncError: Boolean = false,
+    val skipTimerId: String? = null,
 )
 
 internal class AccountPublicationLinearizer {
@@ -118,6 +119,7 @@ internal class RepositoryStatePublisher {
             todayPlan = value.todayPlan,
             laterPlan = value.laterPlan,
             planSyncError = value.planSyncError,
+            skipTimerId = value.skipTimerId,
         )
     }
 

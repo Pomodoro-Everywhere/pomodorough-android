@@ -90,7 +90,7 @@ class SkipReachesRoomTest {
         val (_, _, repo) = createActiveIrohRepository()
         val focusId = finishFocus(repo)
 
-        repo.skipPhase(TimerPhase.Focus)
+        repo.skipShown(TimerPhase.Focus)
 
         assertEquals(TimerPhase.Focus, repo.state.value.settings.selectedPhase)
         assertEquals(listOf(focusId), clearedTimers())
@@ -104,7 +104,7 @@ class SkipReachesRoomTest {
         val focusId = finishFocus(repo)
         repo.selectPhase(TimerPhase.Focus)
 
-        repo.skipPhase(TimerPhase.ShortBreak)
+        repo.skipShown(TimerPhase.ShortBreak)
 
         assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
         assertEquals(emptyList<String>(), clearedTimers())
@@ -255,7 +255,7 @@ class SkipReachesRoomTest {
     fun aReloadAfterALocalSkipKeepsFocus() = runBlocking {
         val (_, _, repo) = createActiveIrohRepository()
         finishFocus(repo)
-        repo.skipPhase(TimerPhase.Focus)
+        repo.skipShown(TimerPhase.Focus)
 
         repo.reloadWorkspace(ReplicationMode.IROH)
 
@@ -338,7 +338,7 @@ class SkipReachesRoomTest {
         val (_, _, repo) = createActiveIrohRepository()
         repo.selectPhase(TimerPhase.ShortBreak)
 
-        repo.skipPhase(TimerPhase.Focus)
+        repo.skipShown(TimerPhase.Focus)
 
         assertEquals(TimerPhase.Focus, repo.state.value.settings.selectedPhase)
         assertEquals(emptyList<String>(), clearedTimers())
@@ -349,9 +349,9 @@ class SkipReachesRoomTest {
         val (_, _, repo) = createActiveIrohRepository()
         val focusId = finishFocus(repo)
 
-        repo.skipPhase(TimerPhase.Focus)
+        repo.skipShown(TimerPhase.Focus)
         repo.selectPhase(TimerPhase.ShortBreak)
-        repo.skipPhase(TimerPhase.Focus)
+        repo.skipShown(TimerPhase.Focus)
 
         assertEquals(listOf(focusId), clearedTimers())
     }
@@ -366,7 +366,7 @@ class SkipReachesRoomTest {
                 "BEGIN SELECT RAISE(ABORT, 'disk full'); END",
         )
 
-        repo.skipPhase(TimerPhase.Focus)
+        repo.skipShown(TimerPhase.Focus)
 
         database.execSQL("DROP TRIGGER reject_commands")
         assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
@@ -380,7 +380,7 @@ class SkipReachesRoomTest {
         finishFocus(repo)
         nowMs -= 60L * 60_000L
 
-        repo.skipPhase(TimerPhase.Focus)
+        repo.skipShown(TimerPhase.Focus)
 
         assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
         assertEquals(TimerPhase.ShortBreak, storedSettings().selectedPhase)
@@ -394,7 +394,7 @@ class SkipReachesRoomTest {
         finishFocus(repo)
         skipDecisionFails = true
 
-        repo.skipPhase(TimerPhase.Focus)
+        repo.skipShown(TimerPhase.Focus)
 
         assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
         assertEquals(TimerPhase.ShortBreak, storedSettings().selectedPhase)
@@ -407,7 +407,7 @@ class SkipReachesRoomTest {
         val (store, _, repo) = createActiveIrohRepository()
         val focusId = finishFocus(repo)
         nowMs -= 60L * 60_000L
-        repo.skipPhase(TimerPhase.Focus)
+        repo.skipShown(TimerPhase.Focus)
         assertEquals(context.getString(R.string.local_clock_out_of_range), repo.state.value.notice)
         nowMs += 60L * 60_000L
 
@@ -423,7 +423,7 @@ class SkipReachesRoomTest {
         val (store, _, repo) = createActiveIrohRepository()
         val focusId = finishFocus(repo)
         skipDecisionFails = true
-        repo.skipPhase(TimerPhase.Focus)
+        repo.skipShown(TimerPhase.Focus)
         assertEquals(context.getString(R.string.shared_core_invalid_output), repo.state.value.notice)
         skipDecisionFails = false
 
@@ -440,7 +440,7 @@ class SkipReachesRoomTest {
         finishFocus(repo)
         insertRemoteFinishedFocus(store)
 
-        repo.skipPhase(TimerPhase.Focus)
+        repo.skipShown(TimerPhase.Focus)
 
         assertPeerFocusKept(repo)
     }
@@ -458,6 +458,69 @@ class SkipReachesRoomTest {
         assertPeerFocusKept(repo)
     }
 
+    @Test
+    fun aSkipShownWithoutASessionKeepsAPeerSessionThatLoadedSince() = runBlocking {
+        val (store, _, repo) = createActiveIrohRepository()
+        repo.reloadWorkspace(ReplicationMode.IROH)
+        repo.selectPhase(TimerPhase.ShortBreak)
+        assertEquals(TimerPhase.Focus, repo.state.value.skipDestinationPhase)
+        insertRemoteFinishedFocus(store)
+        repo.reloadWorkspace(ReplicationMode.IROH)
+
+        repo.skipPhase(TimerPhase.Focus, null)
+
+        assertPeerFocusKept(repo)
+    }
+
+    @Test
+    fun aFailedRoomFinishWaitsForTheNextUpdate() = runBlocking {
+        val (_, controller, repo) = createActiveIrohRepository()
+        repo.submitStartText("1 Skip", openEndedDefault = false)
+        nowMs += 60_500L
+        controller.refreshFails = true
+        val before = controller.refreshes
+
+        repeat(3) { assertFalse(repo.finishExpiredTimer()) }
+
+        assertEquals("the tick must not repeat a failed finish", 1, controller.refreshes - before)
+        controller.refreshFails = false
+        repo.reloadWorkspace(ReplicationMode.IROH)
+        assertTrue(repo.finishExpiredTimer())
+        assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
+    }
+
+    @Test
+    fun aFailedRoomFinishIsTriedAgainWhenTheAppReturns() = runBlocking {
+        val (_, controller, repo) = createActiveIrohRepository()
+        repo.submitStartText("1 Skip", openEndedDefault = false)
+        nowMs += 60_500L
+        controller.refreshFails = true
+        assertFalse(repo.finishExpiredTimer())
+        controller.refreshFails = false
+
+        repo.onForeground()
+
+        assertTrue(repo.finishExpiredTimer())
+    }
+
+    @Test
+    fun aSkipShownForAnEarlierSessionKeepsAPeerSessionThatLoadedSince() = runBlocking {
+        val (store, _, repo) = createActiveIrohRepository()
+        val focusId = finishFocus(repo)
+        assertEquals(focusId, repo.state.value.skipTimerId)
+        insertRemoteFinishedFocus(store)
+        repo.reloadWorkspace(ReplicationMode.IROH)
+        assertEquals(PEER_FOCUS, repo.state.value.skipTimerId)
+
+        repo.skipPhase(TimerPhase.Focus, focusId)
+
+        assertPeerFocusKept(repo)
+    }
+
+    /** Taps Skip on the state that is shown now. */
+    private suspend fun TimerRepository.skipShown(destination: String) =
+        skipPhase(destination, state.value.skipTimerId)
+
     private suspend fun assertPeerFocusKept(repo: TimerRepository) {
         assertEquals(emptyList<String>(), clearedTimers())
         assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
@@ -473,7 +536,7 @@ class SkipReachesRoomTest {
         assertEquals(TimerPhase.ShortBreak, offered)
         insertRemoteFinishedFocus(store)
 
-        repo.skipPhase(offered)
+        repo.skipPhase(offered, repo.state.value.skipTimerId)
 
         assertEquals(emptyList<String>(), clearedTimers())
         assertEquals(TimerPhase.ShortBreak, repo.state.value.settings.selectedPhase)
@@ -486,7 +549,7 @@ class SkipReachesRoomTest {
     fun aSkippedBreakStartsTheNextFocus() = runBlocking {
         val (_, _, repo) = createActiveIrohRepository()
         finishFocus(repo)
-        repo.skipPhase(TimerPhase.Focus)
+        repo.skipShown(TimerPhase.Focus)
 
         repo.toggleTimer()
 
@@ -628,6 +691,8 @@ class SkipReachesRoomTest {
         roomId: String,
     ) : IrohReplicationController {
         @Volatile var syncFails = false
+        @Volatile var refreshFails = false
+        @Volatile var refreshes = 0
         private val _state = MutableStateFlow(
             IrohNetworkState(
                 mode = ReplicationMode.IROH,
@@ -648,6 +713,8 @@ class SkipReachesRoomTest {
         }
 
         override suspend fun refreshLocalProjection() {
+            refreshes += 1
+            check(!refreshFails) { "Immutable Iroh operation conflict" }
             val projected = store.captureLocalOperations()
             _state.value = _state.value.copy(operationCount = projected.operationCount)
         }
