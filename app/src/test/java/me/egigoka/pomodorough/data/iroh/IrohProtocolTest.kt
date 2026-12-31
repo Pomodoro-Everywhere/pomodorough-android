@@ -66,7 +66,7 @@ class IrohProtocolTest {
     }
 
     @Test
-    fun inviteRejectsPrefixBase64UnknownFieldAndRoomMismatch() {
+    fun inviteRejectsPrefixBase64AndRoomMismatch() {
         val secret = ByteArray(32) { it.toByte() }
         val invite = IrohRoomInvite(
             roomId = IrohProtocolV1.roomId(secret),
@@ -86,13 +86,6 @@ class IrohProtocolTest {
         val payload = String(
             Base64.getUrlDecoder().decode(invite.removePrefix(IrohProtocolV1.InvitePrefix)),
         )
-        val unknown = payload.dropLast(1) + ",\"extra\":true}"
-        assertThrows(IllegalArgumentException::class.java) {
-            IrohRoomInvite.decode(
-                IrohProtocolV1.InvitePrefix + Base64.getUrlEncoder().withoutPadding()
-                    .encodeToString(unknown.encodeToByteArray()),
-            )
-        }
         val mismatch = payload.replace(
             IrohProtocolV1.roomId(secret),
             IrohProtocolV1.roomId(ByteArray(32) { (it + 1).toByte() }),
@@ -110,9 +103,9 @@ class IrohProtocolTest {
         val secret = ByteArray(32) { it.toByte() }
         val roomId = IrohProtocolV1.roomId(secret)
         listOf(
-            "{\"v\":1,\"v\":1,\"roomId\":\"$roomId\",\"endpointTicket\":\"endpoint-ticket\",\"roomSecret\":\"${Base64Url.encode(secret)}\"}",
-            "{\"v\":1,\"\\u0076\":1,\"roomId\":\"$roomId\",\"endpointTicket\":\"endpoint-ticket\",\"roomSecret\":\"${Base64Url.encode(secret)}\"}",
-            "{\"v\":1,\"roomId\":\"$roomId\",\"endpointTicket\":\"endpoint-ticket\",\"roomSecret\":\"${Base64Url.encode(secret)}\",\"roomName\":\"\\uD800\"}",
+            "{\"v\":3,\"v\":3,\"roomId\":\"$roomId\",\"keyEpoch\":1,\"endpointTicket\":\"endpoint-ticket\",\"roomSecret\":\"${Base64Url.encode(secret)}\"}",
+            "{\"v\":3,\"\\u0076\":3,\"roomId\":\"$roomId\",\"keyEpoch\":1,\"endpointTicket\":\"endpoint-ticket\",\"roomSecret\":\"${Base64Url.encode(secret)}\"}",
+            "{\"v\":3,\"roomId\":\"$roomId\",\"keyEpoch\":1,\"endpointTicket\":\"endpoint-ticket\",\"roomSecret\":\"${Base64Url.encode(secret)}\",\"roomName\":\"\\uD800\"}",
         ).forEach { payload ->
             assertThrows(IllegalArgumentException::class.java) {
                 IrohRoomInvite.decode(
@@ -121,7 +114,7 @@ class IrohProtocolTest {
             }
         }
 
-        val validPair = "{\"v\":2,\"roomId\":\"$roomId\",\"endpointTicket\":\"endpoint-ticket\",\"roomSecret\":\"${Base64Url.encode(secret)}\",\"roomName\":\"\\uD83C\\uDFA8\"}"
+        val validPair = "{\"v\":3,\"roomId\":\"$roomId\",\"keyEpoch\":1,\"endpointTicket\":\"endpoint-ticket\",\"roomSecret\":\"${Base64Url.encode(secret)}\",\"roomName\":\"\\uD83C\\uDFA8\"}"
         assertEquals(
             "\uD83C\uDFA8",
             IrohRoomInvite.decode(

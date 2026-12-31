@@ -23,20 +23,9 @@ import me.egigoka.pomodorough.data.IrohEventLogDelta
 import me.egigoka.pomodorough.data.IrohEventLogHello
 
 const val IROH_V3_ALPN = "me.egigoka.pomodorough/sync/3"
-const val IROH_V3_INVITE_PREFIX = "pomodorough3."
 private const val IROH_V3_FRAME_MAC_PREFIX = "pomodorough-iroh-frame-v3\u0000"
 internal const val MAX_V3_FRAME_BYTES = 16 * 1024 * 1024
 internal const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
-
-@Serializable
-data class IrohInviteV3(
-    val v: Int = 3,
-    val roomId: String,
-    val keyEpoch: Long = 1L,
-    val roomSecret: String,
-    val endpointTicket: String,
-    val roomName: String? = null,
-)
 
 @Serializable
 data class IrohRoomKeyRotation(
@@ -70,12 +59,6 @@ data class PlannedIrohRotation(
 
 @OptIn(ExperimentalSerializationApi::class)
 object IrohV3Codec {
-    private val inviteJson = Json {
-        ignoreUnknownKeys = false
-        encodeDefaults = true
-        explicitNulls = false
-    }
-
     fun encodeSecret(secret: ByteArray): String {
         require(secret.size == 32) { "Room secret must be 32 bytes." }
         return Base64.getUrlEncoder().withoutPadding().encodeToString(secret)
@@ -85,23 +68,6 @@ object IrohV3Codec {
         val decoded = Base64.getUrlDecoder().decode(encoded)
         require(decoded.size == 32) { "Room secret must decode to 32 bytes." }
         return decoded
-    }
-
-    fun encodeInviteV3(invite: IrohInviteV3): String {
-        require(invite.v == 3 && invite.keyEpoch in 1L..MAX_SAFE_INTEGER) { "Invalid invite v3." }
-        decodeSecret(invite.roomSecret)
-        val normalized = invite.copy(roomName = invite.roomName?.takeIf { it.isNotEmpty() })
-        val raw = inviteJson.encodeToString(normalized).toByteArray(Charsets.UTF_8)
-        return IROH_V3_INVITE_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(raw)
-    }
-
-    fun decodeInviteV3(encoded: String): IrohInviteV3 {
-        require(encoded.startsWith(IROH_V3_INVITE_PREFIX)) { "Not a pomodorough3 invite." }
-        val payload = Base64.getUrlDecoder().decode(encoded.removePrefix(IROH_V3_INVITE_PREFIX))
-        val invite = inviteJson.decodeFromString<IrohInviteV3>(payload.toString(Charsets.UTF_8))
-        require(invite.v == 3 && invite.keyEpoch in 1L..MAX_SAFE_INTEGER) { "Invalid invite v3 metadata." }
-        decodeSecret(invite.roomSecret)
-        return invite
     }
 
     fun encodeEpochFrame(keyEpoch: Long, secret: ByteArray, body: ByteArray): ByteArray {

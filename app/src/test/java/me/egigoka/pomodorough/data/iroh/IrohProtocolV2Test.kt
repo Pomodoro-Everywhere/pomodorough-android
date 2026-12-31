@@ -21,20 +21,21 @@ class IrohProtocolV2Test {
     fun versionTwoConstantsAndUnchangedDigestVectorsMatchSpec() {
         assertEquals(2, IrohProtocolV2.Version)
         assertArrayEquals("me.egigoka.pomodorough/sync/2".encodeToByteArray(), IrohProtocolV2.Alpn)
-        assertEquals("pomodorough1.", IrohProtocolV2.InvitePrefix)
+        assertEquals("pomodorough3.", IrohProtocolV2.InvitePrefix)
         val secret = ByteArray(32) { it.toByte() }
         assertEquals("Z_qLtnvZQsi-d2Giw1lvj7yy1x20hyE4jUgODkFsQBs", IrohProtocolV2.roomId(secret))
     }
 
     @Test
-    fun versionOneInviteThrowsOutdatedException() {
+    fun invitesOfOlderAppsThrowOutdatedException() {
         val secret = ByteArray(32) { it.toByte() }
         val roomId = IrohProtocolV2.roomId(secret)
-        val v1Payload =
-            """{"v":1,"roomId":"$roomId","endpointTicket":"endpoint-ticket","roomSecret":"${Base64Url.encode(secret)}"}"""
-        val v1Invite = IrohProtocolV2.InvitePrefix + Base64Url.encode(v1Payload.encodeToByteArray())
-        assertThrows(OutdatedIrohInviteException::class.java) {
-            IrohRoomInvite.decode(v1Invite)
+        listOf(1, 2).forEach { version ->
+            val payload =
+                """{"v":$version,"roomId":"$roomId","endpointTicket":"endpoint-ticket","roomSecret":"${Base64Url.encode(secret)}"}"""
+            assertThrows(OutdatedIrohInviteException::class.java) {
+                IrohRoomInvite.decode("pomodorough1." + Base64Url.encode(payload.encodeToByteArray()))
+            }
         }
     }
 

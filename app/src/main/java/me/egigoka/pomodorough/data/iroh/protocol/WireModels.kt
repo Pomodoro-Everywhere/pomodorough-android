@@ -40,7 +40,9 @@ class IrohProtocolException(message: String) : Exception(message)
 
 object IrohProtocolV2 {
     const val Version = 2
-    const val InvitePrefix = "pomodorough1."
+    const val InvitePrefix = "pomodorough3."
+    const val OutdatedInvitePrefix = "pomodorough1."
+    const val InviteVersion = 3
     const val MaxFrameBodyBytes = 16 * 1_024 * 1_024
     const val MaxHelloBodyBytes = 32 * 1_024
     const val MaxOperationBytes = 64 * 1_024
