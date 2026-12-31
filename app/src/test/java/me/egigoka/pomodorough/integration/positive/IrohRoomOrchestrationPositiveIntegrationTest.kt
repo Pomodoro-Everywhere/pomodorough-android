@@ -27,9 +27,8 @@ class IrohRoomOrchestrationPositiveIntegrationTest {
         harness.orchestration.afterLocalMutation()
         harness.orchestration.syncNow()
 
-        assertEquals(1, harness.captureCount)
+        assertEquals(1, harness.roomLogOpenCount)
         assertEquals(2, harness.syncCount)
-        assertEquals(5, harness.state.value.operationCount)
         val createdRoomId = requireNotNull(harness.room).roomId
         assertTrue(harness.startedContexts.all { it.roomId == createdRoomId })
 
@@ -37,7 +36,7 @@ class IrohRoomOrchestrationPositiveIntegrationTest {
 
         assertEquals(ReplicationMode.OFFLINE, harness.state.value.mode)
         assertEquals(IrohConnectionStatus.STOPPED, harness.state.value.status)
-        assertEquals(2, harness.captureCount)
+        assertEquals(2, harness.roomLogOpenCount)
         assertEquals(1, harness.stopCount)
     }
 }

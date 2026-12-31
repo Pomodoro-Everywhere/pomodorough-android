@@ -238,7 +238,7 @@ private class RecoveryFixture(
         stop = { stopCount += 1; events += "stop" },
         close = {},
         stopIf = {},
-        join = { actionCount += 1; projection() },
+        join = { actionCount += 1; workspace },
         endpointIdForTicket = { "endpoint-a4" },
         syncNow = { actionCount += 1 },
         pendingIdentityRecovery = { pendingRecovery },
@@ -256,8 +256,8 @@ private class RecoveryFixture(
         discardIncompleteRooms = { discardCount += 1 },
         setMode = { actionCount += 1 },
         snapshot = { storedSnapshot ?: state.value },
-        captureLocalOperations = { projection() },
-        createRoom = { actionCount += 1; room to projection() },
+        openRoomLog = {},
+        createRoom = { actionCount += 1; room },
         activeRoom = { room },
         activeRoomSecret = { secretReads += 1; ByteArray(32) },
         prepareJoinedRoom = { _, _ -> actionCount += 1; room to false },
@@ -280,8 +280,6 @@ private class RecoveryFixture(
         resetGate?.await()
         resetFailure?.let { throw it }
     }
-
-    private fun projection() = IrohRoomProjection(workspace, 1)
 
     private fun recoveryKind() = IrohIdentityRecoveryKind.KEY_INVALIDATED_OR_MISSING
 }

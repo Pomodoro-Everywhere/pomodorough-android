@@ -28,7 +28,6 @@ import me.egigoka.pomodorough.data.AppState
 import me.egigoka.pomodorough.data.AuthStatus
 import me.egigoka.pomodorough.data.NoticeAction
 import me.egigoka.pomodorough.data.SyncStatus
-import me.egigoka.pomodorough.data.iroh.IrohConnectionStatus
 import me.egigoka.pomodorough.data.iroh.ReplicationMode
 
 /**
@@ -62,8 +61,7 @@ internal fun signInExpired(state: AppState): Boolean =
 
 private fun changeRefused(state: AppState): Boolean =
     state.conflict != null || state.completionSyncError || state.planSyncError ||
-        state.syncStatus == SyncStatus.Conflict ||
-        (state.network.mode == ReplicationMode.IROH && state.network.status == IrohConnectionStatus.CONFLICT)
+        state.syncStatus == SyncStatus.Conflict
 
 internal fun changesWaiting(oldestPendingAtMs: Long?, nowMs: Long): Boolean =
     oldestPendingAtMs != null && nowMs - oldestPendingAtMs > ChangesWaitingLimitMs

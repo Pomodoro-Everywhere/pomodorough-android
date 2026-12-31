@@ -2,7 +2,6 @@ package me.egigoka.pomodorough.data.iroh
 
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.runBlocking
-import me.egigoka.pomodorough.data.local.IrohConflictsDao
 import me.egigoka.pomodorough.data.local.IrohPersistenceDao
 import me.egigoka.pomodorough.data.local.IrohRoomEntity
 import me.egigoka.pomodorough.data.local.LocalStateEntity
@@ -97,16 +96,13 @@ class IrohAccountScrubLegacyMarkerTest {
 
     private fun metadata(dao: IrohPersistenceDao) = IrohRoomMetadataPersistence(
         dao = dao,
-        conflicts = Proxy.newProxyInstance(
-            IrohConflictsDao::class.java.classLoader,
-            arrayOf(IrohConflictsDao::class.java),
-        ) { _, _, _ -> null } as IrohConflictsDao,
         vault = blankInstance(),
         peerRegistry = blankInstance(),
         projection = blankInstance(),
         workspaceCoordinator = LocalWorkspaceCoordinator(),
         random = java.security.SecureRandom(),
         currentTimeMillis = { 1L },
+        roomLog = blankInstance(),
     )
 
     private fun room(returnState: LocalWorkspaceSnapshot) = IrohRoomEntity(

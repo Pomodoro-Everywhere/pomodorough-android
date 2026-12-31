@@ -154,17 +154,6 @@ internal class IrohEndpointLifecycle(
 
     fun pendingIdentityRecovery(): IrohIdentityRecoveryKind? = binding.pendingIdentityRecovery()
 
-    fun quarantine(roomId: String, quarantineOwner: Long) {
-        if (closed.get()) return
-        scope.launch {
-            mutex.withLock {
-                if (quarantineOwner != owner.get() || context?.roomId != roomId) return@withLock
-                stopLocked()
-                onEvent(IrohEndpointEvent.Status(IrohConnectionStatus.CONFLICT, roomId))
-            }
-        }
-    }
-
     private suspend fun reuse(
         nextContext: IrohServiceContext,
         startPeriodicSync: Boolean,

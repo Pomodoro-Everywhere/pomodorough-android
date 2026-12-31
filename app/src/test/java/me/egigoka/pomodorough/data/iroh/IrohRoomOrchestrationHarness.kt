@@ -37,9 +37,7 @@ internal class IrohRoomOrchestrationHarness(
         mode = initialMode,
         roomId = activeRoomId,
         roomName = room?.roomName,
-        operationCount = 2,
     )
-    var capturedProjection = IrohRoomProjection(workspace, 5)
     var preparedRoom: Pair<IrohRoomEntity, Boolean>? = null
     var startFailure: Exception? = null
     var stopFailure: Exception? = null
@@ -57,8 +55,8 @@ internal class IrohRoomOrchestrationHarness(
     var roomFailure: Exception? = null
     var snapshotFailure: Exception? = null
     var discardInactiveFailure: Exception? = null
-    var captureCount = 0
-    var captureLocalOperationsFailure: Exception? = null
+    var roomLogOpenCount = 0
+    var openRoomLogFailure: Exception? = null
     // Runs before the orchestration's state collector receives each value, so a test can hold one
     // delivery while the service writes newer state.
     var deliveryGate: (suspend (IrohNetworkState) -> Unit)? = null
@@ -120,7 +118,7 @@ internal class IrohRoomOrchestrationHarness(
                         recoveryAttemptFailed = false,
                     )
                 }
-                capturedProjection
+                workspace
             },
             endpointIdForTicket = { "endpoint-test0001" },
             syncNow = {
@@ -154,12 +152,9 @@ internal class IrohRoomOrchestrationHarness(
                 snapshotFailure?.let { throw it }
                 snapshot
             },
-            captureLocalOperations = {
-                captureCount += 1
-                captureLocalOperationsFailure?.let { throw it }
-                // The room log replaces the records, and their conflict goes with them.
-                snapshot = snapshot.copy(status = IrohConnectionStatus.STOPPED, conflict = null)
-                capturedProjection
+            openRoomLog = {
+                roomLogOpenCount += 1
+                openRoomLogFailure?.let { throw it }
             },
             createRoom = { name ->
                 createRoomFailure?.let { throw it }
@@ -171,7 +166,7 @@ internal class IrohRoomOrchestrationHarness(
                     mode = ReplicationMode.IROH.name,
                     activeRoomId = created.roomId,
                 )
-                created to capturedProjection
+                created
             },
             activeRoom = { room },
             activeRoomSecret = { roomSecret?.copyOf() },

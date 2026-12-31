@@ -21,7 +21,7 @@ class IrohRoomOrchestrationNegativeUnitTest {
         assertEquals(listOf(ReplicationMode.OFFLINE), harness.modes)
         assertEquals(ReplicationMode.OFFLINE, harness.state.value.mode)
         assertNull(harness.state.value.roomId)
-        assertEquals(0, harness.captureCount)
+        assertEquals(0, harness.roomLogOpenCount)
         assertEquals(0, harness.startCount)
     }
 }

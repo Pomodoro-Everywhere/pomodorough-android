@@ -113,22 +113,6 @@ class IrohPeerSynchronizationTimeoutTest {
     }
 
     @Test
-    fun conflictingPeerWithStalledSiblingQuarantinesRoomInsteadOfRethrowingCancellation() = runTest {
-        var conflictSet = false
-        val fixture = PeerFixture(
-            peerIds = listOf("stalled", "conflicting"),
-            hasConflict = { conflictSet },
-        ) { peer ->
-            if (peer.endpointId == "stalled") awaitCancellation()
-            conflictSet = true
-            throw IOException("immutable conflict")
-        }
-        val result = runCatching { fixture.sync.syncNow() }
-        assertTrue("Expected conflict quarantine instead of ${result.exceptionOrNull()}", result.isSuccess)
-        assertTrue(fixture.conflictEvents.isNotEmpty())
-    }
-
-    @Test
     fun nestedPeerRequestTimeoutContinuesToHealthyPeer() = runTest {
         val fixture = PeerFixture { peer ->
             if (peer.endpointId == "stalled") withTimeout(30_000) { awaitCancellation() }
@@ -219,35 +203,6 @@ class IrohPeerSynchronizationTimeoutTest {
     }
 
     @Test
-    fun conflictRereadCancellationPropagatesWithoutTryingNextPeer() = runTest {
-        // A56: the inner snapshot re-read after a peer failure is a fresh
-        // suspension point. Plain cancellation must propagate immediately
-        // instead of delaying one peer iteration.
-        val fixture = PeerFixture(peerIds = listOf("stalled", "healthy")) { peer ->
-            if (peer.endpointId == "stalled") throw IOException("connection failed")
-        }
-        val cancellation = CancellationException("storage cancelled")
-        fixture.snapshotFailure = cancellation
-        val failure = runCatching { fixture.sync.syncNow() }.exceptionOrNull()
-        assertCancellationPropagated(cancellation, failure)
-        assertEquals(listOf("stalled"), fixture.attempts)
-        assertTrue(fixture.statuses.isEmpty())
-    }
-
-    @Test
-    fun conflictRereadTimeoutContinuesToHealthyPeer() = runTest {
-        // A56 distinction: a per-peer TimeoutCancellationException from the
-        // re-read is a deadline, not a scope cancel, so it continues.
-        val fixture = PeerFixture(peerIds = listOf("stalled", "healthy")) { peer ->
-            if (peer.endpointId == "stalled") throw IOException("connection failed")
-        }
-        fixture.snapshotTimeout = true
-        fixture.sync.syncNow()
-        assertEquals(listOf("stalled", "healthy"), fixture.attempts)
-        assertEquals(IrohConnectionStatus.LISTENING, fixture.statuses.last())
-    }
-
-    @Test
     fun cancellationProvenanceAcceptsOriginalAndRecoveredForms() {
         val cancellation = CancellationException("service stopped").apply {
             initCause(IOException("original cause"))
@@ -288,42 +243,31 @@ class IrohPeerSynchronizationTimeoutTest {
 
 private class PeerFixture(
     private val peerIds: List<String> = listOf("stalled", "healthy"),
-    private val hasConflict: () -> Boolean = { false },
     exchange: suspend (IrohPeerEntity) -> Unit,
 ) : IrohEndpointSessionSource {
     var owner = 1L
     var peersFailure: Throwable? = null
-    var snapshotFailure: Throwable? = null
-    var snapshotTimeout = false
-    private var snapshotCalls = 0
     val attempts = mutableListOf<String>()
     val statuses = mutableListOf<IrohConnectionStatus>()
     val failures = mutableListOf<IrohRouteFailure?>()
-    val conflictEvents = mutableListOf<IrohPeerSyncEvent.Conflict>()
     private val endpoint = IrohSyncTestEndpoint()
     private val context = IrohServiceContext("room", ByteArray(32) { 42 }, "device", null)
-    private val transport = IrohEndpointTransport()
-    private val authentication = IrohPeerAuthentication(
-        transport, IrohPeerAuthorization(IrohEndpointTicketIdentity { it }), { "local-ticket" }, {},
-    )
-    private val incoming = IrohIncomingRpcHandler(
-        this, authentication, transport,
-        IrohIncomingRpcDependencies({ _, _, _ -> emptyList<IrohInventoryEntry>() to null }, { _, _ -> emptyList() }),
-        {},
-    )
     val sync = IrohPeerSynchronization(
-        this, transport, authentication, incoming, dependencies(),
-        { event ->
+        this,
+        savedPeers = {
+            peersFailure?.let { throw it }
+            peerIds.map { IrohPeerEntity("room", it, it, null, null, null) }
+        },
+        onEvent = { event ->
             when (event) {
                 is IrohPeerSyncEvent.Status -> {
                     statuses += event.status
                     failures += event.failure
                 }
-                is IrohPeerSyncEvent.Conflict -> conflictEvents += event
             }
         },
-        Random(1),
-        exchangePeer = { _, _, _, peer ->
+        random = Random(1),
+        exchangePeer = { _, _, peer ->
             attempts += peer.endpointId
             exchange(peer)
         },
@@ -332,38 +276,4 @@ private class PeerFixture(
     override fun session() = IrohEndpointSession(endpoint, context, "local-ticket", owner)
 
     override fun generation() = owner
-
-    private fun dependencies() = IrohPeerSyncDependencies(
-        peers = {
-            peersFailure?.let { throw it }
-            peerIds.map { IrohPeerEntity("room", it, it, null, null, null) }
-        },
-        snapshot = {
-            snapshotCalls += 1
-            // The quarantine pre/post checks stay clean so these tests
-            // target only the inner re-read after a peer failure.
-            if (snapshotCalls == 2) {
-                snapshotFailure?.let { throw it }
-                if (snapshotTimeout) withTimeout(1) { awaitCancellation() }
-            }
-            IrohNetworkState(
-                conflict = if (hasConflict()) {
-                    IrohConflictEvidence(
-                        domain = IrohDomain.timer,
-                        id = "op-1",
-                        localDigest = "a".repeat(64),
-                        receivedDigest = "b".repeat(64),
-                        detectedAtMs = 1L,
-                    )
-                } else {
-                    null
-                },
-            )
-        },
-        hasGenesis = { true },
-        missingReferences = { _, _ -> emptyList() },
-        insertRemoteRecords = { _, _ -> },
-        refreshProjection = { error("No records changed") },
-        onProjection = {},
-    )
 }

@@ -24,15 +24,12 @@ import me.egigoka.pomodorough.data.TaskPlanRecord
 import me.egigoka.pomodorough.data.TimerPhase
 import me.egigoka.pomodorough.data.TimerSettings
 import me.egigoka.pomodorough.data.TimerStatus
-import me.egigoka.pomodorough.data.DurationsMs
-import me.egigoka.pomodorough.data.iroh.protocol.IrohGenesis
-import me.egigoka.pomodorough.data.iroh.protocol.IrohOperationRecord
-import me.egigoka.pomodorough.data.local.IrohConflictEntity
 import me.egigoka.pomodorough.data.local.IrohRoomEntity
 import me.egigoka.pomodorough.data.local.LocalStateEntity
 import me.egigoka.pomodorough.data.local.LocalWorkspaceSnapshot
 import me.egigoka.pomodorough.data.local.PendingTaskOperationEntity
 import me.egigoka.pomodorough.data.local.PomodoroughDatabase
+import me.egigoka.pomodorough.data.local.ReplicationSettingsEntity
 import me.egigoka.pomodorough.data.local.TaskPlanEntity
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -57,6 +54,7 @@ class RoomLogPersistenceTest {
     private lateinit var db: PomodoroughDatabase
     private lateinit var store: IrohRoomStore
     private var reloads = 0
+    private var onCoreCall: (String) -> Unit = {}
 
     @Before
     fun setUp() = runBlocking {
@@ -64,7 +62,10 @@ class RoomLogPersistenceTest {
         store = IrohRoomStore(
             dao = db.timerDao(),
             vault = IrohSecretVault(context, "room-log-${System.nanoTime()}"),
-            sharedCoreDispatch = core::dispatch,
+            sharedCoreDispatch = { operation, input ->
+                onCoreCall(operation)
+                core.dispatch(operation, input)
+            },
             currentTimeMillis = { nowMs },
             roomCompletions = TaskCompletionStore.of(context)::saved,
         )
@@ -182,8 +183,7 @@ class RoomLogPersistenceTest {
     @Test
     fun aRoomWithRecordsStartsItsLogWithEverythingItShows() = runBlocking {
         openRoom(log = null, tasks = listOf(Taxes))
-        saveGenesis()
-        db.timerDao().upsertIrohConflict(IrohConflictEntity(roomId, "task", "op", "a", "b", nowMs))
+        db.insertRoomRecord(roomId)
         db.timerDao().upsertTaskPlans(listOf(TaskPlanEntity.from(scope(), PlannedTaxes)))
         TaskCompletionStore.of(context).run {
             open(scope(), listOf(Taxes))
@@ -197,13 +197,12 @@ class RoomLogPersistenceTest {
         assertEquals(listOf(CompletedTaxes), shown.taskCompletions)
         assertEquals(listOf(PlannedTaxes), shown.taskPlans)
         assertEquals(listOf(Taxes), shownTasks())
-        assertNull(db.timerDao().irohConflict(roomId))
     }
 
     @Test
     fun editsStillInTheQueueAndMarksWithoutADateReachTheLog() = runBlocking {
         openRoom(log = null, tasks = listOf(Taxes))
-        saveGenesis()
+        db.insertRoomRecord(roomId)
         val queued = TaskOperation(
             "77777777-7777-4777-8777-777777777777", CallDad.id, "upsert", CallDad.title,
             Instant.ofEpochMilli(nowMs).toString(), nowMs, 0,
@@ -237,7 +236,7 @@ class RoomLogPersistenceTest {
     @Test
     fun theLogOfTheAccountIsNotTakenForTheLogOfTheRoom() = runBlocking {
         openRoom(log = null, tasks = listOf(Taxes))
-        saveGenesis()
+        db.insertRoomRecord(roomId)
         val account = seededLog(Own, EventLogReduceProjection(tasks = listOf(CallDad))).copy(ownerId = "account")
         db.timerDao().updateState(storedLocal().copy(eventLogStateJson = EventLogRuntime.encodeState(account)))
 
@@ -290,24 +289,12 @@ class RoomLogPersistenceTest {
 
     @Test
     fun joiningARoomThatStillHasRecordsKeepsWhatItShows() = runBlocking {
-        saveRoom(activated = true)
-        saveGenesis(Taxes)
-
-        store.activateJoinedRoom(roomId, deltaOf(peerWith(CallDad)))
-
-        assertEquals(setOf(Taxes, CallDad), shownTasks().toSet())
-    }
-
-    @Test
-    fun joiningARoomWithConflictingRecordsKeepsWhatItShowedLastAndEndsTheConflict() = runBlocking {
         saveRoom(activated = true, state = localWith(Taxes))
-        saveGenesis()
-        db.timerDao().upsertIrohConflict(IrohConflictEntity(roomId, "task", "op", "a", "b", nowMs))
+        db.insertRoomRecord(roomId)
 
         store.activateJoinedRoom(roomId, deltaOf(peerWith(CallDad)))
 
         assertEquals(setOf(Taxes, CallDad), shownTasks().toSet())
-        assertNull(db.timerDao().irohConflict(roomId))
     }
 
     @Test
@@ -338,15 +325,67 @@ class RoomLogPersistenceTest {
     @Test
     fun aRoomInConflictOpensWithWhatItShowedLast() = runBlocking {
         saveRoom(activated = true, state = localWith(Taxes))
-        saveGenesis()
-        db.timerDao().upsertIrohConflict(IrohConflictEntity(roomId, "task", "op", "a", "b", nowMs))
+        db.insertRoomRecord(roomId)
+        db.insertRoomConflict(roomId)
 
         store.activateExistingRoom(roomId)
         store.openRoomLog()
 
         assertEquals(listOf(Taxes), shownTasks())
-        assertNull(db.timerDao().irohConflict(roomId))
         assertEquals(listOf(Taxes), EventLogRuntime.reduceProjection(storedLog(), ::coreCall, nowMs).tasks)
+    }
+
+    @Test
+    fun openingTheOpenRoomOfAnOlderVersionStartsFromItsLatestEdits() = runBlocking {
+        saveRoom(activated = true, state = localWith(Taxes))
+        db.insertRoomRecord(roomId)
+        db.timerDao().upsertReplicationSettings(
+            ReplicationSettingsEntity(mode = ReplicationMode.IROH.name, activeRoomId = roomId),
+        )
+        db.timerDao().updateState(localWith(CallDad))
+
+        store.activateExistingRoom(roomId)
+
+        assertEquals(listOf(CallDad), shownTasks())
+        assertEquals(RoomEventLog.ownerId(roomId), storedLog().ownerId)
+    }
+
+    @Test
+    fun aRoomWhoseLogCannotStartStaysClosed() = runBlocking {
+        showInOwnWorkspace(CallDad)
+        saveRoom(activated = true, state = localWith(Taxes))
+        db.insertRoomRecord(roomId)
+        val before = storedLocal() to db.timerDao().irohRoom(roomId)?.roomStateJson
+        onCoreCall = { error("Core is broken") }
+
+        assertTrue(runCatching { store.activateExistingRoom(roomId) }.isFailure)
+
+        assertEquals(before, storedLocal() to db.timerDao().irohRoom(roomId)?.roomStateJson)
+        assertNull(store.replicationSettings().activeRoomId)
+    }
+
+    @Test
+    fun anOpenedRoomHasItsLogFromTheStart() = runBlocking {
+        saveRoom(activated = true, state = localWith(Taxes))
+        db.insertRoomRecord(roomId)
+
+        store.activateExistingRoom(roomId)
+
+        assertEquals(listOf(Taxes), EventLogRuntime.reduceProjection(storedLog(), ::coreCall, nowMs).tasks)
+        val saved = WorkspaceCodec.decode(requireNotNull(db.timerDao().irohRoom(roomId)).roomStateJson)
+        assertEquals(storedLocal().eventLogStateJson, saved.local.eventLogStateJson)
+    }
+
+    @Test
+    fun aRoomWithALogOpensWithoutCore() = runBlocking {
+        openRoom(seededLog(Own, EventLogReduceProjection(tasks = listOf(Taxes))))
+        val opened = storedLocal()
+        store.leaveActiveRoom()
+        onCoreCall = { error("Core is broken") }
+
+        store.activateExistingRoom(roomId)
+
+        assertEquals(opened, storedLocal())
     }
 
     @Test
@@ -364,14 +403,6 @@ class RoomLogPersistenceTest {
         }
         assertEquals(before, storedLocal())
         assertEquals(0, reloads)
-    }
-
-    private suspend fun saveGenesis(vararg tasks: FocusTask) {
-        val genesis = IrohGenesis(
-            canonicalTimer = null, history = emptyList(), tasks = tasks.toList(), durationsMs = DurationsMs(),
-            autoStartBreaks = false, hlcWallMs = nowMs, hlcCounter = 0,
-        )
-        db.timerDao().insertNewIrohOperations(listOf(IrohOperationRecord.genesis(Own, genesis).toIrohEntity(roomId)))
     }
 
     private suspend fun apply(peer: EventLogSyncEngine) =

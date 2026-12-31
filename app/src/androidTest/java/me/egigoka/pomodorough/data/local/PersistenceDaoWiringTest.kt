@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
+import me.egigoka.pomodorough.data.iroh.insertRecordRoomRows
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -38,8 +39,6 @@ class PersistenceDaoWiringTest {
         val rooms: IrohRoomMetadataDao = aggregate
         val peers: IrohPeersDao = aggregate
         val records: IrohRecordsDao = aggregate
-        val inventory: IrohInventoryDao = aggregate
-        val conflicts: IrohConflictsDao = aggregate
         val state = LocalStateEntity(deviceId = "device", settingsJson = "{}")
         workspace.insertState(state)
         assertEquals(state, centralizedSync.localState())
@@ -50,17 +49,10 @@ class PersistenceDaoWiringTest {
 
         rooms.insertIrohRoom(room(RoomId))
         peers.upsertIrohPeer(peer(RoomId))
-        records.insertNewIrohOperations(listOf(operation(RoomId)))
-        conflicts.upsertIrohConflict(conflict(RoomId))
+        database.insertRecordRoomRows(RoomId)
 
-        assertEquals(OperationId, inventory.irohOperationPage(
-            RoomId,
-            afterDomain = null,
-            afterId = null,
-            limit = 1,
-        ).single().operationId)
+        assertEquals(1, records.hasIrohGenesis(RoomId))
         assertEquals(PeerId, aggregate.irohPeers(RoomId).single().endpointId)
-        assertEquals(OperationId, aggregate.irohConflict(RoomId)?.operationId)
     }
 
     @Test
@@ -92,30 +84,8 @@ class PersistenceDaoWiringTest {
         lastSeenAtMs = null,
     )
 
-    private fun operation(roomId: String) = IrohOperationEntity(
-        roomId = roomId,
-        domain = "timer",
-        operationId = OperationId,
-        originDeviceId = "remote-device",
-        operationJson = "{}",
-        digest = "digest",
-        hlcWallMs = 1,
-        hlcCounter = 0,
-        deviceSequence = 1,
-    )
-
-    private fun conflict(roomId: String) = IrohConflictEntity(
-        roomId = roomId,
-        domain = "timer",
-        operationId = OperationId,
-        localDigest = "digest",
-        receivedDigest = "other-digest",
-        detectedAtMs = 1,
-    )
-
     private companion object {
         const val RoomId = "room-id"
         const val PeerId = "peer-id"
-        const val OperationId = "operation-id"
     }
 }

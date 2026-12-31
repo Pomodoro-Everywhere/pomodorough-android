@@ -1,16 +1,12 @@
 package me.egigoka.pomodorough.data.iroh.protocol
 
 import java.nio.charset.CharacterCodingException
-import me.egigoka.pomodorough.data.iroh.IrohRpcMessage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class IrohProtocolBoundaryCoverageTest {
     private val secret = ByteArray(32) { it.toByte() }
-    private val roomId = IrohProtocolV1.roomId(secret)
-    private val requestId = IrohProtocolV1.requestId(1_000_000L)
-
     @Test
     fun strictJsonAcceptsEveryValueShapeAndEscapeForm() {
         val values = listOf(
@@ -59,83 +55,9 @@ class IrohProtocolBoundaryCoverageTest {
     }
 
     @Test
-    fun codecRoundTripsEverySimpleRpcMessageKind() {
-        val messages = listOf(
-            IrohRpcMessage.Hello(
-                IrohHello(2, roomId, requestId, "hello", "device-test0001", "ticket", "android", "Desk"),
-            ),
-            IrohRpcMessage.InventoryResult(
-                IrohInventoryResult(2, roomId, requestId, "inventoryResult", emptyList(), null),
-            ),
-            IrohRpcMessage.Operations(
-                IrohOperationsRequest(
-                    2,
-                    roomId,
-                    requestId,
-                    "operations",
-                    listOf(IrohInventoryReference(IrohDomain.genesis, "genesis")),
-                ),
-            ),
-            IrohRpcMessage.Error(
-                IrohErrorResponse(2, roomId, requestId, "error", "not_found", "missing", false),
-            ),
-        )
-
-        messages.forEach { message ->
-            assertEquals(message, IrohMessageCodec.decode(IrohMessageCodec.encode(message)))
-        }
-    }
-
-    @Test
-    fun codecRejectsSemanticBoundaryViolationsAfterJsonParsing() {
-        val validDigest = Base64Url.encode(ByteArray(32))
-        val invalidBodies = listOf(
-            message("hello", """"deviceId":"device-test0001","endpointTicket":"ticket","platform":"plan9"""),
-            message("inventory", """"after":"bad-cursor","limit":1"""),
-            message(
-                "inventoryResult",
-                """"entries":[{"domain":"task","id":"task-b","digest":"$validDigest"},{"domain":"task","id":"task-a","digest":"$validDigest"}],"next":null""",
-            ),
-            message("operations", """"refs":[]"""),
-            message("operations", """"refs":[{"domain":"genesis","id":"not-genesis"}]"""),
-            message("error", """"code":"unknown","message":"bad","retryable":false"""),
-        )
-
-        invalidBodies.forEach { body ->
-            assertThrows(IllegalArgumentException::class.java) {
-                IrohMessageCodec.decode(body.encodeToByteArray())
-            }
-        }
-    }
-
-    @Test
-    fun codecRejectsWrongShapesBeforeSemanticValidation() {
-        val invalidBodies = listOf(
-            message("inventoryResult", """"entries":{},"next":null"""),
-            message("operations", """"refs":{}"""),
-            message("operationsResult", """"records":{}"""),
-            message("inventory", """"after":null,"limit":1,"unknown":true"""),
-        )
-
-        invalidBodies.forEach { body ->
-            assertThrows(Exception::class.java) {
-                IrohMessageCodec.decode(body.encodeToByteArray())
-            }
-        }
-    }
-
-    @Test
-    fun base64AndFrameCodecsRejectNonCanonicalOrTamperedInput() {
+    fun base64RejectsNonCanonicalInput() {
         listOf("", "a", "AA==", "A+", "A/").forEach { value ->
             assertThrows(IllegalArgumentException::class.java) { Base64Url.decode(value) }
         }
-        val frame = IrohFrameCodec.encode("body".encodeToByteArray(), secret)
-        val tampered = frame.copyOf().also { it[it.lastIndex] = (it.last() + 1).toByte() }
-        assertThrows(IllegalArgumentException::class.java) { IrohFrameCodec.decode(tampered, secret) }
-        assertThrows(IllegalArgumentException::class.java) { IrohFrameCodec.decode(frame, ByteArray(31)) }
-        assertThrows(IllegalArgumentException::class.java) { IrohFrameCodec.decode(frame + 0, secret) }
     }
-
-    private fun message(kind: String, fields: String): String =
-        """{"protocolVersion":2,"roomId":"$roomId","requestId":"$requestId","kind":"$kind",$fields}"""
 }

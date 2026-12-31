@@ -11,37 +11,13 @@ import me.egigoka.pomodorough.data.CoreJsonCaller
 import me.egigoka.pomodorough.data.IrohEventLogDelta
 import me.egigoka.pomodorough.data.IrohEventLogHello
 import me.egigoka.pomodorough.data.local.IrohPeerEntity
+import me.egigoka.pomodorough.data.local.LocalWorkspaceSnapshot
 
 interface IrohReplicationStore {
     suspend fun upsertPeer(peer: IrohPeerEntity)
-    suspend fun inventory(
-        roomId: String,
-        after: String?,
-        limit: Int,
-    ): Pair<List<IrohInventoryEntry>, String?>
-    suspend fun inventory(
-        roomId: String,
-        after: String?,
-        limit: Int,
-        includeTaskPlans: Boolean,
-    ): Pair<List<IrohInventoryEntry>, String?> = inventory(roomId, after, limit).let { (entries, next) ->
-        if (includeTaskPlans) entries to next
-        else entries.filter { it.domain != IrohDomain.taskPlan } to next
-    }
-    suspend fun operations(
-        roomId: String,
-        references: List<IrohInventoryReference>,
-    ): List<IrohOperationRecord>
     suspend fun peers(roomId: String): List<IrohPeerEntity>
     suspend fun snapshot(roomId: String): IrohNetworkState
-    suspend fun hasGenesis(roomId: String): Boolean
-    suspend fun missingReferences(
-        roomId: String,
-        remote: List<IrohInventoryEntry>,
-    ): List<IrohInventoryReference>
-    suspend fun insertRemoteRecords(roomId: String, records: List<IrohOperationRecord>)
-    suspend fun refreshProjection(roomId: String): IrohRoomProjection
-    suspend fun activateJoinedRoom(roomId: String, copy: IrohEventLogDelta): IrohRoomProjection
+    suspend fun activateJoinedRoom(roomId: String, copy: IrohEventLogDelta): LocalWorkspaceSnapshot
     suspend fun roomLogHello(roomId: String, keyEpoch: Long): IrohEventLogHello
     suspend fun roomLogDelta(roomId: String, remote: IrohEventLogHello, keyEpoch: Long): IrohEventLogDelta
 
@@ -96,23 +72,9 @@ class IrohReplicationService internal constructor(
         coreCall = coreCall,
         reloadWorkspace = reloadWorkspace,
     )
-    private val authorization = IrohPeerAuthorization(ticketIdentity)
-    private val authentication = IrohPeerAuthentication(
-        transport = transport,
-        authorization = authorization,
-        endpointTicket = { lifecycle.session()?.endpointTicket },
-        rememberPeer = store::upsertPeer,
-    )
     private val incomingRpc = IrohIncomingRpcHandler(
         sessions = lifecycle,
-        authentication = authentication,
         transport = transport,
-        dependencies = IrohIncomingRpcDependencies(
-            inventory = store::inventory,
-            operations = store::operations,
-            inventoryFiltered = store::inventory,
-            peers = store::peers,
-        ),
         onEvent = ::handleIncomingEvent,
         answerPeer = { connection, context ->
             connector.answer(connection, context)
@@ -121,22 +83,10 @@ class IrohReplicationService internal constructor(
     )
     private val synchronization = IrohPeerSynchronization(
         sessions = lifecycle,
-        transport = transport,
-        authentication = authentication,
-        incomingRpc = incomingRpc,
-        dependencies = IrohPeerSyncDependencies(
-            peers = store::peers,
-            snapshot = store::snapshot,
-            hasGenesis = store::hasGenesis,
-            missingReferences = store::missingReferences,
-            insertRemoteRecords = store::insertRemoteRecords,
-            refreshProjection = store::refreshProjection,
-            onProjection = onProjection,
-            upsertPeer = store::upsertPeer,
-        ),
+        savedPeers = store::peers,
         onEvent = ::handleSyncEvent,
         random = random,
-        exchangePeer = { endpoint, context, _, peer ->
+        exchangePeer = { endpoint, context, peer ->
             val mark = peer.endpointId.takeLast(6)
             handleSyncEvent(IrohPeerSyncEvent.Status(IrohConnectionStatus.SYNCING, context.roomId, mark))
             connector.sync(endpoint, context, peer)
@@ -183,7 +133,7 @@ class IrohReplicationService internal constructor(
 
     fun pendingIdentityRecovery(): IrohIdentityRecoveryKind? = lifecycle.pendingIdentityRecovery()
 
-    suspend fun join(invite: IrohRoomInvite): IrohRoomProjection = roomJoin.join(invite)
+    suspend fun join(invite: IrohRoomInvite): LocalWorkspaceSnapshot = roomJoin.join(invite)
 
     fun endpointIdForTicket(value: String): String = transport.endpointIdForTicket(value)
 
@@ -242,10 +192,6 @@ class IrohReplicationService internal constructor(
                 event.endpointMark ?: _state.value.endpointMark,
                 event.failure,
             )
-            is IrohPeerSyncEvent.Conflict -> {
-                updateState(IrohConnectionStatus.CONFLICT, event.roomId)
-                lifecycle.quarantine(event.roomId, event.owner)
-            }
         }
     }
 
@@ -267,7 +213,7 @@ class IrohReplicationService internal constructor(
         }
         transformState { current ->
             (snapshot ?: current).copy(
-                status = if (snapshot?.conflict != null) IrohConnectionStatus.CONFLICT else status,
+                status = status,
                 roomId = roomId,
                 endpointMark = endpointMark,
                 failure = failure,

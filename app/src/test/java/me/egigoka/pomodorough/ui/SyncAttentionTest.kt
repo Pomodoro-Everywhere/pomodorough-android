@@ -25,7 +25,7 @@ class SyncAttentionTest {
         SyncStatus.entries.filter { it != SyncStatus.Conflict }.forEach { status ->
             assertNull("$status", syncAttention(signedIn.copy(syncStatus = status, pendingCount = 4), now))
         }
-        IrohConnectionStatus.entries.filter { it != IrohConnectionStatus.CONFLICT }.forEach { status ->
+        IrohConnectionStatus.entries.forEach { status ->
             val room = AppState(network = IrohNetworkState(mode = ReplicationMode.IROH, status = status))
             assertNull("room $status", syncAttention(room, now))
         }
@@ -52,8 +52,6 @@ class SyncAttentionTest {
         assertEquals(SyncAttention.ChangeRefused, syncAttention(AppState(conflict = "c"), now))
         assertEquals(SyncAttention.ChangeRefused, syncAttention(AppState(completionSyncError = true), now))
         assertEquals(SyncAttention.ChangeRefused, syncAttention(signedIn.copy(syncStatus = SyncStatus.Conflict), now))
-        val roomConflict = IrohNetworkState(mode = ReplicationMode.IROH, status = IrohConnectionStatus.CONFLICT)
-        assertEquals(SyncAttention.ChangeRefused, syncAttention(AppState(network = roomConflict), now))
         assertEquals(SyncAttention.StorageFailed, syncAttention(AppState(localStorageReadFailed = true), now))
         assertEquals(SyncAttention.StorageFailed, syncAttention(AppState(localAccountResetRequired = true), now))
     }

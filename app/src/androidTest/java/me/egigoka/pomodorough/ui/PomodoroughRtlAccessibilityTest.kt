@@ -520,9 +520,6 @@ class PomodoroughRtlAccessibilityTest {
         IrohConnectionStatus.WAITING_FOR_PEERS to (
             R.string.waiting_for_peers to R.string.no_peer_is_online_local_changes_remain_durable
         ),
-        IrohConnectionStatus.CONFLICT to (
-            R.string.repair_required to R.string.two_payloads_claim_one_immutable_operation_id_replication
-        ),
         IrohConnectionStatus.UNAVAILABLE to (
             R.string.route_unavailable to R.string.use_on_device_or_cloud_mode_while_this
         ),

@@ -7,7 +7,6 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -40,24 +39,6 @@ class IrohRoomOrchestrationLifecycleTest {
         harness.await { harness.startCount > 0 }
 
         assertTrue(harness.startCount > 0)
-    }
-
-    @Test
-    fun aRoomInConflictConnectsOnceItsLogIsOpen() = runTest {
-        val harness = IrohRoomOrchestrationHarness(
-            initialMode = ReplicationMode.IROH,
-            activeRoomId = "room-test0001",
-        )
-        harness.snapshot = harness.snapshot.copy(
-            status = IrohConnectionStatus.CONFLICT,
-            conflict = IrohConflictEvidence(IrohDomain.task, "operation-1", "local", "received", 1L),
-        )
-
-        harness.orchestration.onForeground()
-        harness.await { harness.startCount > 0 }
-
-        assertEquals(1, harness.captureCount)
-        assertNull(harness.state.value.conflict)
     }
 
     @Test

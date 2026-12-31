@@ -358,7 +358,6 @@ internal fun syncLabel(state: AppState): String {
         IrohConnectionStatus.LISTENING -> stringResource(R.string.ready_for_peers)
         IrohConnectionStatus.SYNCING -> stringResource(R.string.syncing_with_peers)
         IrohConnectionStatus.WAITING_FOR_PEERS -> stringResource(R.string.waiting_for_peers)
-        IrohConnectionStatus.CONFLICT -> stringResource(R.string.peer_conflict)
         IrohConnectionStatus.UNAVAILABLE -> stringResource(R.string.peer_route_unavailable)
         IrohConnectionStatus.STOPPED -> stringResource(R.string.peer_route_stopped)
     }

@@ -3,61 +3,12 @@ package me.egigoka.pomodorough.data.iroh
 import computer.iroh.Connection
 import computer.iroh.Endpoint
 import computer.iroh.EndpointTicket
-import computer.iroh.RecvStream
-import computer.iroh.SendStream
-import java.nio.ByteBuffer
-import kotlinx.coroutines.withTimeout
+
+internal fun interface IrohEndpointTicketIdentity {
+    fun endpointId(ticket: String): String
+}
 
 internal class IrohEndpointTransport {
-    suspend fun request(
-        message: IrohRpcMessage,
-        connection: Connection,
-        secret: ByteArray,
-        maxResponseBodyBytes: Int = IrohProtocolV1.MaxFrameBodyBytes,
-    ): IrohRpcMessage = withTimeout(30_000L) {
-        val stream = connection.openBi()
-        val send = stream.send()
-        val recv = stream.recv()
-        try {
-            writeMessage(message, send, secret)
-            readMessage(recv, secret, maxResponseBodyBytes).also { response ->
-                require(response.requestId == message.requestId) {
-                    "Response request ID does not match"
-                }
-                if (response is IrohRpcMessage.Error) {
-                    throw IllegalStateException(response.value.message)
-                }
-            }
-        } finally {
-            send.close()
-            recv.close()
-            stream.close()
-        }
-    }
-
-    suspend fun readMessage(
-        stream: RecvStream,
-        secret: ByteArray,
-        maxBodyBytes: Int = IrohProtocolV1.MaxFrameBodyBytes,
-    ): IrohRpcMessage = withTimeout(30_000L) {
-        val header = stream.readExact(4u)
-        val bodyLength = ByteBuffer.wrap(header).int
-        require(bodyLength in 0..maxBodyBytes) { "Invalid Iroh frame length" }
-        val mac = stream.readExact(32u)
-        val body = stream.readExact(bodyLength.toUInt())
-        require(stream.read(1u).isEmpty()) { "Iroh stream contains trailing bytes" }
-        IrohMessageCodec.decode(IrohFrameCodec.decode(header + mac + body, secret))
-    }
-
-    suspend fun writeMessage(
-        message: IrohRpcMessage,
-        stream: SendStream,
-        secret: ByteArray,
-    ) {
-        stream.writeAll(IrohFrameCodec.encode(IrohMessageCodec.encode(message), secret))
-        stream.finish()
-    }
-
     fun endpointIdForTicket(value: String): String {
         var result: String? = null
         withParsedTicketBlocking(value) { result = it }
