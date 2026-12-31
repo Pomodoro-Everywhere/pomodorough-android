@@ -3,6 +3,7 @@ package me.egigoka.pomodorough.data.iroh
 import computer.iroh.BiStream
 import computer.iroh.Connection
 import computer.iroh.Endpoint
+import computer.iroh.IrohException
 import computer.iroh.RecvStream
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -34,7 +35,9 @@ internal class IrohIncomingRpcHandler(
     private val transport: IrohEndpointTransport,
     private val dependencies: IrohIncomingRpcDependencies,
     private val onEvent: suspend (IrohIncomingRpcEvent) -> Unit,
+    private val answerPeer: (suspend (Connection, IrohServiceContext) -> Unit)? = null,
 ) {
+    private val alpn = if (answerPeer == null) IrohProtocolV1.Alpn else IrohV3Alpn
     private val inboundSessions = Semaphore(8)
     internal var exchangeIncomingPeer: (suspend (Connection, IrohServiceContext, IrohHello, Long) -> Unit)? = null
 
@@ -61,7 +64,7 @@ internal class IrohIncomingRpcHandler(
                     val connection = withTimeout(10_000L) {
                         val accepting = incoming.accept()
                         try {
-                            require(accepting.alpn().contentEquals(IrohProtocolV1.Alpn)) { "Wrong ALPN" }
+                            require(accepting.alpn().contentEquals(alpn)) { "Wrong ALPN" }
                             accepting.connect()
                         } finally {
                             accepting.close()
@@ -115,8 +118,9 @@ internal class IrohIncomingRpcHandler(
             val session = sessions.session()
             val context = session?.context
             if (owner != sessions.generation() || context == null ||
-                !connection.alpn().contentEquals(IrohProtocolV1.Alpn)
+                !connection.alpn().contentEquals(alpn)
             ) return transport.closeConnection(connection, "wrong protocol")
+            if (answerPeer != null) return answerPeer.invoke(connection, context)
             val peerHello = authentication.authenticateIncoming(connection, context) ?: return
             val exchange = exchangeIncomingPeer
             if (exchange != null) {
@@ -138,6 +142,15 @@ internal class IrohIncomingRpcHandler(
         } catch (error: IllegalArgumentException) {
             // expected-silent: authenticated peer sent a malformed request or
             // violated the room/protocol invariant; the connection is closed.
+            transport.closeConnection(connection, "connection ended")
+        } catch (error: SecurityException) {
+            // expected-silent: the peer is not a member of this room, or signed with another key.
+            transport.closeConnection(connection, "connection ended")
+        } catch (error: RoomLogUnavailableException) {
+            // expected-silent: the room was left or switched while the peer called.
+            transport.closeConnection(connection, "connection ended")
+        } catch (error: IrohException) {
+            // expected-silent: the peer or the network dropped the connection mid-exchange.
             transport.closeConnection(connection, "connection ended")
         } catch (error: Exception) {
             CrashReporter.report(error)

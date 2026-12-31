@@ -5,6 +5,8 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import me.egigoka.pomodorough.crash.CrashReporter
+import me.egigoka.pomodorough.data.IrohEventLogDelta
+import me.egigoka.pomodorough.data.IrohEventLogHello
 import me.egigoka.pomodorough.data.local.IrohPeerEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -212,8 +214,23 @@ class IrohReplicationServiceTest {
         override suspend fun refreshProjection(roomId: String): IrohRoomProjection =
             error("unreachable")
 
-        override suspend fun activateJoinedRoom(roomId: String): IrohRoomProjection =
+        override suspend fun activateJoinedRoom(roomId: String, copy: IrohEventLogDelta): IrohRoomProjection =
             error("unreachable")
+
+        override suspend fun roomLogHello(roomId: String, keyEpoch: Long): IrohEventLogHello =
+            error("unreachable")
+
+        override suspend fun roomLogDelta(
+            roomId: String,
+            remote: IrohEventLogHello,
+            keyEpoch: Long,
+        ): IrohEventLogDelta = error("unreachable")
+
+        override suspend fun applyRoomLogDelta(
+            roomId: String,
+            delta: IrohEventLogDelta,
+            onStored: suspend () -> Unit,
+        ) = error("unreachable")
     }
 
     private class NoopBinding : IrohEndpointBinding {

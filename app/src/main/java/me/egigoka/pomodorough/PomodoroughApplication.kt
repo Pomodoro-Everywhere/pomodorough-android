@@ -21,6 +21,7 @@ import me.egigoka.pomodorough.data.iroh.IrohReplicationRepository
 import me.egigoka.pomodorough.data.iroh.IrohReplicationService
 import me.egigoka.pomodorough.data.iroh.IrohRoomStore
 import me.egigoka.pomodorough.data.iroh.IrohSecretVault
+import me.egigoka.pomodorough.data.iroh.ReplicationMode
 import me.egigoka.pomodorough.data.local.LocalWorkspaceCoordinator
 import me.egigoka.pomodorough.data.local.PomodoroughDatabase
 import me.egigoka.pomodorough.widget.WidgetRefresh
@@ -114,6 +115,8 @@ private class ApplicationDependencyGraph(
         val service = IrohReplicationService(
             store = roomStore,
             vault = irohVault,
+            coreCall = { operation, input -> sharedCoreDispatch(operation, input).toString() },
+            reloadWorkspace = { repository?.reloadWorkspace(ReplicationMode.IROH) },
             onProjection = { repository?.scheduleWorkspaceReload() },
         )
         return IrohReplicationRepository(

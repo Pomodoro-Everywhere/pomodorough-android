@@ -24,8 +24,10 @@ import me.egigoka.pomodorough.data.TaskPlanRecord
 import me.egigoka.pomodorough.data.TimerPhase
 import me.egigoka.pomodorough.data.TimerSettings
 import me.egigoka.pomodorough.data.TimerStatus
+import me.egigoka.pomodorough.data.DurationsMs
+import me.egigoka.pomodorough.data.iroh.protocol.IrohGenesis
+import me.egigoka.pomodorough.data.iroh.protocol.IrohOperationRecord
 import me.egigoka.pomodorough.data.local.IrohConflictEntity
-import me.egigoka.pomodorough.data.local.IrohOperationEntity
 import me.egigoka.pomodorough.data.local.IrohRoomEntity
 import me.egigoka.pomodorough.data.local.LocalStateEntity
 import me.egigoka.pomodorough.data.local.LocalWorkspaceSnapshot
@@ -34,6 +36,7 @@ import me.egigoka.pomodorough.data.local.PomodoroughDatabase
 import me.egigoka.pomodorough.data.local.TaskPlanEntity
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -200,6 +203,7 @@ class RoomLogPersistenceTest {
     @Test
     fun editsStillInTheQueueAndMarksWithoutADateReachTheLog() = runBlocking {
         openRoom(log = null, tasks = listOf(Taxes))
+        saveGenesis()
         val queued = TaskOperation(
             "77777777-7777-4777-8777-777777777777", CallDad.id, "upsert", CallDad.title,
             Instant.ofEpochMilli(nowMs).toString(), nowMs, 0,
@@ -231,32 +235,93 @@ class RoomLogPersistenceTest {
     }
 
     @Test
-    fun aJoinedRoomOpensWithThePeersState() = runBlocking {
-        openRoom(log = null)
+    fun aJoinedRoomShowsOnlyWhatThePeerSent() = runBlocking {
+        showInOwnWorkspace(Taxes)
+        saveRoom(activated = false)
 
-        store.roomLog.join(roomId, deltaOf(peerWith(Taxes)))
+        store.activateJoinedRoom(roomId, deltaOf(peerWith(CallDad)))
 
-        assertEquals(listOf(Taxes), shownTasks())
+        assertEquals(listOf(CallDad), shownTasks())
         assertEquals(RoomEventLog.ownerId(roomId), storedLog().ownerId)
+        assertEquals(roomId, store.replicationSettings().activeRoomId)
+        val room = requireNotNull(db.timerDao().irohRoom(roomId))
+        assertTrue(room.activated)
+        assertNotNull(WorkspaceCodec.decode(room.roomStateJson).local.eventLogStateJson)
+        assertEquals(json.encodeToString(listOf(Taxes)), WorkspaceCodec.decode(room.returnStateJson).local.tasksJson)
+    }
+
+    @Test
+    fun aCopyThatCoreRefusesLeavesTheRoomClosed() = runBlocking {
+        showInOwnWorkspace(Taxes)
+        saveRoom(activated = false)
+        val before = storedLocal()
+
+        val refused = runCatching {
+            store.activateJoinedRoom(roomId, deltaOf(peerWith(CallDad)).copy(vectorClock = mapOf(Peer to -1L)))
+        }
+
+        assertTrue(refused.isFailure)
+        assertEquals(before, storedLocal())
+        assertEquals(false, db.timerDao().irohRoom(roomId)?.activated)
+        assertNull(store.replicationSettings().activeRoomId)
     }
 
     @Test
     fun joiningAgainKeepsTheEditsOfThisDevice() = runBlocking {
         openRoom(seededLog(Own, EventLogReduceProjection(tasks = listOf(Taxes))))
 
-        store.roomLog.join(roomId, deltaOf(peerWith(CallDad)))
+        store.activateJoinedRoom(roomId, deltaOf(peerWith(CallDad)))
 
         assertEquals(setOf(Taxes, CallDad), shownTasks().toSet())
     }
 
     @Test
     fun joiningARoomThatStillHasRecordsKeepsWhatItShows() = runBlocking {
-        openRoom(log = null, tasks = listOf(Taxes))
-        saveGenesis()
+        saveRoom(activated = true)
+        saveGenesis(Taxes)
 
-        store.roomLog.join(roomId, deltaOf(peerWith(CallDad)))
+        store.activateJoinedRoom(roomId, deltaOf(peerWith(CallDad)))
 
         assertEquals(setOf(Taxes, CallDad), shownTasks().toSet())
+    }
+
+    @Test
+    fun aRoomWhoseOpenWorkspaceLostItsLogTakesTheSavedOne() = runBlocking {
+        openRoom(seededLog(Own, EventLogReduceProjection(tasks = listOf(Taxes))))
+        val room = requireNotNull(db.timerDao().irohRoom(roomId))
+        val saved = WorkspaceCodec.encodeRoomState(LocalWorkspaceSnapshot(storedLocal()))
+        db.timerDao().updateIrohRoom(room.copy(roomStateJson = saved))
+        db.timerDao().updateState(storedLocal().copy(eventLogStateJson = null, tasksJson = "[]", knownTasksJson = "[]"))
+
+        store.openRoomLog { reloads += 1 }
+
+        assertEquals(listOf(Taxes), shownTasks())
+        assertEquals(1, reloads)
+    }
+
+    @Test
+    fun anOpenRoomWithoutALogOrRecordsGetsItsStateFromPeersAgain() = runBlocking {
+        openRoom(log = null, tasks = listOf(Taxes))
+
+        store.openRoomLog()
+        assertEquals(emptyList<FocusTask>(), shownTasks())
+        apply(peerWith(CallDad))
+
+        assertEquals(listOf(CallDad), shownTasks())
+    }
+
+    @Test
+    fun aRoomInConflictOpensWithWhatItShowedLast() = runBlocking {
+        saveRoom(activated = true, state = localWith(Taxes))
+        saveGenesis()
+        db.timerDao().upsertIrohConflict(IrohConflictEntity(roomId, "task", "op", "a", "b", nowMs))
+
+        store.activateExistingRoom(roomId)
+        store.openRoomLog()
+
+        assertEquals(listOf(Taxes), shownTasks())
+        assertNull(db.timerDao().irohConflict(roomId))
+        assertEquals(listOf(Taxes), EventLogRuntime.reduceProjection(storedLog(), ::coreCall, nowMs).tasks)
     }
 
     @Test
@@ -269,7 +334,6 @@ class RoomLogPersistenceTest {
             { store.roomLog.apply("other", delta) { reloads += 1 } },
             { store.roomLog.hello("other", 1) },
             { store.roomLog.start("other") },
-            { store.roomLog.join("other", delta) },
         )) {
             assertTrue(runCatching { refused() }.exceptionOrNull() is IllegalStateException)
         }
@@ -277,9 +341,13 @@ class RoomLogPersistenceTest {
         assertEquals(0, reloads)
     }
 
-    private suspend fun saveGenesis() = db.timerDao().insertNewIrohOperations(
-        listOf(IrohOperationEntity(roomId, "genesis", "genesis", Own, "{}", "digest", nowMs, 0, null)),
-    )
+    private suspend fun saveGenesis(vararg tasks: FocusTask) {
+        val genesis = IrohGenesis(
+            canonicalTimer = null, history = emptyList(), tasks = tasks.toList(), durationsMs = DurationsMs(),
+            autoStartBreaks = false, hlcWallMs = nowMs, hlcCounter = 0,
+        )
+        db.timerDao().insertNewIrohOperations(listOf(IrohOperationRecord.genesis(Own, genesis).toIrohEntity(roomId)))
+    }
 
     private suspend fun apply(peer: EventLogSyncEngine) =
         store.roomLog.apply(roomId, deltaOf(peer)) { reloads += 1 }
@@ -316,20 +384,36 @@ class RoomLogPersistenceTest {
         val shown = EventLogRuntime.applyProjectionToLocal(
             empty, opened, EventLogRuntime.reduceProjection(opened, ::coreCall, nowMs), settings, json,
         ).first
+        saveRoom(activated = true, state = shown)
+        store.activateExistingRoom(roomId)
+        if (log == null) {
+            db.timerDao().updateState(empty)
+            val room = requireNotNull(db.timerDao().irohRoom(roomId))
+            val saved = WorkspaceCodec.encodeRoomState(LocalWorkspaceSnapshot(empty))
+            db.timerDao().updateIrohRoom(room.copy(roomStateJson = saved))
+        }
+    }
+
+    private suspend fun saveRoom(activated: Boolean, state: LocalStateEntity? = null) =
         db.timerDao().insertIrohRoom(
             IrohRoomEntity(
                 roomId = roomId,
                 roomName = "Room",
                 encryptedRoomSecret = ByteArray(32) { 11 },
                 returnStateJson = WorkspaceCodec.encodeReturnState(LocalWorkspaceSnapshot(storedLocal())),
-                roomStateJson = WorkspaceCodec.encodeRoomState(LocalWorkspaceSnapshot(shown)),
+                roomStateJson = WorkspaceCodec.encodeRoomState(LocalWorkspaceSnapshot(state ?: storedLocal())),
                 createdAtMs = nowMs,
-                activated = true,
+                activated = activated,
             ),
         )
-        store.activateExistingRoom(roomId)
-        if (log == null) db.timerDao().updateState(empty)
+
+    private fun localWith(task: FocusTask) = json.encodeToString(listOf(task)).let { tasks ->
+        LocalStateEntity(
+            deviceId = Own, settingsJson = json.encodeToString(TimerSettings()), tasksJson = tasks, knownTasksJson = tasks,
+        )
     }
+
+    private suspend fun showInOwnWorkspace(task: FocusTask) = db.timerDao().updateState(localWith(task))
 
     private fun focus(phase: String = TimerPhase.Focus) = CanonicalTimer(
         id = Focus,

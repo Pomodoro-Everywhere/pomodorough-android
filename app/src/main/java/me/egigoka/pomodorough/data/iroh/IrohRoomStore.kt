@@ -2,6 +2,8 @@ package me.egigoka.pomodorough.data.iroh
 
 import java.security.SecureRandom
 import kotlinx.serialization.json.JsonElement
+import me.egigoka.pomodorough.data.IrohEventLogDelta
+import me.egigoka.pomodorough.data.IrohEventLogHello
 import me.egigoka.pomodorough.data.TaskCompletion
 import me.egigoka.pomodorough.data.local.IrohPeerEntity
 import me.egigoka.pomodorough.data.local.IrohPersistenceDao
@@ -17,7 +19,7 @@ data class IrohRoomProjection(
 )
 
 class IrohRoomStore(
-    dao: IrohPersistenceDao,
+    private val dao: IrohPersistenceDao,
     vault: IrohSecretVault,
     sharedCoreDispatch: (String, String) -> JsonElement,
     private val workspaceCoordinator: LocalWorkspaceCoordinator = LocalWorkspaceCoordinator(),
@@ -37,6 +39,15 @@ class IrohRoomStore(
         sharedCoreDispatch = sharedCoreDispatch,
         currentTimeMillis = currentTimeMillis,
     )
+    internal val roomLog = RoomLogPersistence(
+        dao = dao,
+        projection = projection,
+        sharedCoreDispatch = sharedCoreDispatch,
+        workspaceCoordinator = workspaceCoordinator,
+        currentTimeMillis = currentTimeMillis,
+        roomCompletions = roomCompletions,
+    )
+
     private val peerRegistry = IrohPeerRegistryPersistence(dao)
     private val metadata = IrohRoomMetadataPersistence(
         dao = dao,
@@ -48,6 +59,7 @@ class IrohRoomStore(
         random = random,
         currentTimeMillis = currentTimeMillis,
         taskPlanSync = taskPlanSync,
+        roomLog = roomLog,
     )
     private val canonicalRecords = IrohCanonicalRecordPersistence(
         dao = dao,
@@ -66,15 +78,6 @@ class IrohRoomStore(
         peers = dao,
         metadata = metadata,
         canonicalRecords = canonicalRecords,
-    )
-
-    internal val roomLog = RoomLogPersistence(
-        dao = dao,
-        projection = projection,
-        sharedCoreDispatch = sharedCoreDispatch,
-        workspaceCoordinator = workspaceCoordinator,
-        currentTimeMillis = currentTimeMillis,
-        roomCompletions = roomCompletions,
     )
 
     internal val coordinator: LocalWorkspaceCoordinator
@@ -100,8 +103,27 @@ class IrohRoomStore(
         endpointId: String,
     ): Pair<IrohRoomEntity, Boolean> = metadata.prepareJoinedRoom(invite, endpointId)
 
-    override suspend fun activateJoinedRoom(roomId: String): IrohRoomProjection =
+    suspend fun activateJoinedRoom(roomId: String): IrohRoomProjection =
         metadata.activateJoinedRoom(roomId)
+
+    override suspend fun activateJoinedRoom(roomId: String, copy: IrohEventLogDelta): IrohRoomProjection =
+        metadata.activateJoinedRoom(roomId, copy)
+
+    /** Makes sure that the open room has an event log, which includes the edits still in the queues. */
+    suspend fun openRoomLog(onStored: suspend () -> Unit = {}): IrohRoomProjection {
+        val roomId = checkNotNull(replicationSettings().activeRoomId) { "No Iroh room is active" }
+        roomLog.start(roomId, onStored)
+        return IrohRoomProjection(dao.localWorkspaceSnapshot(), snapshot(roomId).operationCount)
+    }
+
+    override suspend fun roomLogHello(roomId: String, keyEpoch: Long): IrohEventLogHello =
+        roomLog.hello(roomId, keyEpoch)
+
+    override suspend fun roomLogDelta(roomId: String, remote: IrohEventLogHello, keyEpoch: Long): IrohEventLogDelta =
+        roomLog.delta(roomId, remote, keyEpoch)
+
+    override suspend fun applyRoomLogDelta(roomId: String, delta: IrohEventLogDelta, onStored: suspend () -> Unit) =
+        roomLog.apply(roomId, delta, onStored)
 
     suspend fun activateExistingRoom(roomId: String): IrohRoomProjection =
         metadata.activateExistingRoom(roomId)

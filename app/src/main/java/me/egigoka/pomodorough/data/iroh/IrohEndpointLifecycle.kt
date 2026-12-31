@@ -375,7 +375,7 @@ internal class IrohNativeEndpointBinding(private val vault: IrohSecretVault) : I
             val secret = endpointSecret()
             try {
                 builder.applyN0()
-                builder.alpns(listOf(IrohProtocolV1.Alpn))
+                builder.alpns(listOf(IrohV3Alpn))
                 builder.secretKey(secret)
                 builder.bind()
             } finally {
