@@ -96,7 +96,9 @@ class PomodoroughViewModel(
     fun cancelTimer() = launch { repository.cancelAndClearTimer() }
     fun clearTimer() = launch { repository.clearTimer() }
     fun selectPhase(phase: String) = launch { repository.selectPhase(phase) }
-    fun skipPhase(destination: String) = launch { repository.skipPhase(destination) }
+    fun skipPhase(destination: String, endedTimerId: String?) = launch {
+        repository.skipPhase(destination, endedTimerId)
+    }
     fun changeDuration(phase: String, delta: Int) = launch {
         repository.changeDuration(phase, delta)
     }
