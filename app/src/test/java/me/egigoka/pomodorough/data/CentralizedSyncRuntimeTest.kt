@@ -335,7 +335,10 @@ class CentralizedSyncRuntimeTest {
         ) { runtime, host ->
             runtime.requestSync(force = true)
             runCurrent()
-            host.generation = 2
+            host.accountId = "other account"
+            runtime.requestRevisionClose()
+            runtime.requestRevisionOpen()
+            runCurrent()
             runtime.requestSync(force = true)
         }
 
@@ -343,17 +346,52 @@ class CentralizedSyncRuntimeTest {
         assertEquals(4, calls)
     }
 
+    @Test
+    fun revisionBufferedForThePreviousAccountStartsNoSync() = runTest {
+        val calls = syncCallsWithAnnouncements(
+            announce = { 100L },
+            respond = { syncResponse(revision = 10) },
+            duringCall = { it.accountId = "other account" },
+        ) { runtime, _ -> runtime.requestSync(force = true) }
+
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun lateEventOfThePreviousStreamStartsNoSync() = runTest {
+        var syncCalls = 0
+        lateinit var listener: EventSourceListener
+        val stream = FakeEventSourceForRuntime()
+        val host = FakeCentralizedSyncRuntimeHost(prepare = { syncAttempt(accountGeneration = 1) }, accept = {})
+        val runtime = runtime(
+            dispatcher = StandardTestDispatcher(testScheduler),
+            host = host,
+            openRevisionStream = { eventListener -> stream.also { listener = eventListener } },
+        ) { syncResponse(revision = 10).also { syncCalls += 1 } }
+
+        runtime.markForeground(true)
+        runtime.requestRevisionOpen()
+        runCurrent()
+        host.accountId = "other account"
+        listener.onEvent(stream, null, "revision", "{\"revision\":100}")
+        runCurrent()
+        runtime.shutdown()
+
+        assertEquals(0, syncCalls)
+    }
+
     /** Counts syncs while the server announces [announce] during each call, before [respond] ends it. */
     private suspend fun TestScope.syncCallsWithAnnouncements(
         announce: (Int) -> Long?,
         respond: suspend (Int) -> SyncResponse,
+        duringCall: (FakeCentralizedSyncRuntimeHost) -> Unit = {},
         start: suspend (CentralizedSyncRuntime, FakeCentralizedSyncRuntimeHost) -> Unit,
     ): Int {
         var syncCalls = 0
         lateinit var listener: EventSourceListener
         val stream = FakeEventSourceForRuntime()
         val host = FakeCentralizedSyncRuntimeHost(
-            prepare = { syncAttempt(accountGeneration = it.accountGeneration) },
+            prepare = { syncAttempt(accountGeneration = 1) },
             accept = {},
         )
         val runtime = runtime(
@@ -363,6 +401,7 @@ class CentralizedSyncRuntimeTest {
         ) {
             val call = ++syncCalls
             announce(call)?.let { listener.onEvent(stream, null, "revision", "{\"revision\":$it}") }
+            duringCall(host)
             respond(call)
         }
 
@@ -483,13 +522,13 @@ private class FakeCentralizedSyncRuntimeHost(
 
     override fun snapshot(): CentralizedSyncRuntimeSnapshot = snapshot
 
-    var generation = 1L
+    var accountId = "account"
 
-    override fun accountGeneration(): Long = generation
+    override fun accountGeneration(): Long = 1
 
     override fun revisionStreamAdmission() = RevisionStreamAdmission(
         accountGeneration = accountGeneration(),
-        accountId = "account",
+        accountId = accountId,
         eligible = snapshot.signedIn && snapshot.centralized &&
             !snapshot.resolutionPending && !snapshot.accountSwitchPending,
     )

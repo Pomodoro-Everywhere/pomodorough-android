@@ -22,7 +22,7 @@ import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 
 internal sealed interface RevisionStreamEvent {
-    data class RevisionObserved(val revision: Long?) : RevisionStreamEvent
+    data class RevisionObserved(val accountId: String?, val revision: Long?) : RevisionStreamEvent
 
     data class EventLogHeadObserved(val logEpoch: Long, val headSeq: Long) : RevisionStreamEvent
 
@@ -184,7 +184,7 @@ internal class RevisionStreamLifecycle(
                 parseEventLogHead(data)?.let(emit)
                 return
             }
-            emit(RevisionStreamEvent.RevisionObserved(parseRevision(data)))
+            emit(RevisionStreamEvent.RevisionObserved(accountId, parseRevision(data)))
         }
 
         override fun onClosed(source: EventSource) {

@@ -86,8 +86,8 @@ class RevisionStreamLifecycleTest {
 
         assertEquals(
             listOf(
-                RevisionStreamEvent.RevisionObserved(17),
-                RevisionStreamEvent.RevisionObserved(19),
+                RevisionStreamEvent.RevisionObserved("account", 17),
+                RevisionStreamEvent.RevisionObserved("account", 19),
             ),
             events,
         )

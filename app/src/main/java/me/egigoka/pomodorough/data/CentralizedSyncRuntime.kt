@@ -287,9 +287,13 @@ internal class CentralizedSyncRuntime(
         }
     }
 
+    /** The pending hint, unless it belongs to an account that is no longer signed in. */
     private fun takePendingHint(): RevisionHint? = synchronized(hintLock) {
         pendingHint.also { pendingHint = null }
-    }
+    }?.takeIf(::isOfCurrentAccount)
+
+    private fun isOfCurrentAccount(hint: RevisionHint) =
+        hint.accountId == host.revisionStreamAdmission().accountId
 
     /**
      * A hint recorded during a pass that ends early would otherwise wait for the periodic poll.
@@ -298,9 +302,9 @@ internal class CentralizedSyncRuntime(
      */
     private fun requeueHint(followedHint: RevisionHint?) {
         if (!scope.isActive) return
-        val hint = listOfNotNull(takePendingHint(), followedHint).maxOrNull() ?: return
-        val requeued = requeuedHint
-        if (hint.revision <= host.snapshot().localRevision || (requeued != null && hint <= requeued)) return
+        val hint = listOfNotNull(takePendingHint(), followedHint?.takeIf(::isOfCurrentAccount))
+            .maxByOrNull { it.revision } ?: return
+        if (hint.revision <= host.snapshot().localRevision || requeuedHint?.covers(hint) == true) return
         requeuedHint = hint
         requestSync(force = true)
     }
@@ -431,7 +435,7 @@ internal class CentralizedSyncRuntime(
 
     private fun acceptRevisionEvent(event: RevisionStreamEvent) {
         when (event) {
-            is RevisionStreamEvent.RevisionObserved -> handleRevisionObserved(event.revision)
+            is RevisionStreamEvent.RevisionObserved -> handleRevisionObserved(event.accountId, event.revision)
             is RevisionStreamEvent.EventLogHeadObserved -> {
                 val state = host.snapshot()
                 if (event.logEpoch != state.eventLogEpoch || event.headSeq > state.eventLogLastSeq) {
@@ -447,14 +451,16 @@ internal class CentralizedSyncRuntime(
         }
     }
 
-    private fun handleRevisionObserved(revision: Long?) {
+    private fun handleRevisionObserved(accountId: String?, revision: Long?) {
+        // A closed stream can still deliver an event after the account changed.
+        if (accountId != host.revisionStreamAdmission().accountId) return
         if (revision != null && revision <= host.snapshot().localRevision) return
         val shouldRequestNow = synchronized(hintLock) {
             if (!syncInFlight) {
                 true
             } else {
-                val hint = RevisionHint(host.accountGeneration(), revision ?: Long.MAX_VALUE)
-                pendingHint = maxOf(pendingHint ?: hint, hint)
+                val hint = RevisionHint(accountId, revision ?: Long.MAX_VALUE)
+                if (pendingHint?.covers(hint) != true) pendingHint = hint
                 false
             }
         }
@@ -462,13 +468,10 @@ internal class CentralizedSyncRuntime(
     }
 }
 
-/**
- * A revision the server announced to one account generation. A later generation is always newer,
- * because revisions of different accounts do not compare. No announced revision means the newest.
- */
-private data class RevisionHint(val accountGeneration: Long, val revision: Long) : Comparable<RevisionHint> {
-    override fun compareTo(other: RevisionHint): Int =
-        compareValuesBy(this, other, RevisionHint::accountGeneration, RevisionHint::revision)
+/** A revision announced on the stream of one account. An announcement without a number is the newest. */
+private data class RevisionHint(val accountId: String?, val revision: Long) {
+    /** Revisions of different accounts do not compare. */
+    fun covers(other: RevisionHint) = accountId == other.accountId && revision >= other.revision
 }
 
 private sealed interface SyncIterationResult {
