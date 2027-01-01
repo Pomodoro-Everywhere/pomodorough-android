@@ -129,6 +129,8 @@ class EventLogOwnSessionEndTest {
 
         assertEquals("the server did not take the session", emptyList<String>(), timerEvents())
         repository.assertTheEndIsStillDue()
+        // An automatic upload would take the finish and the break out of the pending events.
+        workspace.service.eventLog = null
         assertTrue("the ended focus was not finished", repository.finishExpiredTimer())
         assertEquals(TimerPhase.ShortBreak, repository.state.value.timer?.phase)
         assertEquals(TimerStatus.Running, repository.state.value.timer?.status)
