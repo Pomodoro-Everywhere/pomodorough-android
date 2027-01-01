@@ -27,7 +27,7 @@ internal fun SessionTransition(state: AppState, ui: TimerScreenUiState, deleting
     val id = pending ?: return
     if (deleting || id == active) return
     val item = state.history.firstOrNull { it.timerId == id && it.status == TimerStatus.Completed } ?: return
-    val summary = sessionSummary(item, state, ui.board)
+    val summary = sessionSummary(item, state)
     LaunchedEffect(item.id) {
         ui.snackbarHost.showSnackbar(summary, withDismissAction = true, duration = SnackbarDuration.Long)
         pending = null
@@ -39,14 +39,16 @@ internal fun creditedDuration(elapsedMs: Long): String =
     spokenRemainingTime(elapsedMs / 60_000, elapsedMs / 1000 % 60)
 
 @Composable
-private fun sessionSummary(item: HistoryItem, state: AppState, board: TaskBoard): String {
+private fun sessionSummary(item: HistoryItem, state: AppState): String {
     val time = item.elapsedMs?.let { creditedDuration(it) } ?: stringResource(R.string.duration_unrecorded)
     val progress = if (item.phase == TimerPhase.Focus && item.taskId != null) {
         val title = state.knownTasks.find { it.id == item.taskId }?.title ?: stringResource(R.string.deleted_task)
         val count = state.history.count {
             it.taskId == item.taskId && it.status == TimerStatus.Completed && it.phase == TimerPhase.Focus
         }
-        val total = board.estimate(item.taskId)
+        val total = state.todayPlan.firstOrNull { it.taskId == item.taskId }?.estimate
+            ?: state.laterPlan.firstOrNull { it.taskId == item.taskId }?.estimate
+            ?: 0
         val sessions = if (total > 0) {
             catalogPluralStringResource(R.plurals.completed_of_estimate, total, count, total)
         } else catalogPluralStringResource(R.plurals.arrivals_count, count, count)

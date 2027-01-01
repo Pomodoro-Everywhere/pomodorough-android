@@ -19,6 +19,8 @@ RELEASE_IROH_SOURCE = ROOT / "app" / "src" / "androidTest" / "java" / "me" / "eg
 PROVENANCE_SCRIPT = ROOT / "scripts" / "verify_shared_core_provenance.py"
 CRASH_REPORTING_CONSENT_SOURCE = ROOT / "app" / "src" / "main" / "java" / "me" / "egigoka" / "pomodorough" / "crash" / "CrashReportingConsent.kt"
 EMULATOR_RUNNER_SCRIPT = ROOT / ".github" / "scripts" / "run-android-emulator.py"
+CORE_PINS = ROOT / "app" / "src" / "main" / "assets" / "shared_core.properties"
+CORE_WASM = ROOT / "app" / "src" / "main" / "assets" / "pomodorough_core.wasm"
 VALID_WASM = b"\0asm\x01\0\0\0"
 DIFFERENT_VALID_WASM = VALID_WASM + b"\0\x01\0"
 
@@ -39,14 +41,15 @@ class CIWorkflowTests(unittest.TestCase):
     def test_pinned_shared_core_is_rebuilt_and_contract_verified(self) -> None:
         workflow = CI_WORKFLOW.read_text(encoding="utf-8")
 
-        self.assertIn(
-            'CORE_COMMIT: "756b476ee02d0514c36ccdd9a891f036467b88b8"',
-            workflow,
+        pins = dict(
+            line.split("=", 1)
+            for line in CORE_PINS.read_text(encoding="utf-8").splitlines()
         )
-        self.assertIn(
-            'CORE_SHA256: "4335c5002e2371e6ce7ccd459dc64382240a95157cf69a08fbe7bf9aa55cdf2a"',
-            workflow,
+        self.assertEqual(
+            hashlib.sha256(CORE_WASM.read_bytes()).hexdigest(), pins["CORE_SHA256"]
         )
+        self.assertIn(f'CORE_COMMIT: "{pins["CORE_COMMIT"]}"', workflow)
+        self.assertIn(f'CORE_SHA256: "{pins["CORE_SHA256"]}"', workflow)
         self.assertIn("repository: Pomodoro-Everywhere/pomodorough-core", workflow)
         self.assertIn("ref: ${{ env.CORE_COMMIT }}", workflow)
         self.assertIn(
@@ -124,7 +127,7 @@ class CIWorkflowTests(unittest.TestCase):
         )
         self.assertIn("locale-${{ matrix.locale }}", connected_job)
         self.assertIn("  verify-connected-inventory:\n", workflow)
-        self.assertIn("expected_total = 466", workflow)
+        self.assertIn("expected_total = 437", workflow)
 
     def test_instrumented_runner_applies_and_verifies_requested_app_locale(self) -> None:
         script = INSTRUMENTED_SCRIPT.read_text(encoding="utf-8")
@@ -275,13 +278,11 @@ class CIWorkflowTests(unittest.TestCase):
                 inventory.extend((path.relative_to(ROOT), method) for method in methods)
         self.assertTrue(inventory)
         self.assertEqual(len(inventory), len(set(inventory)))
-        self.assertEqual(407, len(inventory), "Source @Test method inventory")
-        # Execution count, not source count: PortraitTimerScrollRegressionTest
-        # contributes 3 methods x 6 params = 18 executions (+15 beyond source);
-        # R49 parameterized suites contribute 2 x 12 + 1 x 12 + 1 x 12 = 48
-        # executions (+44 beyond source).
-        execution_count = len(inventory) + 15 + 44
-        self.assertEqual(466, execution_count, "Update exact instrumentation inventory contract")
+        self.assertEqual(393, len(inventory), "Source @Test method inventory")
+        # Execution count, not source count: R49 parameterized suites contribute
+        # 2 x 12 + 1 x 12 + 1 x 12 = 48 executions (+44 beyond source).
+        execution_count = len(inventory) + 44
+        self.assertEqual(437, execution_count, "Update exact instrumentation inventory contract")
         self.assertEqual(int(default[1]), execution_count, "Update runner's explicit inventory guard")
 
     def test_instrumentation_count_guard_fails_closed(self) -> None:

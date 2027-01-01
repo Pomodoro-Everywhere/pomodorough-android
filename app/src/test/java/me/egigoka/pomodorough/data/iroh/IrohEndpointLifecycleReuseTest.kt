@@ -176,18 +176,15 @@ class IrohEndpointLifecycleReuseTest {
     }
 
     @Test
-    fun stopThenNewRoomRejectsStaleOwnerQuarantine() = runTest {
+    fun stopThenNewRoomRunsOnlyTheNewRoom() = runTest {
         val fixture = LifecycleFixture(StandardTestDispatcher(testScheduler))
         try {
             fixture.start()
             runCurrent()
-            val stale = checkNotNull(fixture.lifecycle.session())
             fixture.lifecycle.stop()
             assertNull(fixture.lifecycle.session())
             assertTrue(fixture.runs.single().isCancelled)
             fixture.start(roomId = "next-room")
-            runCurrent()
-            fixture.lifecycle.quarantine("room", stale.owner)
             runCurrent()
             assertEquals("next-room", fixture.lifecycle.session()?.context?.roomId)
             assertEquals(2, fixture.bindCount)

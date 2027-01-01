@@ -89,7 +89,7 @@ class R55AV30CatalogLayoutDirectionTest {
     private fun assertHistoryDurationReadsLeftToRight() {
         compose.setContent {
             PomodoroughTheme(darkTheme = false) {
-                HistoryRow(completedFocus(), taskTitle = null, showPending = false)
+                androidx.compose.material3.Text(formatTaskDuration(25 * 60_000L))
             }
         }
         assertReadsLeftToRight("25 min")

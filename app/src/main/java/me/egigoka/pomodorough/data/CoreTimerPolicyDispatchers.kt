@@ -7,6 +7,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
 
 internal data class CoreHlc(val wallMs: Long, val counter: Long)
 
@@ -260,7 +264,11 @@ internal data class CoreSkipDestinationInput(
     val history: List<HistoryItem>,
     val reference: Instant,
     val zoneId: ZoneId,
+    val canonicalTimer: CanonicalTimer? = null,
 )
+
+/** Where a skip lands, and the ended timer it clears for every device, if any. */
+internal data class CoreSkipDecision(val phase: String, val clearTimerId: String?)
 
 @Serializable
 private data class CoreSkipSelectionWire(
@@ -280,10 +288,14 @@ private data class CoreSkipWireInput(
     val history: List<HistoryItem>,
     val referenceTime: String,
     val calendarIntervals: List<CoreCalendarIntervalWire>,
+    val canonicalTimer: CanonicalTimer? = null,
 )
 
 @Serializable
-private data class CoreSkipOutput(val selection: CoreSkipSelectionWire)
+private data class CoreSkipOutput(
+    val selection: CoreSkipSelectionWire,
+    val clearTimerId: String? = null,
+)
 
 // Asks Shared Core which phase a manual skip from the selected phase
 // lands on. The idle hero offers that phase as "Skip to ..."; the core
@@ -297,7 +309,9 @@ internal class CoreSkipDestinationDispatcher(
     // consumers read, so this reader tolerates those fields.
     private val outputJson = Json { ignoreUnknownKeys = true }
 
-    fun destination(input: CoreSkipDestinationInput): String {
+    fun destination(input: CoreSkipDestinationInput): String = skip(input).phase
+
+    fun skip(input: CoreSkipDestinationInput): CoreSkipDecision {
         val (dayStart, dayEnd) = dayBounds(input.reference, input.zoneId)
         val wire = CoreSkipWireInput(
             selection = CoreSkipSelectionWire(
@@ -309,10 +323,36 @@ internal class CoreSkipDestinationDispatcher(
             history = input.history,
             referenceTime = input.reference.toString(),
             calendarIntervals = listOf(CoreCalendarIntervalWire(dayStart, dayEnd)),
+            canonicalTimer = input.canonicalTimer,
         )
-        val phase = decode(wireJson.encodeToString(wire)).selection.phase
-        if (phase !in TimerPhase.all) {
+        val output = decode(wireJson.encodeToString(wire))
+        if (output.selection.phase !in TimerPhase.all) {
             throw CoreProjectionException.InvalidOutput("Shared Core returned invalid skip destination")
+        }
+        if (output.clearTimerId != null && output.clearTimerId != input.canonicalTimer?.id) {
+            throw CoreProjectionException.InvalidOutput("Shared Core skip clears another timer")
+        }
+        return CoreSkipDecision(output.selection.phase, output.clearTimerId)
+    }
+
+    // Shared Core requires both timers. An explicit null says that the workspace shows no timer.
+    fun phaseAfterPeerClear(
+        settings: TimerSettings,
+        beforeTimer: CanonicalTimer,
+        afterTimer: CanonicalTimer?,
+        history: List<HistoryItem>,
+    ): String {
+        val selection = CoreSkipSelectionWire(settings.selectedPhase, "0", settings.phaseChosenByUser)
+        val wire = buildJsonObject {
+            put("kind", "peerClear")
+            put("selection", wireJson.encodeToJsonElement(selection))
+            put("beforeTimer", wireJson.encodeToJsonElement(beforeTimer))
+            put("afterTimer", afterTimer?.let { wireJson.encodeToJsonElement(it) } ?: JsonNull)
+            put("history", wireJson.encodeToJsonElement(history.map(HistoryItem::forCoreHistory)))
+        }
+        val phase = decode(wire.toString()).selection.phase
+        if (phase !in TimerPhase.all) {
+            throw CoreProjectionException.InvalidOutput("Shared Core returned invalid cleared phase")
         }
         return phase
     }

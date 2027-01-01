@@ -26,7 +26,6 @@ class AccountDeletionScrubTest {
         assertEquals(ReplicationMode.OFFLINE.name, harness.settings.mode)
         assertNull(harness.settings.activeRoomId)
         assertEquals(ReplicationMode.OFFLINE, harness.state.value.mode)
-        assertEquals(0, harness.state.value.operationCount)
     }
 
     @Test
@@ -57,7 +56,7 @@ class AccountDeletionScrubTest {
             harness.orchestration.createRoom("Team room")
             val generated = harness.state.value.invite
             assertNotNull("real harness generates invite", generated)
-            assertTrue(generated!!.startsWith("pomodorough1."))
+            assertTrue(generated!!.startsWith("pomodorough3."))
             harness.orchestration.quarantineAccount()
             harness.orchestration.scrubDeletedAccount()
             harness.await {
@@ -128,10 +127,10 @@ class AccountDeletionScrubTest {
             harness.orchestration.onForeground()
             harness.roomSecret = ByteArray(32) { (it + 41).toByte() }
             harness.orchestration.createRoom("Again")
-            harness.await { harness.state.value.invite?.startsWith("pomodorough1.") == true }
+            harness.await { harness.state.value.invite?.startsWith("pomodorough3.") == true }
             val fresh = harness.state.value.invite
             assertNotNull("recreation publishes invite", fresh)
-            assertTrue(fresh!!.startsWith("pomodorough1."))
+            assertTrue(fresh!!.startsWith("pomodorough3."))
             harness.await { harness.state.value.invite != null }
             assertNotNull(harness.state.value.invite)
         } finally {

@@ -85,26 +85,4 @@ class TimerPreferencesTest {
         assertEquals(0, sound.last().toInt())
         assertTrue(sound.any { it != 0.toShort() })
     }
-
-    @Test
-    fun selectingNextCompletingAndMovingAreSeparateActions() {
-        val events = mutableListOf<String>()
-        compose.setContent {
-            MaterialTheme {
-                TaskSummaryRow(
-                    TaskDailySummary(FocusTask("a", "Edit"), 0, 0), true,
-                    TaskRowActions(
-                        onDelete = {}, onComplete = { events += "complete" },
-                        onNext = { events += "queue" }, onSelectFocus = { events += "move" }, canReassign = true,
-                    ),
-                )
-            }
-        }
-        compose.onNodeWithText("Switch current session").assertDoesNotExist()
-        compose.onNodeWithText("Use next").performClick()
-        compose.onNodeWithContentDescription("Complete Edit").performClick()
-        compose.onNodeWithContentDescription("More actions for Edit").performClick()
-        compose.onNodeWithText("Switch current session").performClick()
-        assertEquals(listOf("queue", "complete", "move"), events)
-    }
 }

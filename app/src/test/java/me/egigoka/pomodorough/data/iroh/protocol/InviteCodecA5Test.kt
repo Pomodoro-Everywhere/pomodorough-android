@@ -13,7 +13,7 @@ class InviteCodecA5Test {
         val payloadBytes = payload.encodeToByteArray()
         val encoded = Base64Url.encode(payloadBytes)
 
-        assertEquals(99_852, payloadBytes.size)
+        assertEquals(99_905, payloadBytes.size)
         assertTrue(payloadBytes.size < IrohRoomInvite.MaxPayloadBytes)
         assertTrue(encoded.length < IrohRoomInvite.MaxEncodedPayloadCharacters)
         assertFalse(encoded.contains('='))
@@ -54,14 +54,14 @@ class InviteCodecA5Test {
 
     @Test
     fun versionRequiresCanonicalIntegerToken() {
-        val noncanonicalVersions = listOf("1e0", "1E+000", "1.0", "1.00", "01", "+1")
+        val noncanonicalVersions = listOf("3e0", "3E+000", "3.0", "3.00", "03", "+3")
 
         noncanonicalVersions.forEach { version ->
             assertVersionRejected(payloadWithVersion(version))
             assertVersionRejected(payloadWithVersion("\n  $version  \t", escapedKey = true))
         }
 
-        val spacedCanonical = payloadWithVersion("\n  1  \t", escapedKey = true)
+        val spacedCanonical = payloadWithVersion("\n  3  \t", escapedKey = true)
         assertEquals("ticket", IrohRoomInvite.decode(encodePayload(spacedCanonical)).endpointTicket)
     }
 
@@ -95,10 +95,9 @@ class InviteCodecA5Test {
         val malformedPayloads = listOf(
             "{",
             "[]",
-            """{"v":1,"roomId":"$RoomId","roomSecret":"$EncodedRoomSecret"}""",
-            validPayload("ticket").dropLast(1) + ",\"extra\":true}",
+            """{"v":3,"roomId":"$RoomId","keyEpoch":1,"roomSecret":"$EncodedRoomSecret"}""",
             validPayload("ticket").dropLast(1) + ",\"roomName\":null}",
-            """{"v":1,"roomId":"$RoomId","endpointTicket":1,"roomSecret":"$EncodedRoomSecret"}""",
+            """{"v":3,"roomId":"$RoomId","keyEpoch":1,"endpointTicket":1,"roomSecret":"$EncodedRoomSecret"}""",
         )
 
         malformedPayloads.forEach { payload ->
@@ -106,6 +105,34 @@ class InviteCodecA5Test {
                 IrohRoomInvite.decode(encodePayload(payload))
             }
         }
+    }
+
+    @Test
+    fun onlyTheFirstKeyEpochIsAccepted() {
+        assertEquals("ticket", IrohRoomInvite.decode(encodePayload(payloadWithKeyEpoch("1"))).endpointTicket)
+        listOf("0", "-1", "1.0", "1e0", "\"1\"", "null", "true", "9007199254740992").forEach { epoch ->
+            assertThrows(epoch, IllegalArgumentException::class.java) {
+                IrohRoomInvite.decode(encodePayload(payloadWithKeyEpoch(epoch)))
+            }
+        }
+        val later = assertThrows(IllegalArgumentException::class.java) {
+            IrohRoomInvite.decode(encodePayload(payloadWithKeyEpoch("2")))
+        }
+        assertEquals("Unsupported room key epoch", later.message)
+        val missing = assertThrows(IllegalArgumentException::class.java) {
+            IrohRoomInvite.decode(encodePayload(validPayload("ticket").replace(""","keyEpoch":1""", "")))
+        }
+        assertEquals("Invite payload has missing fields", missing.message)
+    }
+
+    @Test
+    fun aFieldFromANewerAppIsIgnored() {
+        val payload = validPayload("ticket").dropLast(1) + ""","later":{"nested":[1]}}"""
+
+        assertEquals(
+            IrohRoomInvite(RoomId, null, "ticket", RoomSecret.copyOf()),
+            IrohRoomInvite.decode(encodePayload(payload)),
+        )
     }
 
     private fun assertSizeRejected(invite: String) {
@@ -138,19 +165,22 @@ private fun encodePayload(payload: String): String =
     IrohProtocolV1.InvitePrefix + Base64Url.encode(payload.encodeToByteArray())
 
 private fun validPayload(endpointTicket: String): String =
-    """{"v":1,"roomId":"$RoomId","endpointTicket":"$endpointTicket","roomSecret":"$EncodedRoomSecret"}"""
+    """{"v":3,"roomId":"$RoomId","keyEpoch":1,"endpointTicket":"$endpointTicket","roomSecret":"$EncodedRoomSecret"}"""
 
 private fun payloadWithVersion(version: String, escapedKey: Boolean = false): String {
     val versionKey = if (escapedKey) "\\u0076" else "v"
-    return """{"$versionKey":$version,"roomId":"$RoomId","endpointTicket":"ticket","roomSecret":"$EncodedRoomSecret"}"""
+    return """{"$versionKey":$version,"roomId":"$RoomId","keyEpoch":1,"endpointTicket":"ticket","roomSecret":"$EncodedRoomSecret"}"""
 }
+
+private fun payloadWithKeyEpoch(epoch: String): String =
+    validPayload("ticket").replace(""""keyEpoch":1""", """"keyEpoch":$epoch""")
 
 private fun maximallyEscapedPayload(): String {
     val escapedRoomId = escapeAscii(RoomId)
     val escapedSecret = escapeAscii(EncodedRoomSecret)
     val escapedTicket = escapeAscii("a".repeat(IrohProtocolV1.MaxEndpointTicketBytes))
     val escapedRoomName = "\\uD83D\\uDE80".repeat(64)
-    return """{"${escapeAscii("v")}":1,"${escapeAscii("roomId")}":"$escapedRoomId","${escapeAscii("roomName")}":"$escapedRoomName","${escapeAscii("endpointTicket")}":"$escapedTicket","${escapeAscii("roomSecret")}":"$escapedSecret"}"""
+    return """{"${escapeAscii("v")}":3,"${escapeAscii("keyEpoch")}":1,"${escapeAscii("roomId")}":"$escapedRoomId","${escapeAscii("roomName")}":"$escapedRoomName","${escapeAscii("endpointTicket")}":"$escapedTicket","${escapeAscii("roomSecret")}":"$escapedSecret"}"""
 }
 
 private fun escapeAscii(value: String): String = buildString(value.length * 6) {

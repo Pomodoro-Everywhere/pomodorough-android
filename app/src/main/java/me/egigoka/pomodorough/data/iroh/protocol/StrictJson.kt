@@ -5,13 +5,6 @@ import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.text.Normalizer
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.longOrNull
 
 internal object IrohJson {
     val strict = Json {
@@ -19,33 +12,6 @@ internal object IrohJson {
         explicitNulls = false
         encodeDefaults = true
     }
-}
-
-internal fun requireExactKeys(
-    value: JsonObject,
-    required: Set<String>,
-    optional: Set<String> = emptySet(),
-) {
-    require(value.keys.containsAll(required) && value.keys.all { it in required || it in optional }) {
-        "JSON object has missing or unknown fields"
-    }
-}
-
-internal fun requireOmittedNulls(value: JsonObject, optional: Set<String>) {
-    require(optional.none { value[it] is JsonNull }) { "Optional JSON fields must be omitted instead of null" }
-}
-
-internal fun JsonElement.jsonString(): String? {
-    val primitive = this as? JsonPrimitive ?: return null
-    return primitive.contentOrNull?.takeIf { primitive.isString }
-}
-
-internal fun JsonElement.jsonLong(): Long? {
-    return (this as? JsonPrimitive)?.longOrNull
-}
-
-internal fun JsonElement.jsonInt(): Int? {
-    return (this as? JsonPrimitive)?.intOrNull
 }
 
 internal fun strictJson(
@@ -242,6 +208,3 @@ private class StrictJsonScanner(
 
     private fun invalid(): Nothing = throw IllegalArgumentException("Body is not strict JSON")
 }
-
-internal fun JsonObject.withRequiredNull(key: String, value: Any?): JsonObject =
-    if (value != null || key in this) this else JsonObject(this + (key to JsonNull))

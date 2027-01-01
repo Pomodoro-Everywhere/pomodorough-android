@@ -568,8 +568,7 @@ internal class CentralizedSyncCoordinator(
         val projection = provisional
         val settings = snapshot.settings.withDurations(projection.durationsMs).copy(
             autoStartBreaks = projection.autoStartBreaks,
-            selectedPhase = phase,
-        )
+        ).followingPhase(phase)
         return reconciled.copy(queues = queues) to
             CentralizedProjectedState(queues, settings, projection)
     }
@@ -600,8 +599,7 @@ internal class CentralizedSyncCoordinator(
         )
         val settings = snapshot.settings.withDurations(projection.durationsMs).copy(
             autoStartBreaks = projection.autoStartBreaks,
-            selectedPhase = phase,
-        )
+        ).followingPhase(phase)
         return CentralizedProjectedState(reconciled.queues, settings, projection)
     }
 
@@ -633,8 +631,7 @@ internal class CentralizedSyncCoordinator(
         )
         val settings = snapshot.settings.withDurations(projection.durationsMs).copy(
             autoStartBreaks = projection.autoStartBreaks,
-            selectedPhase = phase,
-        )
+        ).followingPhase(phase)
         return CentralizedProjectedState(reconciled.queues, settings, projection)
     }
 
@@ -792,6 +789,9 @@ internal class CentralizedSyncCoordinator(
     ): String {
         val newest = newestRemoteCompletion(snapshot, canonicalResponse, sentCommands)
             ?: return currentPhase
+        // Another phase than the one that ended stays when the person picked it here.
+        val chosen = snapshot.settings.phaseChosenByUser && currentPhase == snapshot.settings.selectedPhase
+        if (chosen && currentPhase != newest.phase) return currentPhase
         return remotePhaseAfterCompletion(snapshot, canonicalResponse, newest)
     }
 

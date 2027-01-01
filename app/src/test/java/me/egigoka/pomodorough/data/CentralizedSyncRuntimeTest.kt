@@ -334,6 +334,7 @@ private class FakeCentralizedSyncRuntimeHost(
 
     override fun revisionStreamAdmission() = RevisionStreamAdmission(
         accountGeneration = accountGeneration(),
+        accountId = "account",
         eligible = snapshot.signedIn && snapshot.centralized &&
             !snapshot.resolutionPending && !snapshot.accountSwitchPending,
     )

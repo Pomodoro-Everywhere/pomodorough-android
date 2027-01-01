@@ -9,6 +9,7 @@ enum class IrohRouteFailure {
     ROUTE_CHANGE,
     ROOM_CREATE,
     ROOM_JOIN,
+    OUTDATED_INVITE,
     ROOM_LEAVE,
     INVITE_REFRESH,
     SAVED_OPERATIONS_RECOVERY,

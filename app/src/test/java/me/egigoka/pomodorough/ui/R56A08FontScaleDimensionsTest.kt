@@ -107,18 +107,6 @@ class R56A08FontScaleDimensionsTest {
         assertTrue("minimum width retained", focusBounds.width >= 48f)
     }
 
-    @Test
-    fun historyPhaseStampAndThreeDigitDurationFitAtScale15() =
-        assertHistoryStampFits(phase = TimerPhase.ShortBreak, stamp = "SB", minutes = 120, fontScale = 1.5f)
-
-    @Test
-    fun historyPhaseStampAndThreeDigitDurationGrowAtScale20() =
-        assertHistoryStampFits(phase = TimerPhase.LongBreak, stamp = "LB", minutes = 180, fontScale = 2f)
-
-    @Test
-    fun historyPhaseStampFitsAtDefaultScale() =
-        assertHistoryStampFits(phase = TimerPhase.ShortBreak, stamp = "SB", minutes = 180, fontScale = 1f)
-
     private fun assertNetworkButtonFits(
         scale: Float,
         widthDp: Int,
@@ -194,29 +182,6 @@ class R56A08FontScaleDimensionsTest {
         val layout = textLayoutOf(labelNode.config[SemanticsActions.GetTextLayoutResult].action)
         assertSingleLineNoClip(symbol, layout)
         assertInside(symbol, labelNode.boundsInRoot, unmergedButton.boundsInRoot)
-    }
-
-    private fun assertHistoryStampFits(phase: String, stamp: String, minutes: Int, fontScale: Float) {
-        val durationMs = minutes * 60_000L
-        val item = historyItem(phase, durationMs)
-        setScaledContent(widthDp = 360, fontScale = fontScale) {
-            HistoryRow(item, taskTitle = "Deep work sprint", showPending = false)
-        }
-        val stampLayout = textLayout(stamp)
-        assertSingleLineNoClip(stamp, stampLayout)
-        val durationLabel = "$minutes min"
-        assertTextFits(durationLabel, textLayout(durationLabel))
-
-        val stampBounds = boundsOf(stamp)
-        val detailsBounds = boundsOf(phaseTitle(phase))
-        val nonOverlapping = stampBounds.right <= detailsBounds.left + 0.5f || stampBounds.bottom <= detailsBounds.top + 0.5f
-        assertTrue("stamp $stamp overlaps details ($stampBounds vs $detailsBounds)", nonOverlapping)
-        if (fontScale >= 2f) {
-            assertTrue(
-                "stamp surface should grow past old 48px box at 2x (text=${stampLayout.size})",
-                stampLayout.size.width + 20f > 48f && stampLayout.size.height + 16f > 48f,
-            )
-        }
     }
 
     private fun findTextDescendant(node: SemanticsNode): SemanticsNode {

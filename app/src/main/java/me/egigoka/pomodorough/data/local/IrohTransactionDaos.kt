@@ -2,8 +2,6 @@ package me.egigoka.pomodorough.data.local
 
 import androidx.room.Dao
 import androidx.room.Transaction
-import me.egigoka.pomodorough.data.iroh.IrohDomain
-import me.egigoka.pomodorough.data.iroh.IrohProtocolV1
 
 interface WorkspaceSnapshotDao : TimerWorkspaceDao, BootstrapDao {
     @Transaction
@@ -65,11 +63,17 @@ interface IrohRoomTransactionsDao : IrohRoomMetadataDao, IrohPeersDao {
 
     @Transaction
     suspend fun upsertIrohPeerBounded(peer: IrohPeerEntity, maximum: Int) {
-        val exists = irohPeersCapped(peer.roomId, maximum + 1).any { it.endpointId == peer.endpointId }
-        check(exists || irohPeerCount(peer.roomId) < maximum) {
+        val existing = irohPeersCapped(peer.roomId, maximum + 1).firstOrNull { it.endpointId == peer.endpointId }
+        if (existing != null && peer.lastSeenAtMs == null && existing.lastSeenAtMs != null) return
+        check(existing != null || irohPeerCount(peer.roomId) < maximum) {
             "Iroh room address book contains $maximum peers"
         }
-        upsertIrohPeer(peer)
+        val preserved = if (existing != null && peer.displayName == null) {
+            peer.copy(displayName = existing.displayName)
+        } else {
+            peer
+        }
+        upsertIrohPeer(preserved)
     }
 }
 
@@ -77,9 +81,7 @@ interface IrohRoomTransactionsDao : IrohRoomMetadataDao, IrohPeersDao {
 interface IrohWorkspaceTransactionsDao :
     WorkspaceSnapshotDao,
     ReplicationSettingsDao,
-    IrohRoomMetadataDao,
-    IrohRecordsDao,
-    IrohRoomCheckpointsDao {
+    IrohRoomMetadataDao {
     @Transaction
     suspend fun resetIrohIdentity(
         roomIds: List<String>,
@@ -107,62 +109,12 @@ interface IrohWorkspaceTransactionsDao :
     @Transaction
     suspend fun createIrohRoom(
         room: IrohRoomEntity,
-        genesis: IrohOperationEntity,
         settings: ReplicationSettingsEntity,
         snapshot: LocalWorkspaceSnapshot,
     ) {
         insertIrohRoom(room)
-        check(insertIrohOperations(listOf(genesis)).single() != -1L)
         upsertReplicationSettings(settings)
         replaceWorkspace(snapshot)
-    }
-
-    @Transaction
-    suspend fun insertIrohRecordsAtomically(
-        room: IrohRoomEntity,
-        operations: List<IrohOperationEntity>,
-    ): List<Long> {
-        invalidateRoomCheckpointIfAtOrBeforeFrontier(room.roomId, operations)
-        val inserted = insertIrohOperations(operations)
-        updateIrohRoom(room)
-        return inserted
-    }
-
-    @Transaction
-    suspend fun insertIrohRecordsAtomically(
-        operations: List<IrohOperationEntity>,
-    ) {
-        operations.groupBy(IrohOperationEntity::roomId).forEach { (roomId, roomOps) ->
-            invalidateRoomCheckpointIfAtOrBeforeFrontier(roomId, roomOps)
-        }
-        insertNewIrohOperations(operations)
-    }
-
-    @Transaction
-    suspend fun insertIrohRecordsAndActivate(
-        room: IrohRoomEntity,
-        operations: List<IrohOperationEntity>,
-        snapshot: LocalWorkspaceSnapshot,
-    ): List<Long> {
-        invalidateRoomCheckpointIfAtOrBeforeFrontier(room.roomId, operations)
-        val inserted = insertIrohOperations(operations)
-        updateIrohRoom(room)
-        replaceWorkspace(snapshot)
-        return inserted
-    }
-
-    @Transaction
-    suspend fun insertRemoteIrohRecordsAndActivate(
-        room: IrohRoomEntity,
-        operations: List<IrohOperationEntity>,
-        snapshot: LocalWorkspaceSnapshot,
-    ): List<Long> {
-        check(
-            pendingCommandCount() == 0 && pendingTaskOperationCount() == 0 &&
-                pendingDurationOperationCount() == 0 && pendingAutoStartOperationCount() == 0 &&
-                pendingSelectedTaskOperationCount() == 0,
-        ) { "Local Iroh operations must be captured before applying remote records" }
-        return insertIrohRecordsAndActivate(room, operations, snapshot)
     }
 
     @Transaction
@@ -184,37 +136,13 @@ interface IrohWorkspaceTransactionsDao :
     ) {
         activateIrohWorkspace(room, settings, snapshot)
     }
-
-    @Transaction
-    suspend fun captureIrohOperations(
-        room: IrohRoomEntity,
-        operations: List<IrohOperationEntity>,
-        snapshot: LocalWorkspaceSnapshot,
-    ) {
-        invalidateRoomCheckpointIfAtOrBeforeFrontier(room.roomId, operations)
-        insertNewIrohOperations(operations)
-        updateIrohRoom(room)
-        replaceWorkspace(snapshot)
-    }
-
-    suspend fun invalidateRoomCheckpointIfAtOrBeforeFrontier(
-        roomId: String,
-        operations: List<IrohOperationEntity>,
-    ) {
-        if (operations.isEmpty()) return
-        val checkpoint = irohRoomCheckpoint(roomId) ?: return
-        if (operations.any { it.isAtOrBeforeFrontier(checkpoint) }) {
-            deleteIrohRoomCheckpoint(roomId)
-        }
-    }
 }
 
 @Dao
 interface IrohPersistenceDao :
     IrohRoomTransactionsDao,
     IrohWorkspaceTransactionsDao,
-    IrohInventoryDao,
-    IrohConflictsDao {
+    IrohRecordsDao {
     @Transaction
     suspend fun scrubDeletedIrohWorkspace(settings: ReplicationSettingsEntity) {
         deleteAllIrohRoomCheckpoints()
@@ -224,15 +152,4 @@ interface IrohPersistenceDao :
         deleteAllIrohRooms()
         upsertReplicationSettings(settings)
     }
-}
-
-internal fun IrohOperationEntity.isAtOrBeforeFrontier(checkpoint: IrohRoomCheckpointEntity): Boolean {
-    if (domain == IrohDomain.genesis.name) return true
-    val wall = hlcWallMs.compareTo(checkpoint.frontierWallMs)
-    if (wall != 0) return wall < 0
-    val counter = hlcCounter.compareTo(checkpoint.frontierCounter)
-    if (counter != 0) return counter < 0
-    val device = IrohProtocolV1.utf8Compare(originDeviceId, checkpoint.frontierDeviceId)
-    if (device != 0) return device < 0
-    return IrohProtocolV1.utf8Compare(operationId, checkpoint.frontierOperationId) <= 0
 }

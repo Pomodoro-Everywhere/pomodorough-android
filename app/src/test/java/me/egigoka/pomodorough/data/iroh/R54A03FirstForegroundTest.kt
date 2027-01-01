@@ -138,14 +138,14 @@ class R54A03FirstForegroundTest {
         // the caller's action run, as HEAD did. Mutant MA03a skipped every later action here.
         withRetainedRoom(foregroundFirst = false) { harness, reports ->
             val failure = IllegalStateException("r54 a03 capture")
-            harness.captureLocalOperationsFailure = failure
+            harness.openRoomLogFailure = failure
             harness.orchestration.onForeground()
             // The capture runs under the action mutex, so Sync now serializes behind it.
-            harness.await { harness.captureCount > 0 }
+            harness.await { harness.roomLogOpenCount > 0 }
             harness.orchestration.syncNow()
             assertEquals("the foreground action and Sync now must each bind", 2, harness.startCount)
             assertEquals("Sync now must run", 1, harness.syncCount)
-            assertEquals(2, harness.captureCount)
+            assertEquals(2, harness.roomLogOpenCount)
             assertEquals(IrohConnectionStatus.LISTENING, harness.state.value.status)
             assertEquals(listOf<Throwable>(failure, failure), reports.toList())
         }
@@ -163,7 +163,6 @@ class R54A03FirstForegroundTest {
         val harness = IrohRoomOrchestrationHarness(ReplicationMode.IROH, "room-test0001")
         val room = harness.room
         val settings = harness.settings
-        val projection = harness.capturedProjection
         val secret = harness.roomSecret?.copyOf()
         try {
             if (foregroundFirst) enterForegroundWithoutAction(harness)
@@ -171,7 +170,6 @@ class R54A03FirstForegroundTest {
             assertEquals(emptyList<Throwable>(), uncaught.toList())
             assertEquals(room, harness.room)
             assertEquals(settings, harness.settings)
-            assertEquals(projection, harness.capturedProjection)
             assertArrayEquals(secret, harness.roomSecret)
             assertTrue("the route must not change", harness.modes.isEmpty())
             assertEquals(0, harness.clearCount + harness.scrubCount + harness.discardedRooms.size)
@@ -199,7 +197,6 @@ class R54A03FirstForegroundTest {
         assertNull(state.identityRecovery)
         assertEquals(ReplicationMode.IROH, state.mode)
         assertEquals("room-test0001", state.roomId)
-        assertEquals(2, state.operationCount)
         assertEquals(0, harness.stopCount)
     }
 }

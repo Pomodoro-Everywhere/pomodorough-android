@@ -14,8 +14,11 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import me.egigoka.pomodorough.data.api.ApiException
 import me.egigoka.pomodorough.data.auth.AuthenticationRequired
 import me.egigoka.pomodorough.core.SharedCoreException
@@ -32,6 +35,10 @@ internal data class CentralizedSyncRuntimeSnapshot(
     val localRevision: Long,
     // The retained queue still waits for its Core decision, so it cannot sync yet.
     val legacyAdoptionPending: Boolean = false,
+    val eventLogPresent: Boolean = false,
+    val eventLogActive: Boolean = false,
+    val eventLogEpoch: Long = 1L,
+    val eventLogLastSeq: Long = 0L,
 )
 
 internal enum class SyncPauseReason { WorkspaceTransition, Unavailable, NoPending }
@@ -47,6 +54,14 @@ internal sealed interface CentralizedSyncRuntimeEvent {
         val response: SyncResponse,
         val receivedPhysicalMs: Long,
         val receivedElapsedRealtimeMs: Long,
+    ) : CentralizedSyncRuntimeEvent
+
+    data class EventLogSyncResponseReady(
+        val attempt: EventLogSyncAttempt,
+        val response: SyncV2Response,
+        val receivedPhysicalMs: Long,
+        val receivedElapsedRealtimeMs: Long,
+        val historySegments: Map<String, JsonObject> = emptyMap(),
     ) : CentralizedSyncRuntimeEvent
 
     data class AuthenticationExpired(val identity: SyncAttemptIdentity) : CentralizedSyncRuntimeEvent
@@ -80,6 +95,10 @@ internal interface CentralizedSyncRuntimeHost {
 
     suspend fun prepareSyncAttempt(identity: SyncAttemptIdentity): SyncAttempt?
 
+    suspend fun prepareEventLogSyncAttempt(identity: SyncAttemptIdentity): EventLogSyncAttempt? = null
+
+    suspend fun adoptEventLog(identity: SyncAttemptIdentity): Boolean = false
+
     suspend fun accept(event: CentralizedSyncRuntimeEvent) {
         throw UnsupportedOperationException("Centralized sync runtime events require a host")
     }
@@ -104,10 +123,14 @@ internal class CentralizedSyncRuntime(
     openRevisionStream: suspend (EventSourceListener) -> EventSource,
     revisionReconnectDelayMs: Long = 5_000,
     private val newAttemptId: () -> String = { UUID.randomUUID().toString() },
+    private val executeSyncV2: (suspend (SyncV2Request) -> SyncV2Response)? = null,
+    private val openEventLogStream: (suspend (EventSourceListener) -> EventSource)? = null,
+    private val fetchHistorySegment: (suspend (String) -> JsonObject)? = null,
 ) {
     private val runtimeJob: Job = SupervisorJob()
     private val scope = CoroutineScope(runtimeJob + dispatcher)
     private val syncSignals = Channel<Unit>(Channel.CONFLATED)
+    private val syncPassMutex = Mutex()
     private val forceSync = java.util.concurrent.atomic.AtomicBoolean(false)
     private val hintLock = Any()
     private var syncInFlight = false
@@ -120,7 +143,13 @@ internal class CentralizedSyncRuntime(
         reconnectDelayMs = revisionReconnectDelayMs,
         initialOnline = initialOnline,
         admission = host::revisionStreamAdmission,
-        open = openRevisionStream,
+        open = { listener ->
+            if (host.snapshot().eventLogActive && openEventLogStream != null) {
+                openEventLogStream.invoke(listener)
+            } else {
+                openRevisionStream(listener)
+            }
+        },
         emit = ::acceptRevisionEvent,
         expireAuthentication = { accountGeneration ->
             host.accept(CentralizedSyncRuntimeEvent.RevisionAuthenticationExpired(accountGeneration))
@@ -140,6 +169,12 @@ internal class CentralizedSyncRuntime(
         if (!host.snapshot().centralized) return
         if (force) forceSync.set(true)
         syncSignals.trySend(Unit)
+    }
+
+    suspend fun runBackgroundSyncPass(): Boolean {
+        if (!host.snapshot().centralized) return true
+        forceSync.set(true)
+        return runSyncSignal(maxRetries = 1)
     }
 
     fun markForeground(value: Boolean) {
@@ -195,29 +230,37 @@ internal class CentralizedSyncRuntime(
         for (signal in syncSignals) runSyncSignal()
     }
 
-    private suspend fun runSyncSignal() {
+    private suspend fun runSyncSignal(maxRetries: Int = Int.MAX_VALUE): Boolean = syncPassMutex.withLock {
         initialized.await()
         var forced = forceSync.getAndSet(false)
         var retryDelay = initialRetryDelayMs
+        var retries = 0
         while (syncContextActive()) {
-            if (!syncMayRun(forced)) break
+            if (!syncMayRun(forced)) {
+                val state = host.snapshot()
+                return@withLock !(state.signedIn && state.centralized && !state.terminalSyncError && !online)
+            }
             val identity = SyncAttemptIdentity(host.accountGeneration(), newAttemptId())
             val result = runAttemptWithInFlightTracking(identity, retryDelay)
             when (result) {
                 SyncIterationResult.Success -> {
                     retryDelay = initialRetryDelayMs
+                    retries = 0
                     val state = host.snapshot()
                     forced = consumePendingHint(state.localRevision)
                     // A held legacy queue prepares no attempt, so only an outside trigger retries it.
-                    if (!forced && (state.pendingQueuesEmpty || state.legacyAdoptionPending)) break
+                    if (!forced && (state.pendingQueuesEmpty || state.legacyAdoptionPending)) return@withLock true
                 }
-                SyncIterationResult.Stop -> break
+                SyncIterationResult.Stop -> return@withLock true
                 is SyncIterationResult.Retry -> {
+                    retries += 1
+                    if (retries >= maxRetries) return@withLock false
                     retryDelay = result.delayMs
                     forced = true
                 }
             }
         }
+        true
     }
 
     private suspend fun runAttemptWithInFlightTracking(
@@ -306,8 +349,22 @@ internal class CentralizedSyncRuntime(
     }
 
     private suspend fun syncOnce(identity: SyncAttemptIdentity) {
+        if (host.snapshot().eventLogPresent) {
+            syncOnceV2(identity)
+            return
+        }
         val attempt = host.prepareSyncAttempt(identity) ?: return
-        val response = executeSync(attempt.request)
+        val response = try {
+            executeSync(attempt.request)
+        } catch (error: ApiException) {
+            if (error.statusCode == 409 && error.message == "sync v2 required" &&
+                executeSyncV2 != null && host.adoptEventLog(identity)
+            ) {
+                syncOnceV2(identity)
+                return
+            }
+            throw error
+        }
         host.accept(
             CentralizedSyncRuntimeEvent.SyncResponseReady(
                 attempt = attempt,
@@ -318,9 +375,47 @@ internal class CentralizedSyncRuntime(
         )
     }
 
+    private suspend fun syncOnceV2(identity: SyncAttemptIdentity) {
+        val exec = executeSyncV2 ?: throw SyncProtocolException("Sync v2 executor is unavailable")
+        while (syncContextActive()) {
+            val attempt = host.prepareEventLogSyncAttempt(identity) ?: return
+            val response = exec(attempt.request)
+            // The downloads below must not count as travel time of the server clock.
+            val received = CentralizedSyncRuntimeEvent.EventLogSyncResponseReady(
+                attempt = attempt,
+                response = response,
+                receivedPhysicalMs = currentTimeMillis(),
+                receivedElapsedRealtimeMs = elapsedRealtimeMillis(),
+            )
+            host.accept(received.copy(historySegments = missingHistorySegments(attempt, response)))
+            if (!response.hasMore) return
+        }
+    }
+
+    private suspend fun missingHistorySegments(
+        attempt: EventLogSyncAttempt,
+        response: SyncV2Response,
+    ): Map<String, JsonObject> = attempt.heldSegments.missingFor(response).associateWith { segmentId ->
+        val fetch = fetchHistorySegment
+            ?: throw SyncProtocolException("Sealed history download is unavailable")
+        try {
+            fetch(segmentId)
+        } catch (error: ApiException) {
+            // An account reset removed the month after this page. The next page no longer names it.
+            if (error.statusCode == 404) throw IOException("Sealed history was removed", error)
+            throw error
+        }
+    }
+
     private fun acceptRevisionEvent(event: RevisionStreamEvent) {
         when (event) {
             is RevisionStreamEvent.RevisionObserved -> handleRevisionObserved(event.revision)
+            is RevisionStreamEvent.EventLogHeadObserved -> {
+                val state = host.snapshot()
+                if (event.logEpoch != state.eventLogEpoch || event.headSeq > state.eventLogLastSeq) {
+                    requestSync(force = true)
+                }
+            }
             RevisionStreamEvent.Unauthorized -> requestSync(force = true)
             is RevisionStreamEvent.AuthenticationExpired -> scope.launch {
                 host.accept(

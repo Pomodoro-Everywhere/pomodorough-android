@@ -88,4 +88,15 @@ class TimerDialFitTest {
             zeroRing >= 24.sp && zeroRing == orbitTimeFontSize((-28).dp, 1f),
         )
     }
+
+    @Test
+    fun dialTaskChordStaysInsideInnerTickCircleAndFontScalesWithDiameter() {
+        val chord = dialTaskBandChordFraction()
+        assertTrue("task chord fraction $chord must stay positive and inside lower half", chord in 0.30f..0.55f)
+        val small = dialTaskFontSize(200.dp, 1f)
+        val medium = dialTaskFontSize(250.dp, 1f)
+        val large = dialTaskFontSize(318.dp, 1f)
+        assertTrue("task font scales with diameter: $small < $medium < $large", small < medium && medium < large)
+        assertTrue("task font compensates large fontScale", dialTaskFontSize(250.dp, 2f) < medium)
+    }
 }

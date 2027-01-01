@@ -38,6 +38,12 @@ internal data class RepositoryPublication(
     val taskWorkspace: String = "",
     val lastSyncAtMs: Long? = null,
     val completionSyncError: Boolean = false,
+    val oldestPendingAtMs: Long? = null,
+    val nextBreakDurationMs: Long? = null,
+    val todayPlan: List<TodayPlannedTask> = emptyList(),
+    val laterPlan: List<LaterPlannedTask> = emptyList(),
+    val planSyncError: Boolean = false,
+    val skipTimerId: String? = null,
 )
 
 internal class AccountPublicationLinearizer {
@@ -108,6 +114,12 @@ internal class RepositoryStatePublisher {
             taskWorkspace = value.taskWorkspace,
             lastSyncAtMs = value.lastSyncAtMs,
             completionSyncError = value.completionSyncError,
+            oldestPendingAtMs = value.oldestPendingAtMs,
+            nextBreakDurationMs = value.nextBreakDurationMs,
+            todayPlan = value.todayPlan,
+            laterPlan = value.laterPlan,
+            planSyncError = value.planSyncError,
+            skipTimerId = value.skipTimerId,
         )
     }
 

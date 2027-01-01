@@ -1,9 +1,11 @@
 package me.egigoka.pomodorough.core
 
+import android.content.pm.ApplicationInfo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -12,6 +14,8 @@ class SharedCoreAssetCacheTest {
     @Test
     fun assetLoadsReuseProcessWideThreadSafeAdapter() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        // The parsed Core does not fit safely in the normal app heap.
+        assertTrue(context.applicationInfo.flags and ApplicationInfo.FLAG_LARGE_HEAP != 0)
         val first = SharedCore.fromAssets(context.assets)
         val second = SharedCore.fromAssets(context.assets)
 

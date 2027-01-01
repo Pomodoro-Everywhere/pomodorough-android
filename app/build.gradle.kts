@@ -102,8 +102,8 @@ android {
         applicationId = "me.egigoka.pomodorough"
         minSdk = 26
         targetSdk = 36
-        versionCode = 80
-        versionName = "0.63.0"
+        versionCode = 82
+        versionName = "0.65.0"
 
         testInstrumentationRunner = if (requestedTestBuildType == "release") {
             "me.egigoka.pomodorough.releaseiroh.ReleaseIrohSmokeInstrumentation"
@@ -205,11 +205,9 @@ android {
                 "me/egigoka/pomodorough/data/R55A03CanonicalHeadNullBootstrapTest",
                 "me/egigoka/pomodorough/data/LegacyDependencySyncGuardTest",
                 "me/egigoka/pomodorough/data/LegacyDependencyReloadAdoptionTest",
-                "me/egigoka/pomodorough/ui/ExpandedTimerPaneAccountTest",
                 "me/egigoka/pomodorough/widget/WidgetRenderTest",
                 "me/egigoka/pomodorough/data/R55AV18FoldControlTest",
                 "me/egigoka/pomodorough/data/R54A09UninitializedLocalTest",
-                "me/egigoka/pomodorough/ui/AdaptiveNavigationScreenTest",
                 "me/egigoka/pomodorough/data/R55AV20AV23CancelledCommitTest",
                 "me/egigoka/pomodorough/ui/R55AV09FoldControlsGapTest",
                 "me/egigoka/pomodorough/ui/DurationStepperBoundsTest",
@@ -314,6 +312,8 @@ dependencies {
     // Home-screen widget (Glance) renders the timer phase, task, and status.
     implementation("androidx.glance:glance-appwidget:1.1.1")
     implementation("androidx.glance:glance-material3:1.1.1")
+    // Periodic and expedited background catch-up sync when the app is suspended.
+    implementation("androidx.work:work-runtime-ktx:2.7.1")
 
     implementation("androidx.credentials:credentials:1.3.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")

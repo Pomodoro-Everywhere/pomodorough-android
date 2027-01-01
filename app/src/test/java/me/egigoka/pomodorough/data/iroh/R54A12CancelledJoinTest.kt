@@ -60,7 +60,7 @@ class R54A12CancelledJoinTest {
             harness.orchestration.onForeground()
             harness.await { harness.startCount == 1 }
             val cancellation = CancellationException("r54 a12 cancelled flush")
-            harness.captureLocalOperationsFailure = cancellation
+            harness.openRoomLogFailure = cancellation
             val stopsBefore = harness.stopCount
             val join = runCatching { harness.orchestration.joinRoom(harness.invite()) }
             assertSame(cancellation, join.exceptionOrNull())

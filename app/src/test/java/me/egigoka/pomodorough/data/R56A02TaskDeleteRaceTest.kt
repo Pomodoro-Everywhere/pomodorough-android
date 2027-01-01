@@ -18,8 +18,6 @@ import me.egigoka.pomodorough.data.CommitCancellation.AfterCommitReturned
 import me.egigoka.pomodorough.data.CommitCancellation.BetweenCommitAndInstall
 import me.egigoka.pomodorough.data.PendingDeletionWorkspace.CredentialProvider
 import me.egigoka.pomodorough.data.PendingTaskDeletionMarker.Companion.SignedOutWorkspaceOwner
-import me.egigoka.pomodorough.data.iroh.IrohConflictEvidence
-import me.egigoka.pomodorough.data.iroh.IrohDomain
 import me.egigoka.pomodorough.data.iroh.ReplicationMode
 import me.egigoka.pomodorough.ui.MainDispatcherRule
 import org.junit.After
@@ -148,15 +146,15 @@ class R56A02TaskDeleteRaceTest {
     }
 
     @Test
-    fun requestTaskDeletionDuringRoomConflictRefusesPriorWindowWithoutOpeningNewMarker() = runBlocking {
+    fun requestTaskDeletionDuringARouteChangeRefusesPriorWindowWithoutOpeningNewMarker() = runBlocking {
         val workspace = workspace()
         val route = workspace.workspaceSwap(ReplicationMode.IROH)
         val repository = workspace.startProcess(route)
         val taskA = repository.seedTask("Write report")
         val taskB = repository.seedTask("Read mail")
         repository.requestTaskDeletion(taskA.id)
-        route.reportConflict(RoomConflict)
-        awaitDeletionCondition("conflict published") { repository.state.value.network.conflict != null }
+        route.beginRouteChange()
+        awaitDeletionCondition("route change published") { repository.state.value.network.transitioning }
 
         repository.requestTaskDeletion(taskB.id)
 
@@ -389,6 +387,5 @@ class R56A02TaskDeleteRaceTest {
     private companion object {
         val AccountA = User("account-a", "a@example.test", "A", "")
         val AccountB = User("account-b", "b@example.test", "B", "")
-        val RoomConflict = IrohConflictEvidence(IrohDomain.task, "operation-1", "local", "received", 1L)
     }
 }

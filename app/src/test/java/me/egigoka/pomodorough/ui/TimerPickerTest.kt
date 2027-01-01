@@ -47,34 +47,6 @@ class TimerPickerTest {
     }
 
     @Test
-    fun miniTimerShowsActiveTaskAndFollowsStatusAndBreaks() {
-        val timer = CanonicalTimer("id", TimerPhase.Focus, TimerStatus.Running, 600000, 0, Instant.now().toString(), "a")
-        val state = mutableStateOf(AppState(
-            ready = true, timer = timer, selectedTaskId = "b",
-            tasks = listOf(FocusTask("b", "Next")), knownTasks = listOf(FocusTask("a", "Current")),
-        ))
-        var opened = false
-        compose.setContent {
-            MaterialTheme {
-                MiniTimer(state.value, true, { state.value = state.value.copy(timer = timer.copy(status = TimerStatus.Paused)) }) {
-                    opened = true
-                }
-            }
-        }
-        compose.onNodeWithText("Current").assertExists()
-        compose.onNodeWithText("Next").assertDoesNotExist()
-        compose.onNodeWithText("Pause").performClick()
-        compose.onNodeWithText("Resume").assertExists()
-        compose.onNodeWithTag("miniTimer.clock").performClick()
-        assertEquals(true, opened)
-        compose.runOnIdle { state.value = state.value.copy(timer = timer.copy(phase = TimerPhase.ShortBreak)) }
-        compose.onNodeWithText("Current").assertDoesNotExist()
-        compose.onNodeWithText("Short break").assertExists()
-        compose.runOnIdle { state.value = state.value.copy(timer = null) }
-        compose.onNodeWithTag("miniTimer.clock").assertDoesNotExist()
-    }
-
-    @Test
     fun createKeepsRejectedDraftAndClosesOnKeyboardRetry() {
         val attempts = mutableListOf<String>()
         compose.setContent {

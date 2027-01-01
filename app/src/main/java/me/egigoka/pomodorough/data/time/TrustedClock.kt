@@ -28,8 +28,24 @@ internal class TrustedClock(
         sentElapsedRealtimeMs: Long,
         receivedPhysicalMs: Long,
         receivedElapsedRealtimeMs: Long,
+    ): ServerClockSample = sampleServerTimeMs(
+        serverMs = validate(response),
+        sentPhysicalMs = sentPhysicalMs,
+        sentElapsedRealtimeMs = sentElapsedRealtimeMs,
+        receivedPhysicalMs = receivedPhysicalMs,
+        receivedElapsedRealtimeMs = receivedElapsedRealtimeMs,
+    )
+
+    fun sampleServerTimeMs(
+        serverMs: Long,
+        sentPhysicalMs: Long,
+        sentElapsedRealtimeMs: Long,
+        receivedPhysicalMs: Long,
+        receivedElapsedRealtimeMs: Long,
     ): ServerClockSample {
-        val serverMs = validate(response)
+        if (serverMs !in 1L..SyncWireBounds.MaxSafeInteger) {
+            throw TrustedClockRejectedException(TrustedClockRejectionReason.ServerTimestampOutOfRange)
+        }
         val timing = requestTiming(
             sentPhysicalMs,
             sentElapsedRealtimeMs,

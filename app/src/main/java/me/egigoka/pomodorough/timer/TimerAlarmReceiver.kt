@@ -43,10 +43,14 @@ internal fun interface TimerCompletionNotifying {
      * next-phase actions. Returns whether a notification was posted.
      */
     suspend fun showEndAwaitingTrustedTime(): Boolean = false
+
+    /** DESIGN §7: one soft alert at zero for an open-ended focus; timer keeps running. */
+    suspend fun showFlowPlannedEndReached(): Boolean = false
 }
 
 internal enum class TimerAlarmDeliveryResult {
     NotExpired,
+    FlowPlannedEndReached,
     EndedAwaitingTrustedTime,
     CompletedAndNotified,
     CompletedWithActiveReplacement,
@@ -58,9 +62,13 @@ internal class TimerAlarmDeliveryPolicy(
     private val notification: TimerCompletionNotifying,
     private val shouldNotify: () -> Boolean = { true },
     private val endAwaitingTrustedTime: TimerCompletionNotifying = TimerCompletionNotifying { false },
+    private val flowPlannedEnd: TimerCompletionNotifying = TimerCompletionNotifying { false },
 ) {
     suspend fun deliver(): TimerAlarmDeliveryResult {
-        if (!completion.finishExpiredTimer()) return announceEndAwaitingTrustedTime()
+        if (!completion.finishExpiredTimer()) {
+            if (announceFlowPlannedEnd()) return TimerAlarmDeliveryResult.FlowPlannedEndReached
+            return announceEndAwaitingTrustedTime()
+        }
         return try {
             if (!shouldNotify()) {
                 TimerAlarmDeliveryResult.CompletedWithActiveReplacement
@@ -75,6 +83,16 @@ internal class TimerAlarmDeliveryPolicy(
             CrashReporter.report(error)
             TimerAlarmDeliveryResult.CompletedWithoutNotification
         }
+    }
+
+    private suspend fun announceFlowPlannedEnd(): Boolean = try {
+        flowPlannedEnd.show()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        // CrashReporter via CompletionAlertReporter (bounded, no payload).
+        handleEndAnnouncementFailure(error)
+        false
     }
 
     // R55-A02: the timer stays running; only the person is told about its end.
@@ -126,6 +144,10 @@ internal class SystemTimerCompletionNotifier(
     // once trusted time arrives and Core completes the timer.
     override suspend fun showEndAwaitingTrustedTime(): Boolean = post { chime ->
         endAwaitingTrustedTimeNotification(appContext, chime)
+    }
+
+    override suspend fun showFlowPlannedEndReached(): Boolean = post { chime ->
+        flowPlannedEndNotification(appContext, chime)
     }
 
     private fun post(notification: (chime: Uri) -> Notification): Boolean {
@@ -195,6 +217,17 @@ internal class SystemTimerCompletionNotifier(
                 .setContentTitle(context.getString(R.string.timer_complete_title))
                 .setContentText(context.getString(R.string.timer_end_awaiting_trusted_time))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setSound(chime)
+                .setAutoCancel(true)
+                .setContentIntent(openAppIntent(context))
+                .build()
+
+        internal fun flowPlannedEndNotification(context: Context, chime: Uri): Notification =
+            NotificationCompat.Builder(context, ChannelId)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setContentTitle(context.getString(R.string.phase_flow))
+                .setContentText(context.getString(R.string.flow_zero_alert))
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setSound(chime)
                 .setAutoCancel(true)
                 .setContentIntent(openAppIntent(context))
@@ -286,6 +319,9 @@ internal suspend fun deliverTimerAlarm(
     shouldNotify = { shouldPostCompletionAlert(repository.state.value.timer) },
     endAwaitingTrustedTime = TimerCompletionNotifying {
         repository.showEndAwaitingTrustedTimeAlert(timerId) { notifier.showEndAwaitingTrustedTime() }
+    },
+    flowPlannedEnd = TimerCompletionNotifying {
+        repository.consumeFlowZeroAlert(timerId) { notifier.showFlowPlannedEndReached() }
     },
 ).deliver()
 

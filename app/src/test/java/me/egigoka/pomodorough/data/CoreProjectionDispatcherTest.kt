@@ -93,9 +93,11 @@ class CoreProjectionDispatcherTest {
             nativeTimer,
             actual.canonicalTimer?.copy(
                 startedByDeviceId = null,
+                startedAt = null,
                 lastIntent = actual.canonicalTimer.lastIntent?.copy(deviceId = null),
             ),
         )
+        assertEquals(command.occurredAt, actual.canonicalTimer?.startedAt)
         assertEquals(TaskReducer.replay(emptyList(), listOf(taskOperation)), actual.tasks)
         assertEquals(
             SettingsReducer.replayDurations(TimerSettings(), listOf(durationOperation))

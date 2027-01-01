@@ -11,18 +11,27 @@ class MainTabSaverTest {
     }
 
     @Test
-    fun saverRoundTripPreservesEveryTab() {
-        for (tab in MainTab.entries) {
-            val saved = with(MainTabSaver) { scope.save(tab) }
-            assertEquals(tab.name, saved)
-            assertEquals(tab, restoreMainTab(saved as? String))
+    fun saverRoundTripPreservesEveryRoute() {
+        for (route in AppRoute.entries) {
+            val saved = with(AppRouteSaver) { scope.save(route) }
+            assertEquals(route.name, saved)
+            assertEquals(route, restoreAppRoute(saved as? String))
         }
     }
 
     @Test
-    fun unknownTabNameFailsClosedToNull() {
-        assertNull(restoreMainTab("NoSuchTab"))
-        assertNull(restoreMainTab(null))
-        assertNull(restoreMainTab(""))
+    fun legacyTabNamesRestoreToMatchingRoute() {
+        assertEquals(AppRoute.Today, restoreAppRoute("Timer"))
+        assertEquals(AppRoute.Today, restoreAppRoute("Tasks"))
+        assertEquals(AppRoute.Mountains, restoreAppRoute("Arrivals"))
+        assertEquals(AppRoute.Settings, restoreAppRoute("Pattern"))
+        assertEquals(AppRoute.Settings, restoreAppRoute("Network"))
+    }
+
+    @Test
+    fun unknownRouteNameFailsClosedToNull() {
+        assertNull(restoreAppRoute("NoSuchRoute"))
+        assertNull(restoreAppRoute(null))
+        assertNull(restoreAppRoute(""))
     }
 }

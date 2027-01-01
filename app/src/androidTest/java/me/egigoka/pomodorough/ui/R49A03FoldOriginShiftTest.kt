@@ -93,7 +93,7 @@ class R49A03FoldOriginShiftTest {
                         bottom = if (shifted) 29.dp else 67.dp,
                     )) {
                         HalfOpenTimerScreen(state, true, actions(),
-                            FoldWindowState(FoldPosture.HalfOpen, FoldHingeOrientation.Horizontal, hinge), MainTab.Timer, {})
+                            FoldWindowState(FoldPosture.HalfOpen, FoldHingeOrientation.Horizontal, hinge))
                     }
                 }
             }

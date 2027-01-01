@@ -90,7 +90,7 @@ class R49A03FoldBoundaryTest(
                     CompositionLocalProvider(LocalLayoutDirection provides direction) {
                         Box(Modifier.fillMaxSize().absolutePadding(left = 19.dp, top = 23.dp, right = 43.dp, bottom = 67.dp)) {
                             HalfOpenTimerScreen(state, enabled, actions(),
-                                FoldWindowState(FoldPosture.HalfOpen, orientation, hinge), MainTab.Timer, {})
+                                FoldWindowState(FoldPosture.HalfOpen, orientation, hinge))
                         }
                     }
                 }

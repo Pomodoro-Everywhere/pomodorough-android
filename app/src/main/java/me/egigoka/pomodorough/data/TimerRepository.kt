@@ -65,6 +65,7 @@ import me.egigoka.pomodorough.data.storage.TimerStore
 import me.egigoka.pomodorough.data.time.TrustedClock
 import me.egigoka.pomodorough.data.iroh.IrohReplicationController
 import me.egigoka.pomodorough.data.iroh.IrohRouteReadException
+import me.egigoka.pomodorough.data.iroh.RoomEventLog
 import me.egigoka.pomodorough.data.iroh.protocol.IrohNetworkState
 import me.egigoka.pomodorough.data.iroh.protocol.ReplicationMode
 import me.egigoka.pomodorough.domain.SettingsReducer
@@ -111,6 +112,15 @@ data class AppState(
     val taskWorkspace: String = "",
     val lastSyncAtMs: Long? = null,
     val completionSyncError: Boolean = false,
+    /** Wall time of the oldest change still waiting to sync, or null with an empty queue. */
+    val oldestPendingAtMs: Long? = null,
+    /** Core-computed break length for the selected break phase (may scale after flow focus). */
+    val nextBreakDurationMs: Long? = null,
+    val todayPlan: List<TodayPlannedTask> = emptyList(),
+    val laterPlan: List<LaterPlannedTask> = emptyList(),
+    val planSyncError: Boolean = false,
+    /** The session that a skip from this state would clear, or null when none has ended. */
+    val skipTimerId: String? = null,
 ) {
     /** Named reset state; Boolean remains a constructor component for source compatibility. */
     val accountStatus: AccountStatus
@@ -187,8 +197,14 @@ class TimerRepository(
     )
     private val trustedClock = TrustedClock(currentTimeMillis, elapsedRealtimeMillis, bootId)
     private val statePublisher = RepositoryStatePublisher()
-    private val taskCompletions by lazy {
-        TaskCompletionStore(appContext.getSharedPreferences("task-board", Context.MODE_PRIVATE))
+    private val taskCompletions by lazy { TaskCompletionStore.of(appContext) }
+    private val coreTaskPlans by lazy { CoreTaskPlanDispatcher(coreDispatch) }
+    private val taskPlans by lazy {
+        TaskPlanStore(
+            dao = dao,
+            legacyPreferences = appContext.getSharedPreferences("task-board", Context.MODE_PRIVATE),
+            core = coreTaskPlans,
+        )
     }
     private var taskScope = ""
     private var lastSyncAtMs: Long? = null
@@ -196,6 +212,11 @@ class TimerRepository(
     private var completionSupported = false
     private var lastSyncedCompletionIncarnation: String? = null
     private var lastSyncedCompletionRevision: Long? = null
+    private var planSyncError = false
+    /** Saved plans that did not open can hold edits, so plans do not sync until they open. */
+    private var unreadPlansOpen: TaskPlansOpen? = null
+    private var planSupported = false
+    @Volatile private var supportsOpenEnded: Boolean? = null
     private val centralizedAccountSync = CentralizedAccountSyncAggregate(
         eventSink = AccountWorkspaceEventSink {},
     )
@@ -222,11 +243,22 @@ class TimerRepository(
                 completionAlertPreferences,
                 EndAnnouncementTimerId,
             ),
+            flowZeroAnnouncementStore = SharedPreferencesCompletionAlertStore(
+                completionAlertPreferences,
+                FlowZeroAnnouncementTimerId,
+            ),
         )
     }
     private val sharedCore by lazy { SharedCore.fromAssets(appContext.assets) }
+    // A Core that failed at the ABI level refuses every later call, so no reload can project.
+    @Volatile private var coreStopped = false
     private val coreDispatch: (String, String) -> JsonElement = { operation, input ->
-        sharedCoreDispatch?.invoke(operation, input) ?: sharedCore.dispatch(operation, input)
+        try {
+            sharedCoreDispatch?.invoke(operation, input) ?: sharedCore.dispatch(operation, input)
+        } catch (error: SharedCoreException.Abi) {
+            coreStopped = true
+            throw error
+        }
     }
     private val coreProjection by lazy {
         CoreProjectionDispatcher(coreDispatch)
@@ -238,9 +270,17 @@ class TimerRepository(
         ProjectionCheckpointFolder(dao, { coreProjection }, actionMutex)
     }
     private val coreSkipDestination by lazy { CoreSkipDestinationDispatcher(coreDispatch) }
+    private val coreBreakLength by lazy { CoreBreakLengthDispatcher(coreDispatch) }
+    private val coreStartParse by lazy { CoreStartParseDispatcher(coreDispatch) }
+    private val coreLandscape by lazy { CoreLandscapeDispatcher(coreDispatch) }
     private val coreHlc by lazy { CoreHlcDispatcher(coreDispatch) }
     private val mutationCoordinator by lazy {
-        TimerMutationCoordinator(json, coreProjection, coreCompletion)
+        TimerMutationCoordinator(
+            json = json,
+            projectionDispatcher = coreProjection,
+            completionDispatcher = coreCompletion,
+            breakLengthDispatcher = coreBreakLength,
+        )
     }
     private val centralizedSyncCoordinator by lazy {
         CentralizedSyncCoordinator(
@@ -335,9 +375,19 @@ class TimerRepository(
     private var replicationStartupReadFailed = false
     private var credentialRecoveryRequired = false
     private var mutationFailure: String? = null
+    // Startup or a held legacy queue left no workspace to reload or expire. A failed action keeps
+    // the stored workspace whole, so it sets only mutationFailure and peer updates still load.
+    private var workspaceHeld = false
+    // The tick asks twice a second, so a failed automatic finish waits. The next saved action, a
+    // reload with new data or the return of the app allows another attempt.
+    @Volatile private var failedExpiryTimerId: String? = null
     private var selectedPhaseGeneration = 0L
+    private var lastReloadedWorkspaceKey: String? = null
+    private var lastReconciledCompletedIds: Set<String> = emptySet()
+    private var pendingNaturalExpiryTimer: CanonicalTimer? = null
     private var networkState = IrohNetworkState()
     private var skipDestinationMemo: SkipDestinationMemo? = null
+    private var breakLengthMemo: BreakLengthMemo? = null
 
     private val centralizedSyncRuntime = CentralizedSyncRuntime(
         initialized = initialized,
@@ -348,10 +398,15 @@ class TimerRepository(
         initialOnline = currentOnlineState(),
         json = json,
         host = centralizedSyncRuntimeHost(),
-        executeSync = { request -> auth.authorized { api.sync(it, request) } },
+        executeSync = ::executeCentralizedSync,
         openRevisionStream = { listener: EventSourceListener ->
             auth.authorized { api.revisionStream(it, listener) }
         },
+        executeSyncV2 = { request -> auth.authorized { api.syncV2(it, request) } },
+        openEventLogStream = { listener: EventSourceListener ->
+            auth.authorized { api.eventLogStream(it, listener) }
+        },
+        fetchHistorySegment = { segmentId -> auth.authorized { api.historySegment(it, segmentId) } },
     )
 
     private val online: Boolean get() = centralizedSyncRuntime.online
@@ -554,21 +609,42 @@ class TimerRepository(
 
     // R54-A07: a failed startup reload holds startup on the retry screen. Returns false after
     // that failure; the stored rows stay untouched for the next startup to read again.
-    private suspend fun reloadStartupWorkspace(mode: ReplicationMode): Boolean = actionMutex.withLock {
-        if (!workspaceReloadAdmitted(mode)) return@withLock true
-        val stored = try {
-            timerStore.loadWorkspace()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            // One bounded read report via CrashReporter (no persisted content or SQL).
-            CorruptStateReporter.report(CorruptStateCategory.StartupWorkspaceRead)
-            replicationStartupReadFailed = true
-            publish()
-            return@withLock false
+    private suspend fun reloadStartupWorkspace(mode: ReplicationMode): Boolean {
+        var savedBreak = false
+        val loaded = actionMutex.withLock {
+            if (!workspaceReloadAdmitted(mode)) return@withLock true
+            val stored = try {
+                timerStore.loadWorkspace()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // One bounded read report via CrashReporter (no persisted content or SQL).
+                CorruptStateReporter.report(CorruptStateCategory.StartupWorkspaceRead)
+                replicationStartupReadFailed = true
+                publish()
+                return@withLock false
+            }
+            val workspaceKey = workspaceReloadKey(mode)
+            val sameIrohRoom = mode == ReplicationMode.IROH && lastReloadedWorkspaceKey == workspaceKey
+            val previousTimer = pendingNaturalExpiryTimer ?: projection.timer
+            val previousCompletedIds = if (sameIrohRoom) {
+                lastReconciledCompletedIds
+            } else {
+                completedTimerIds(effectiveProjectedTimer(), projection.history)
+            }
+            installStoredWorkspace(stored)
+            lastReloadedWorkspaceKey = workspaceKey
+            openTaskPlans()
+            if (sameIrohRoom) {
+                savedBreak = reconcileReloadedIrohCompletionLocked(previousTimer, previousCompletedIds, null)
+            }
+            lastReconciledCompletedIds = completedTimerIds(effectiveProjectedTimer(), projection.history)
+            pendingNaturalExpiryTimer = null
+            restoreEventLogBoardProjectionLocked()
+            true
         }
-        installStoredWorkspace(stored)
-        true
+        if (savedBreak) afterLocalMutation()
+        return loaded
     }
 
     private suspend fun initializeCentralizedAccount() {
@@ -646,6 +722,8 @@ class TimerRepository(
         persistLocalInitializationRepair(repair)
         installCoreProjection(initialProjection)
         openTaskCompletions()
+        openTaskPlans()
+        restoreEventLogBoardProjectionLocked()
         finishLocalInitialization()
     }
 
@@ -660,6 +738,7 @@ class TimerRepository(
         // mutation return early from here on. One bounded report, without error text, records it.
         CorruptStateReporter.report(CorruptStateCategory.ProjectionRuntimeStartup)
         mutationFailure = projectionFailureMessage(error)
+        workspaceHeld = true
         notice = mutationFailure
         finishFailedInitialization()
         return false
@@ -707,6 +786,8 @@ class TimerRepository(
 
     // The record write now committed, so the retry notice from an earlier attempt is stale.
     private fun clearLegacyRetryNotice() {
+        workspaceHeld = false
+        failedExpiryTimerId = null
         if (mutationFailure != appContext.getString(R.string.legacy_dependency_recovery_not_saved)) return
         if (notice == mutationFailure) notice = null
         mutationFailure = null
@@ -717,8 +798,10 @@ class TimerRepository(
     // and workspace reload.
     private fun clearMutationFailure() {
         if (heldLegacyDependencyNotice() != null) return
+        failedExpiryTimerId = null
         if (notice == mutationFailure) notice = null
         mutationFailure = null
+        workspaceHeld = false
     }
 
     private fun legacyDependencyGate(): LegacyDependencyGate = when {
@@ -745,6 +828,7 @@ class TimerRepository(
                 conflict = mutationFailure
             }
         }
+        workspaceHeld = true
         notice = mutationFailure
         // A reload during a retry delay can hold the next attempt; the notice replaces "retrying".
         retrying = false
@@ -1041,8 +1125,12 @@ class TimerRepository(
             identity = beginSignInAttempt()
             auth.signIn(credentialProvider, local.deviceId)
             val profile = fetchValidatedProfile()
-            val bootstrap = fetchTimedBootstrap()
-            finishAuthenticatedSession(profile, bootstrap, identity)
+            val bootstrap = fetchBootstrapOrNullForV2(profile)
+            if (bootstrap == null) {
+                completeEventLogAuthentication(profile, identity)
+            } else {
+                finishAuthenticatedSession(profile, bootstrap, identity)
+            }
         } catch (error: CancellationException) {
             cancelSignInAttempt()
             throw error
@@ -1099,6 +1187,7 @@ class TimerRepository(
         val sentPhysicalMs = currentTimeMillis()
         val sentElapsedRealtimeMs = elapsedRealtimeMillis()
         val response = auth.authorized(api::bootstrap)
+        response.serverSupportsOpenEnded?.let { supportsOpenEnded = it }
         val receivedPhysicalMs = currentTimeMillis()
         val receivedElapsedRealtimeMs = elapsedRealtimeMillis()
         return TimedBootstrap(
@@ -1354,6 +1443,7 @@ class TimerRepository(
                 if (local.ownerUserId == null) {
                     clearUnownedSession()
                     replication?.releaseAccountQuarantine()
+                    if (foreground) replication?.onForeground()
                     accountAdmissionResolved = true
                     publish()
                     return@withLock
@@ -1427,11 +1517,21 @@ class TimerRepository(
         clearCorruption: Boolean = false,
         reason: AccountWorkspaceReason,
     ) {
-        val nextLocal = clearedLocal(clearedSettings, resetSequence)
+        val cleared = clearedLocal(clearedSettings, resetSequence)
+        val withRoomLog = withOpenRoomLog(cleared)
+        val room = openRoomLogState(withRoomLog, clearedSettings)
+        // Broken state that the log cannot replace has to go, or the reset would repair nothing.
+        val nextLocal = room?.local ?: if (clearCorruption) cleared else withRoomLog
         timerStore.clearAccount(nextLocal)
         try {
             taskCompletions.clear()
         } catch (error: IOException) {
+            CrashReporter.report(error)
+        }
+        try {
+            taskPlans.clear()
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
             CrashReporter.report(error)
         }
         installClearedCanonical(nextLocal, clearedSettings)
@@ -1439,12 +1539,60 @@ class TimerRepository(
         projectionCheckpoints.install(null, CoreProjectionPending())
         installClearedSession(clearCorruption, resetSequence, reason)
         openTaskCompletions(reset = true)
+        openTaskPlans(reset = true)
         accountWorkspaceController.setDeletionAdmissionQuarantined(false)
         replication?.releaseAccountQuarantine()
         accountPublication.transition(quarantined = false)
         notice = nextNotice
         alarmCoordinator.cancelForAccountClear()
+        if (room != null) {
+            installEventLogProjectionLocked(room.local, room.settings, room.projection, room.nowMs)
+        } else if (roomLogIsOpen()) {
+            scheduleWorkspaceReload()
+        }
+        if (foreground) replication?.onForeground()
         publish()
+    }
+
+    private data class RoomLogState(
+        val local: LocalStateEntity,
+        val settings: TimerSettings,
+        val projection: EventLogReduceProjection,
+        val nowMs: Long,
+    )
+
+    /**
+     * A room does not belong to the account, so its log survives a cleared account. The state it
+     * last showed stays too, for the case that the log cannot be shown now.
+     */
+    private fun withOpenRoomLog(cleared: LocalStateEntity): LocalStateEntity =
+        if (!roomLogIsOpen()) cleared
+        else cleared.copy(
+            canonicalTimerJson = local.canonicalTimerJson,
+            historyJson = local.historyJson,
+            tasksJson = local.tasksJson,
+            knownTasksJson = local.knownTasksJson,
+            selectedTaskId = local.selectedTaskId,
+            settingsJson = local.settingsJson,
+            canonicalAutoStartBreaks = local.canonicalAutoStartBreaks,
+            ownedTimerId = local.ownedTimerId,
+            eventLogStateJson = local.eventLogStateJson,
+        )
+
+    /** What the event log of the open room shows now, or null without such a log. */
+    private fun openRoomLogState(baseLocal: LocalStateEntity, baseSettings: TimerSettings): RoomLogState? = try {
+        currentEventLogState()?.takeIf { RoomEventLog.isRoomLog(it.ownerId) }?.let { roomLog ->
+            val nowMs = currentTimeMillis()
+            val shown = EventLogRuntime.withOwnedSessionOpen(
+                roomLog, EventLogRuntime.reduceProjection(roomLog, coreJsonCaller, nowMs), baseLocal.ownedTimerId, coreJsonCaller,
+            )
+            val (nextLocal, nextSettings) =
+                EventLogRuntime.applyProjectionToLocal(baseLocal, roomLog, shown, baseSettings, json)
+            RoomLogState(nextLocal, nextSettings, shown, nowMs)
+        }
+    } catch (error: Exception) {
+        CrashReporter.report(error)
+        null
     }
 
     private fun clearedLocal(
@@ -1476,6 +1624,7 @@ class TimerRepository(
             syncNextDomain = CoreBatchPlanDispatcher.InitialCursor,
             legacyDependencyInputJson = null,
             legacyDependencyResultJson = null,
+            eventLogStateJson = null,
         )
         return if (resetSequence) cleared.copy(
             deviceSequence = 0,
@@ -1519,6 +1668,7 @@ class TimerRepository(
             localMutationCorrupted = false
             credentialRecoveryRequired = false
             mutationFailure = null
+            workspaceHeld = false
         }
         if (resetSelection) selectedTaskId = null
         user = null
@@ -1755,20 +1905,174 @@ class TimerRepository(
         closeRevisionStream()
     }
 
-    override suspend fun toggleTimer() {
+    override suspend fun toggleTimer() = toggleTimer(openEndedFocus = false)
+
+    override suspend fun toggleTimer(openEndedFocus: Boolean) {
         initialize()
         // R55-AV13: the command is chosen inside the lock that commits it. Workspace actions
         // run off the caller's thread, so a status read before the lock could still show the
         // state from before an earlier tap's command, and two quick taps would both Start.
         val saved = mutationLock.withLock {
-            finishPendingTaskDeletionThen { commitTimerCommand(toggleCommandType(), startingPhase = null) }
+            finishPendingTaskDeletionThen {
+                val type = toggleCommandType()
+                commitTimerCommand(
+                    type = type,
+                    startingPhase = null,
+                    openEnded = openEndedFocus && type == CommandType.Start,
+                )
+            }
         }
         if (saved) afterLocalMutation()
     }
 
-    override suspend fun startFocusTask(taskId: String) = repeatFocus(taskId)
+    override suspend fun startSession(
+        phase: String?,
+        plannedDurationMs: Long?,
+        openEnded: Boolean,
+    ) {
+        initialize()
+        val saved = mutationLock.withLock {
+            finishPendingTaskDeletionThen {
+                commitTimerCommand(
+                    type = CommandType.Start,
+                    startingPhase = phase,
+                    plannedDurationMsOverride = plannedDurationMs,
+                    openEnded = openEnded,
+                )
+            }
+        }
+        if (saved) afterLocalMutation()
+    }
 
-    override suspend fun repeatFocus(taskId: String?) {
+    override fun computeLandscape(
+        spans: List<LandscapeSpan>,
+        history: List<HistoryItem>,
+    ): LandscapeResult? {
+        if (!initialized.isCompleted || !::local.isInitialized || mutationFailure != null) return null
+        return coreLandscape.landscape(spans, history)
+    }
+
+    override fun parseStartText(text: String): StartParseResult? {
+        if (!initialized.isCompleted || !::local.isInitialized || mutationFailure != null) return null
+        val snapshot = state.value
+        val nextBreak = when {
+            snapshot.settings.selectedPhase == TimerPhase.LongBreak -> TimerPhase.LongBreak
+            snapshot.skipDestinationPhase == TimerPhase.LongBreak -> TimerPhase.LongBreak
+            else -> TimerPhase.ShortBreak
+        }
+        return try {
+            coreStartParse.parse(
+                CoreStartParseInput(
+                    text = text,
+                    tasks = snapshot.tasks,
+                    completedTaskIds = snapshot.completedTaskIds,
+                    selectedTaskId = snapshot.selectedTaskId,
+                    nextBreakPhase = nextBreak,
+                    timerStatus = snapshot.timer?.status ?: "idle",
+                ),
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            CrashReporter.report(error)
+            null
+        }
+    }
+
+    override suspend fun submitStartText(text: String, openEndedDefault: Boolean): StartParseResult? {
+        initialize()
+        val parsed = parseStartText(text) ?: return null
+        when (parsed.action) {
+            StartParseAction.StartFocus -> executeStartFocus(parsed, openEndedDefault)
+            StartParseAction.StartBreak -> startSession(
+                phase = parsed.phase ?: TimerPhase.ShortBreak,
+                plannedDurationMs = parsed.plannedDurationMs,
+                openEnded = false,
+            )
+            StartParseAction.Plan -> executePlanFromStart(parsed)
+            StartParseAction.Pause -> if (state.value.timer?.status == TimerStatus.Running) toggleTimer()
+            StartParseAction.Resume -> if (state.value.timer?.status == TimerStatus.Paused) toggleTimer()
+            StartParseAction.Finish -> finishTimer()
+            StartParseAction.Cancel -> cancelAndClearTimer()
+            StartParseAction.Skip -> executeStartSkip()
+            StartParseAction.None -> Unit
+        }
+        return parsed
+    }
+
+    private suspend fun executeStartFocus(parsed: StartParseResult, openEndedDefault: Boolean) {
+        val taskId = ensureTaskForStart(parsed.task)
+        if (taskId != null && state.value.selectedTaskId != taskId) selectTask(taskId)
+        if (taskId != null && state.value.todayPlan.none { it.taskId == taskId }) {
+            planTaskForToday(taskId, position = "first")
+        }
+        startSession(
+            phase = TimerPhase.Focus,
+            plannedDurationMs = parsed.plannedDurationMs,
+            openEnded = parsed.openEnded || openEndedDefault,
+        )
+    }
+
+    private suspend fun executePlanFromStart(parsed: StartParseResult) {
+        val taskId = ensureTaskForStart(parsed.task) ?: return
+        onPlanFromStart(taskId, parsed.position ?: "last")
+    }
+
+    private suspend fun onPlanFromStart(taskId: String, position: String) {
+        planTaskForToday(taskId, position)
+        if (position == "first" && state.value.timer?.status in activeStatuses) {
+            selectNextTask(taskId)
+        }
+    }
+
+    private suspend fun ensureTaskForStart(task: StartParseTask?): String? {
+        if (task == null) return null
+        if (task.isNew) {
+            if (!ensureTaskCreated(task.title)) return null
+        } else if (task.taskId in state.value.completedTaskIds) {
+            setTaskDone(task.taskId, done = false)
+        }
+        return task.taskId
+    }
+
+    private suspend fun ensureTaskCreated(title: String): Boolean {
+        if (!::local.isInitialized) return false
+        var accepted = false
+        val saved = mutationLock.withLock {
+            finishPendingTaskDeletionThen {
+                val task = taskFromSharedCore(title) ?: return@finishPendingTaskDeletionThen false
+                if (tasks.any { it.id == task.id }) {
+                    accepted = true
+                    return@finishPendingTaskDeletionThen false
+                }
+                val committed = !mutationsBlocked() && commitTaskOperationLocked(
+                    TaskOperationType.Upsert,
+                    task,
+                    select = false,
+                    identityValidated = true,
+                )
+                accepted = committed
+                committed
+            }
+        }
+        if (saved) afterLocalMutation()
+        return accepted
+    }
+
+    private suspend fun executeStartSkip() {
+        if (state.value.timer?.status in activeStatuses) cancelAndClearTimer()
+        val shown = state.value
+        val destination = shown.skipDestinationPhase ?: skipDestinationPhase()
+        if (destination != null && destination != shown.settings.selectedPhase) {
+            skipPhase(destination, shown.skipTimerId)
+        }
+    }
+
+    override suspend fun startFocusTask(taskId: String) = repeatFocus(taskId, openEnded = false)
+
+    override suspend fun repeatFocus(taskId: String?) = repeatFocus(taskId, openEnded = false)
+
+    override suspend fun repeatFocus(taskId: String?, openEnded: Boolean) {
         initialize()
         val saved = mutationLock.withLock {
             finishPendingTaskDeletionThen {
@@ -1778,7 +2082,11 @@ class TimerRepository(
                 val changed = selectedTaskId != taskId
                 if (changed && !selectTaskLocked(taskId)) return@finishPendingTaskDeletionThen false
                 if (selectedTaskId != taskId) return@finishPendingTaskDeletionThen changed
-                commitTimerCommand(CommandType.Start, startingPhase = TimerPhase.Focus) || changed
+                commitTimerCommand(
+                    type = CommandType.Start,
+                    startingPhase = TimerPhase.Focus,
+                    openEnded = openEnded,
+                ) || changed
             }
         }
         if (saved) afterLocalMutation()
@@ -1828,9 +2136,17 @@ class TimerRepository(
             } ?: return@withLock
             try {
                 mutationLock.commitAndInstall {
-                    val event = transitionCommitter.commit(RepositoryTimerCommandBatchTransition(mutation))
-                    clearMutationStorageNotice()
-                    installTimerMutation(event.plan)
+                    if (currentEventLogState() != null) {
+                        commitEventLogActionsLocked(
+                            EventLogRuntime.commandActions(mutation.commands, mutation.dependencies),
+                            baseLocal = mutation.local,
+                            baseSettings = mutation.settings,
+                        )
+                    } else {
+                        val event = transitionCommitter.commit(RepositoryTimerCommandBatchTransition(mutation))
+                        clearMutationStorageNotice()
+                        installTimerMutation(event.plan)
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -1885,6 +2201,29 @@ class TimerRepository(
         notify: suspend (timerId: String) -> Boolean,
     ): Boolean = showCompletionAlert(timerId) { notify(timerId) }
 
+    /**
+     * DESIGN §7: fires once when an open-ended focus crosses its planned duration
+     * without auto-finishing. Reschedules the alarm for the 4-hour hard limit.
+     */
+    override suspend fun consumeFlowZeroAlert(
+        timerId: String,
+        notify: suspend (timerId: String) -> Boolean,
+    ): Boolean {
+        ensureLocalInitialized()
+        return actionMutex.withLock {
+            if (localWorkspaceAdmissionBlocked()) return@withLock false
+            val current = expirableTimer()?.takeIf { it.id == timerId } ?: return@withLock false
+            if (!current.isOpenEndedFocus || current.status != TimerStatus.Running) return@withLock false
+            val elapsed = TimerPresentation.elapsedAt(current, currentTimeMillis())
+            if (elapsed < current.plannedDurationMs || elapsed >= current.elapsedLimitMs) {
+                return@withLock false
+            }
+            if (!alarmCoordinator.markFlowZeroAnnouncement(timerId)) return@withLock false
+            scheduleAlarm()
+            notify(timerId)
+        }
+    }
+
     // R55-A02: after an offline reboot the stored server clock sample
     // belongs to another boot, so Core cannot judge expiry and the automatic
     // finish waits for trusted time (R54-A17). The alarm fired and the
@@ -1921,8 +2260,8 @@ class TimerRepository(
             if (mutationsBlocked() || phase !in TimerPhase.all ||
                 projection.timer?.status in activeStatuses
             ) return@withLock
-            if (phase == settings.selectedPhase) return@withLock
-            val proposedSettings = settings.copy(selectedPhase = phase)
+            val proposedSettings = settings.choosingPhase(phase)
+            if (proposedSettings == settings) return@withLock
             val proposedLocal = local.copy(settingsJson = json.encodeToString(proposedSettings))
             try {
                 mutationLock.commitAndInstall {
@@ -1949,6 +2288,99 @@ class TimerRepository(
         if (saved || deleted) afterLocalMutation()
     }
 
+    // A skip after an ended session clears that session, so the other devices leave its break too.
+    override suspend fun skipPhase(destination: String, endedTimerId: String?) {
+        initialize()
+        val saved = mutationLock.withLock {
+            finishPendingTaskDeletionThen { skipPhaseLocked(destination, endedTimerId) }
+        }
+        if (saved) afterLocalMutation()
+    }
+
+    private suspend fun skipPhaseLocked(destination: String, endedTimerId: String?): Boolean {
+        if (mutationsBlocked() || destination !in TimerPhase.all ||
+            projection.timer?.status in activeStatuses
+        ) return false
+        val timer = effectiveTimer()
+        if (timer != null) {
+            // The skip was offered for another session, or for none. It must not clear this one.
+            if (timer.id != endedTimerId) return false
+            // A skip that Core cannot decide or that cannot send its clear changes nothing,
+            // so the devices stay together.
+            val decision = skipDecision(timer) ?: return false
+            if (decision.clearTimerId == timer.id) {
+                // A peer finish can load after the skip was offered. Its phase is then out of date.
+                if (decision.phase != destination) return false
+                val clear = planSkipLocked(timer, destination) ?: return false
+                return commitTimerMutationLocked(clear)
+            }
+        }
+        if (destination == settings.selectedPhase) return false
+        return commitPhaseLocked(settings.choosingPhase(destination))
+    }
+
+    private fun skipDecision(timer: CanonicalTimer): CoreSkipDecision? = try {
+        coreSkipDestination.skip(
+            CoreSkipDestinationInput(
+                sourcePhase = settings.selectedPhase,
+                history = projection.history,
+                reference = Instant.ofEpochMilli(currentTimeMillis()),
+                zoneId = ZoneId.systemDefault(),
+                canonicalTimer = timer,
+            ),
+        )
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        CrashReporter.report(error)
+        mutationFailure = projectionFailureMessage(error)
+        notice = mutationFailure
+        publish()
+        null
+    }
+
+    private suspend fun planSkipLocked(timer: CanonicalTimer, destination: String): TimerCommandMutationPlan? {
+        val reservation = reserveMutation(count = 1, withDeviceSequences = true) ?: return null
+        return plannedMutation {
+            mutationCoordinator.skip(
+                TimerSkipMutationInput(
+                    state = timerMutationState(),
+                    endedTimer = timer,
+                    phase = destination,
+                    reservation = reservation,
+                    physicalNowMs = currentTimeMillis(),
+                ),
+            )
+        }
+    }
+
+    // The display drops a timer that history holds. The workspace keeps it until a clear or a start.
+    private fun effectiveTimer(): CanonicalTimer? =
+        projection.timer ?: canonicalTimer?.takeIf { pending.isEmpty() }
+
+    private suspend fun commitPhaseLocked(nextSettings: TimerSettings): Boolean {
+        val nextLocal = local.copy(settingsJson = json.encodeToString(nextSettings))
+        try {
+            mutationLock.commitAndInstall {
+                timerStore.saveState(nextLocal)
+                settings = nextSettings
+                local = nextLocal
+                selectedPhaseGeneration += 1L
+                clearMutationStorageNotice()
+                publish()
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            // CrashReporter via PhaseSelectionReporter (bounded, no payload).
+            handlePhaseSelectionFailure(error)
+            notice = appContext.getString(R.string.sync_stopped_after_a_local_failure)
+            publish()
+            return false
+        }
+        return true
+    }
+
     override suspend fun changeDuration(phase: String, delta: Int) {
         initialize()
         if (phase !in TimerPhase.all) return
@@ -1964,9 +2396,17 @@ class TimerRepository(
             } ?: return@withLock
             try {
                 mutationLock.commitAndInstall {
-                    val event = transitionCommitter.commit(RepositoryDurationTransition(mutation))
-                    clearMutationStorageNotice()
-                    installDurationMutation(event.plan)
+                    if (currentEventLogState() != null) {
+                        commitEventLogActionsLocked(
+                            listOf(EventLogRuntime.durationAction(mutation.operation)),
+                            baseLocal = mutation.local,
+                            baseSettings = mutation.settings,
+                        )
+                    } else {
+                        val event = transitionCommitter.commit(RepositoryDurationTransition(mutation))
+                        clearMutationStorageNotice()
+                        installDurationMutation(event.plan)
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -2001,14 +2441,22 @@ class TimerRepository(
             } ?: return@withLock
             try {
                 mutationLock.commitAndInstall {
-                    val event = transitionCommitter.commit(RepositoryAutoStartTransition(mutation))
-                    clearMutationStorageNotice()
-                    local = event.plan.local
-                    settings = event.plan.settings
-                    pendingAutoStartOperations = event.plan.operations
-                    neverSentProof = neverSentProof.copy(autoStartOperations = neverSentProof.autoStartOperations + event.plan.operation.id)
-                    installCoreProjection(event.plan.projection)
-                    publish()
+                    if (currentEventLogState() != null) {
+                        commitEventLogActionsLocked(
+                            listOf(EventLogRuntime.autoStartAction(mutation.operation)),
+                            baseLocal = mutation.local,
+                            baseSettings = mutation.settings,
+                        )
+                    } else {
+                        val event = transitionCommitter.commit(RepositoryAutoStartTransition(mutation))
+                        clearMutationStorageNotice()
+                        local = event.plan.local
+                        settings = event.plan.settings
+                        pendingAutoStartOperations = event.plan.operations
+                        neverSentProof = neverSentProof.copy(autoStartOperations = neverSentProof.autoStartOperations + event.plan.operation.id)
+                        installCoreProjection(event.plan.projection)
+                        publish()
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -2033,6 +2481,9 @@ class TimerRepository(
             completionSupported = false
             lastSyncedCompletionIncarnation = null
             lastSyncedCompletionRevision = null
+            planSyncError = false
+            planSupported = false
+            supportsOpenEnded = null
         }
         taskScope = ""
         try {
@@ -2046,13 +2497,143 @@ class TimerRepository(
         }
     }
 
+    private fun currentLocalDay(): String =
+        Instant.ofEpochMilli(currentTimeMillis()).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+
+    private data class TaskPlansOpen(val scope: String, val adoptLocal: Boolean, val reset: Boolean)
+
+    private suspend fun openTaskPlans(adoptLocal: Boolean = false, reset: Boolean = false) {
+        if (taskScope.isEmpty()) return
+        val requested = TaskPlansOpen(taskScope, adoptLocal, reset)
+        // A plain open must not drop the move or reset that failed for this scope.
+        val open = unreadPlansOpen?.takeIf { it.scope == taskScope && !adoptLocal && !reset } ?: requested
+        try {
+            taskPlans.open(
+                nextScope = open.scope,
+                today = currentLocalDay(),
+                tasks = tasks,
+                completedTaskIds = taskCompletions.journal.completed,
+                nowMs = currentTimeMillis(),
+                adoptLocal = open.adoptLocal,
+                reset = open.reset,
+            )
+            unreadPlansOpen = null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            CrashReporter.report(error)
+            unreadPlansOpen = open
+            planSyncError = true
+        }
+    }
+
+    private fun refreshDayPlanListsLocked() {
+        if (taskScope.isEmpty()) return
+        try {
+            taskPlans.refreshLists(currentLocalDay(), tasks, taskCompletions.journal.completed)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            CrashReporter.report(error)
+        }
+    }
+
+    override suspend fun planTaskForToday(taskId: String, position: String, anchorTaskId: String?) {
+        applyDayPlanMutation(DayPlanAction.Plan(taskId, position, anchorTaskId))
+    }
+
+    override suspend fun unplanTask(taskId: String) {
+        applyDayPlanMutation(DayPlanAction.Unplan(taskId))
+    }
+
+    override suspend fun setTaskEstimate(taskId: String, estimate: Int?) {
+        applyDayPlanMutation(DayPlanAction.Estimate(taskId, estimate))
+    }
+
+    private suspend fun applyDayPlanMutation(action: DayPlanAction) {
+        initialize()
+        var mutated = false
+        mutationLock.withLock {
+            if (mutationsBlocked() || taskScope.isEmpty()) return@withLock
+            mutated = mutationLock.commitAndInstall {
+                val plansWaited = unreadPlansOpen != null
+                val edited = applyDayPlanLocked(action)
+                // The waiting move or reset replaces the lists even when the action changes nothing.
+                if (edited || (plansWaited && unreadPlansOpen == null)) publish()
+                edited
+            }
+        }
+        if (!mutated) return
+        if (authStatus == AuthStatus.SignedIn && replicationMode() == ReplicationMode.CENTRALIZED) {
+            requestSync(force = true)
+        } else if (replicationMode() == ReplicationMode.IROH) {
+            afterLocalMutation()
+        }
+    }
+
+    private suspend fun applyDayPlanLocked(action: DayPlanAction): Boolean = try {
+        if (currentEventLogState() != null) {
+            if (completionSyncError || planSyncError) {
+                restoreEventLogBoardProjectionLocked()
+                if (completionSyncError || planSyncError) return false
+            }
+            val edits = taskPlans.planEdits(
+                today = currentLocalDay(),
+                tasks = tasks,
+                completedTaskIds = taskCompletions.journal.completed,
+                action = action,
+                nowMs = currentTimeMillis(),
+            )
+            if (edits.isNotEmpty()) {
+                mutationLock.commitAndInstall {
+                    commitEventLogActionsLocked(EventLogRuntime.taskPlanActions(edits))
+                }
+            }
+            edits.isNotEmpty()
+        } else {
+            // A move or reset that is still waiting replaces the saved plans, so it runs before the edit.
+            if (unreadPlansOpen != null) openTaskPlans()
+            if (unreadPlansOpen != null) return false
+            taskPlans.applyAction(
+                today = currentLocalDay(),
+                tasks = tasks,
+                completedTaskIds = taskCompletions.journal.completed,
+                action = action,
+                nowMs = currentTimeMillis(),
+            )
+        }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        CrashReporter.report(error)
+        false
+    }
+
     override suspend fun setTaskDone(taskId: String, done: Boolean) {
         initialize()
-        actionMutex.withLock {
+        var savedToRoom = false
+        mutationLock.withLock {
             if (mutationsBlocked() || tasks.none { it.id == taskId } || taskScope.isEmpty()) return@withLock
+            if (currentEventLogState() != null) {
+                try {
+                    mutationLock.commitAndInstall {
+                        commitEventLogActionsLocked(listOf(EventLogRuntime.taskCompletionAction(taskId, done)))
+                    }
+                    savedToRoom = replicationMode() == ReplicationMode.IROH
+                    if (authStatus == AuthStatus.SignedIn && replicationMode() == ReplicationMode.CENTRALIZED) {
+                        requestSync(force = true)
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    publishMutationCommitFailure(error) // CrashReporter via MutationPersistenceReporter
+                }
+                return@withLock
+            }
             val journal = taskCompletions.journal
             try {
                 taskCompletions.save(journal.edit(taskId, done, currentTimeMillis()))
+                refreshDayPlanListsLocked()
                 publish()
                 if (authStatus == AuthStatus.SignedIn && replicationMode() == ReplicationMode.CENTRALIZED) {
                     requestSync(force = true)
@@ -2061,6 +2642,7 @@ class TimerRepository(
                 publishMutationCommitFailure(error) // CrashReporter via MutationPersistenceReporter
             }
         }
+        if (savedToRoom) afterLocalMutation()
     }
 
     override suspend fun selectNextTask(taskId: String?) {
@@ -2109,15 +2691,22 @@ class TimerRepository(
         } ?: return false
         try {
             mutationLock.commitAndInstall {
-                val event = transitionCommitter.commit(RepositorySelectedTaskTransition(mutation))
-                clearMutationStorageNotice()
-                local = event.plan.local
-                pendingSelectedTaskOperations = event.plan.operations
-                neverSentProof = neverSentProof.copy(
-                    selectedTaskOperations = neverSentProof.selectedTaskOperations + event.plan.operation.id,
-                )
-                installCoreProjection(event.plan.projection)
-                publish()
+                if (currentEventLogState() != null) {
+                    commitEventLogActionsLocked(
+                        listOf(EventLogRuntime.selectedTaskAction(mutation.operation)),
+                        baseLocal = mutation.local,
+                    )
+                } else {
+                    val event = transitionCommitter.commit(RepositorySelectedTaskTransition(mutation))
+                    clearMutationStorageNotice()
+                    local = event.plan.local
+                    pendingSelectedTaskOperations = event.plan.operations
+                    neverSentProof = neverSentProof.copy(
+                        selectedTaskOperations = neverSentProof.selectedTaskOperations + event.plan.operation.id,
+                    )
+                    installCoreProjection(event.plan.projection)
+                    publish()
+                }
             }
         } catch (error: CancellationException) {
             throw error
@@ -2136,8 +2725,16 @@ class TimerRepository(
         } ?: return false
         try {
             mutationLock.commitAndInstall {
-                val event = transitionCommitter.commit(RepositoryTimerCommandTransition(mutation))
-                installRetargetMutation(event.plan)
+                if (currentEventLogState() != null) {
+                    commitEventLogActionsLocked(
+                        EventLogRuntime.commandActions(mutation.commands, mutation.dependencies),
+                        baseLocal = mutation.local,
+                        baseSettings = mutation.settings,
+                    )
+                } else {
+                    val event = transitionCommitter.commit(RepositoryTimerCommandTransition(mutation))
+                    installRetargetMutation(event.plan)
+                }
             }
         } catch (error: CancellationException) {
             throw error
@@ -2170,8 +2767,14 @@ class TimerRepository(
         } ?: return false
         try {
             mutationLock.commitAndInstall {
-                val event = transitionCommitter.commit(RepositorySelectedTaskRetargetTransition(mutation))
-                installSelectedTaskRetargetMutation(event.plan)
+                if (currentEventLogState() != null) {
+                    val actions = listOf(EventLogRuntime.selectedTaskAction(mutation.selectionOperation)) +
+                        EventLogRuntime.commandActions(mutation.commands, mutation.dependencies)
+                    commitEventLogActionsLocked(actions, baseLocal = mutation.local)
+                } else {
+                    val event = transitionCommitter.commit(RepositorySelectedTaskRetargetTransition(mutation))
+                    installSelectedTaskRetargetMutation(event.plan)
+                }
             }
         } catch (error: CancellationException) {
             throw error
@@ -2544,7 +3147,16 @@ class TimerRepository(
             if (selectedTaskId != renamed.id) return saved
         }
         if (mutationsBlocked()) return saved
-        return commitTaskOperationLocked(TaskOperationType.Rename, current, renamedTitle = renamed.title) || saved
+        val renamedCommitted = commitTaskOperationLocked(
+            TaskOperationType.Rename,
+            current,
+            renamedTitle = renamed.title,
+        )
+        if (renamedCommitted && taskScope.isNotEmpty() && currentEventLogState() == null) {
+            applyDayPlanLocked(DayPlanAction.Rename(current.id, renamed.id))
+            publish()
+        }
+        return renamedCommitted || saved
     }
 
     override suspend fun finishExpiredTimer(): Boolean = finishExpiredTimer(expectedTimerId = null)
@@ -2555,18 +3167,25 @@ class TimerRepository(
             if (localWorkspaceAdmissionBlocked()) return@withLock null
             expirableTimer()?.takeIf { expectedTimerId == null || it.id == expectedTimerId }
         } ?: return false
+        if (failedExpiryTimerId == timer.id) return false
         if (timer.status != TimerStatus.Running ||
-            TimerPresentation.elapsedAt(timer) < timer.plannedDurationMs
+            TimerPresentation.elapsedAt(timer, currentTimeMillis()) < timer.elapsedLimitMs
         ) return false
         if (!initializeReplication()) return false
-        if (replicationMode() != ReplicationMode.CENTRALIZED) reloadWorkspace(replicationMode())
-        if (replicationMode() == ReplicationMode.IROH) return finishExpiredIrohTimer(timer)
-        return finishLocalTimer(
-            onlyIfExpired = true,
-            allowWhileLoading = true,
-            expectedTimerId = expectedTimerId,
-        )
+        val ownedInRoomLog = actionMutex.withLock { roomLogIsOpen() && timer.id == local.ownedTimerId }
+        if (replicationMode() != ReplicationMode.CENTRALIZED && !ownedInRoomLog) {
+            reloadWorkspace(replicationMode(), suppressExpiryTimerId = timer.id)
+        }
+        val finished = if (replicationMode() == ReplicationMode.IROH && !ownedInRoomLog) {
+            finishExpiredIrohTimer(timer)
+        } else {
+            finishLocalTimer(onlyIfExpired = true, allowWhileLoading = true, expectedTimerId = expectedTimerId)
+        }
+        if (!finished && mutationFailure != null) failedExpiryTimerId = timer.id
+        return finished
     }
+
+    private fun roomLogIsOpen(): Boolean = replicationMode() == ReplicationMode.IROH && currentEventLogState() != null
 
     private fun expirableTimer(): CanonicalTimer? = projection.timer
         ?.takeIf { it.status in activeStatuses }
@@ -2574,40 +3193,76 @@ class TimerRepository(
             it.status == TimerStatus.Running && it.id == local.ownedTimerId && awaitingDurableLocalCompletion()
         }
 
+    private data class IrohExpiryOutcome(val expired: Boolean, val savedBreak: Boolean)
+
     private suspend fun finishExpiredIrohTimer(timer: CanonicalTimer): Boolean = try {
-        replication?.afterLocalMutation()
-        reloadWorkspace(ReplicationMode.IROH)
-        var saved = false
+        replication?.refreshLocalProjection()
+        reloadWorkspace(ReplicationMode.IROH, suppressExpiryTimerId = timer.id)
+        var savedBreak = false
         val expired = mutationLock.withLock {
             if (localWorkspaceAdmissionBlocked()) return@withLock false
-            val expiry = coreCompletion.expiry(
-                CoreExpiryInput(
-                    beforeTimer = timer,
-                    projectedTimer = projection.timer,
-                    history = projection.history,
-                    selectedPhase = settings.selectedPhase,
-                    autoStartBreaks = settings.autoStartBreaks,
-                    localDeviceId = local.deviceId,
-                    ownedTimerId = local.ownedTimerId,
-                    reference = Instant.ofEpochMilli(currentTimeMillis()),
-                    zoneId = java.time.ZoneId.systemDefault(),
-                ),
-            )
-            expiry.generatedBreakPhase?.let { phase ->
-                saved = commitTimerCommand(CommandType.Start, phase)
-                if (!saved) return@withLock false
+            // The stored state still shows a session that ran out as running.
+            openRoomLogState(local, settings)?.let { room ->
+                timerStore.saveState(room.local)
+                installEventLogProjectionLocked(room.local, room.settings, room.projection, room.nowMs)
             }
-            expiry.expired
+            val outcome = applyIrohExpiryLocked(timer)
+            savedBreak = outcome.savedBreak
+            if (outcome.savedBreak || outcome.expired) {
+                lastReconciledCompletedIds = completedTimerIds(effectiveProjectedTimer(), projection.history)
+                pendingNaturalExpiryTimer = null
+            }
+            outcome.expired
         }
-        if (saved) afterLocalMutation()
+        if (savedBreak) afterLocalMutation()
         expired
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
         CrashReporter.report(error)
+        failedExpiryTimerId = timer.id
         conflict = error.message ?: appContext.getString(R.string.iroh_room_projection_could_not_be_refreshed)
         publish()
         false
+    }
+
+    private fun effectiveProjectedTimer(): CanonicalTimer? =
+        projection.timer ?: canonicalTimer?.takeIf { pending.isEmpty() }
+
+    private suspend fun applyIrohExpiryLocked(beforeTimer: CanonicalTimer): IrohExpiryOutcome {
+        val projectedTimer = effectiveProjectedTimer()
+        val expiry = coreCompletion.expiry(
+            CoreExpiryInput(
+                beforeTimer = beforeTimer,
+                projectedTimer = projectedTimer,
+                history = projection.history,
+                selectedPhase = settings.selectedPhase,
+                autoStartBreaks = settings.autoStartBreaks,
+                localDeviceId = local.deviceId,
+                ownedTimerId = local.ownedTimerId,
+                reference = Instant.ofEpochMilli(currentTimeMillis()),
+                zoneId = ZoneId.systemDefault(),
+            ),
+        )
+        expiry.selectedPhase?.let { persistSelectedPhaseLocked(it) }
+        val breakPhase = expiry.generatedBreakPhase ?: return IrohExpiryOutcome(expiry.expired, savedBreak = false)
+        val savedBreak = commitTimerCommand(CommandType.Start, breakPhase)
+        if (!savedBreak) return IrohExpiryOutcome(expired = false, savedBreak = false)
+        return IrohExpiryOutcome(expiry.expired, savedBreak = true)
+    }
+
+    private suspend fun persistSelectedPhaseLocked(phase: String) {
+        if (phase !in TimerPhase.all) return
+        // Compare the settings, not the phase: an advance to the phase that the user chose
+        // earlier still ends that choice.
+        val nextSettings = settings.advancingPhase(phase)
+        if (nextSettings == settings) return
+        val nextLocal = local.copy(settingsJson = json.encodeToString(nextSettings))
+        timerStore.saveState(nextLocal)
+        settings = nextSettings
+        local = nextLocal
+        selectedPhaseGeneration += 1L
+        publish()
     }
 
     suspend fun rescheduleAlarmFromLocal() {
@@ -2995,7 +3650,7 @@ class TimerRepository(
         clockSample: ServerClockSample,
         plan: CentralizedBootstrapPreparationTransition.Planned,
     ): BootstrapResolutionAttempt {
-        val request = plan.request
+        val request = bootstrapResolutionWireRequest(plan.request, bootstrap)
         val reconciled = plan.pending
         val resolution = request.toEntity(profile)
         // The prepared resolution publishes the reconciled queues: only the
@@ -3044,6 +3699,7 @@ class TimerRepository(
         )
         try {
             val response = auth.authorized { api.resolveBootstrap(it, attempt.request) }
+            response.serverSupportsOpenEnded?.let { supportsOpenEnded = it }
             val receivedPhysicalMs = currentTimeMillis()
             val receivedElapsedRealtimeMs = elapsedRealtimeMillis()
             val shouldSync = applyBootstrapResponse(
@@ -3122,7 +3778,8 @@ class TimerRepository(
         if (canonicalResponse.revision < attempt.request.expectedRevision ||
             canonicalResponse.revision < local.revision
         ) throw SyncProtocolException("Bootstrap resolution returned a regressed revision")
-        applyBootstrapResolution(attempt.request, canonicalResponse, response, clockSample)
+        val effectiveCanonical = preserveLegacyOpenEnded(canonicalResponse, attempt.request.commands)
+        applyBootstrapResolution(attempt.request, effectiveCanonical, response, clockSample)
         pendingAutoStartOperations.isNotEmpty() ||
             pendingSelectedTaskOperations.isNotEmpty() ||
             eligiblePendingCommands().isNotEmpty()
@@ -3189,6 +3846,7 @@ class TimerRepository(
 
     override fun onForeground() {
         centralizedSyncRuntime.markForeground(true)
+        failedExpiryTimerId = null
         val accountQuarantined = accountNetworkBlocked()
         if (!accountQuarantined) replication?.onForeground()
         if (!accountQuarantined && replicationMode() == ReplicationMode.CENTRALIZED) {
@@ -3205,11 +3863,17 @@ class TimerRepository(
 
     private suspend fun restoreProfile() {
         connectivityRestoredDuringRestore.set(false)
+        lastRestoreTransientGeneration = null
         val identity = actionMutex.withLock { currentAttemptIdentity() }
         try {
             val profile = fetchValidatedProfile()
-            val bootstrap = fetchTimedBootstrap()
-            if (!completeAuthentication(profile, bootstrap.response, identity, bootstrap.clockSample)) {
+            val bootstrap = fetchBootstrapOrNullForV2(profile)
+            val completed = if (bootstrap == null) {
+                completeEventLogAuthentication(profile, identity)
+            } else {
+                completeAuthentication(profile, bootstrap.response, identity, bootstrap.clockSample)
+            }
+            if (!completed) {
                 rearmHeldRestore(identity)
             }
         } catch (error: CancellationException) {
@@ -3217,6 +3881,9 @@ class TimerRepository(
             throw error
         } catch (error: IOException) {
             // expected-silent: offline failure surfaces as a bootstrap notice, not a crash.
+            if (error !is ApiException || error.isRetryable()) {
+                lastRestoreTransientGeneration = identity.accountGeneration
+            }
             failProfileRestore(identity, accountRestoreFailureNotice(error))
         } catch (_: AuthenticationRequired) {
             // expected-silent: session expiry surfaces as a bootstrap notice, not a crash.
@@ -3501,26 +4168,32 @@ class TimerRepository(
     ) {
         val snapshot = centralizedSyncSnapshot()
         val commands = snapshot.queues.commands.takeUnless { clearLocal }.orEmpty()
+        val effectiveResponse = if (clearLocal) response else preserveLegacyOpenEnded(response, commands)
         val delta = trustedClock.responsePhysicalDelta(clockSample)
         val application = centralizedSyncCoordinator.applyBootstrapInstallation(
             CentralizedBootstrapInstallationInput(
                 snapshot = snapshot,
                 profile = profile,
-                response = response,
+                response = effectiveResponse,
                 clearLocal = clearLocal,
-                sampledLocal = localWithClockSample(response, clockSample),
-                localizedTimer = localizedCanonicalTimer(response.canonicalTimer, commands, delta),
-                localizedHistory = localizedHistory(response.history, commands, delta),
+                sampledLocal = localWithClockSample(effectiveResponse, clockSample),
+                localizedTimer = localizedCanonicalTimer(effectiveResponse.canonicalTimer, commands, delta),
+                localizedHistory = localizedHistory(effectiveResponse.history, commands, delta),
                 projectionNow = Instant.ofEpochMilli(trustedClock.now(local, clockSample)),
             ),
         )
+        val effectiveApplication = if (clearLocal) {
+            application.copy(local = application.local.copy(eventLogStateJson = null))
+        } else {
+            application
+        }
         val event = transitionCommitter.commit(
             RepositoryBootstrapInstallationTransition(
-                application = application,
-                response = response,
+                application = effectiveApplication,
+                response = effectiveResponse,
                 clearLocal = clearLocal,
                 clockSample = clockSample,
-                retainedNeverSent = neverSentProof.filteredTo(application.pending.queues),
+                retainedNeverSent = neverSentProof.filteredTo(effectiveApplication.pending.queues),
             ),
         )
         installBootstrapState(
@@ -3529,6 +4202,7 @@ class TimerRepository(
             event.clearLocal,
             event.clockSample,
         )
+        openTaskPlans(adoptLocal = !event.clearLocal, reset = event.clearLocal)
     }
 
     private fun installBootstrapState(
@@ -3596,9 +4270,17 @@ class TimerRepository(
         } ?: return false
         try {
             mutationLock.commitAndInstall {
-                val event = transitionCommitter.commit(RepositoryTimerCommandBatchTransition(mutation))
-                clearMutationStorageNotice()
-                installTimerMutation(event.plan)
+                if (currentEventLogState() != null) {
+                    commitEventLogActionsLocked(
+                        EventLogRuntime.commandActions(mutation.commands, mutation.dependencies),
+                        baseLocal = mutation.local,
+                        baseSettings = mutation.settings,
+                    )
+                } else {
+                    val event = transitionCommitter.commit(RepositoryTimerCommandBatchTransition(mutation))
+                    clearMutationStorageNotice()
+                    installTimerMutation(event.plan)
+                }
             }
         } catch (error: CancellationException) {
             throw error
@@ -3614,7 +4296,7 @@ class TimerRepository(
         if (!onlyIfExpired) return true
         return current.id == local.ownedTimerId &&
             current.status == TimerStatus.Running &&
-            TimerPresentation.elapsedAt(current) >= current.plannedDurationMs
+            TimerPresentation.elapsedAt(current) >= current.elapsedLimitMs
     }
 
     // R54-A17: rebuilds project at the deterministic horizon, the newest
@@ -3665,7 +4347,12 @@ class TimerRepository(
         return saved
     }
 
-    private suspend fun commitTimerCommand(type: String, startingPhase: String?): Boolean {
+    private suspend fun commitTimerCommand(
+        type: String,
+        startingPhase: String?,
+        plannedDurationMsOverride: Long? = null,
+        openEnded: Boolean = false,
+    ): Boolean {
         if (mutationsBlocked()) return false
         val state = timerMutationState()
         if (!mutationCoordinator.acceptsCommand(state, type)) return false
@@ -3678,14 +4365,28 @@ class TimerRepository(
                     startingPhase = startingPhase,
                     reservation = reservation,
                     physicalNowMs = currentTimeMillis(),
+                    plannedDurationMsOverride = plannedDurationMsOverride,
+                    openEnded = openEnded,
                 ),
             )
         } ?: return false
+        return commitTimerMutationLocked(mutation)
+    }
+
+    private suspend fun commitTimerMutationLocked(mutation: TimerCommandMutationPlan): Boolean {
         try {
             mutationLock.commitAndInstall {
-                val event = transitionCommitter.commit(RepositoryTimerCommandTransition(mutation))
-                clearMutationStorageNotice()
-                installTimerMutation(event.plan)
+                if (currentEventLogState() != null) {
+                    commitEventLogActionsLocked(
+                        EventLogRuntime.commandActions(mutation.commands, mutation.dependencies),
+                        baseLocal = mutation.local,
+                        baseSettings = mutation.settings,
+                    )
+                } else {
+                    val event = transitionCommitter.commit(RepositoryTimerCommandTransition(mutation))
+                    clearMutationStorageNotice()
+                    installTimerMutation(event.plan)
+                }
             }
         } catch (error: CancellationException) {
             throw error
@@ -3736,10 +4437,19 @@ class TimerRepository(
             .takeIf { type == TaskOperationType.Upsert && pendingTaskDeletionWindow.beginSupersede(it) }
         try {
             mutationLock.commitAndInstall {
-                val event = transitionCommitter.commit(RepositoryTaskTransition(mutation))
-                superseded?.let(pendingTaskDeletionWindow::supersede)
-                clearMutationStorageNotice()
-                installTaskMutation(event.plan)
+                if (currentEventLogState() != null) {
+                    val actions = listOfNotNull(
+                        EventLogRuntime.taskOperationAction(mutation.operation, coreJsonCaller),
+                        mutation.selectedOperation?.let(EventLogRuntime::selectedTaskAction),
+                    )
+                    commitEventLogActionsLocked(actions, baseLocal = mutation.local)
+                    superseded?.let(pendingTaskDeletionWindow::supersede)
+                } else {
+                    val event = transitionCommitter.commit(RepositoryTaskTransition(mutation))
+                    superseded?.let(pendingTaskDeletionWindow::supersede)
+                    clearMutationStorageNotice()
+                    installTaskMutation(event.plan)
+                }
             }
         } catch (error: CancellationException) {
             throw error
@@ -3779,8 +4489,7 @@ class TimerRepository(
     private fun taskFromSharedCore(title: String): FocusTask? {
         val value = try {
             val input = json.encodeToString(mapOf("title" to title))
-            sharedCoreDispatch?.invoke("task.identity.v1", input)
-                ?: sharedCore.dispatch("task.identity.v1", input)
+            coreDispatch("task.identity.v1", input)
         } catch (error: SharedCoreException.Operation) {
             // expected-silent: invalid task input surfaces as validation notice, not a crash.
             notice = appContext.getString(
@@ -3825,12 +4534,19 @@ class TimerRepository(
 
     // R52-A03: internal so the repo-boundary claim-persistence leg drives the real host.
     internal fun centralizedSyncRuntimeHost() = object : CentralizedSyncRuntimeHost {
-        override fun snapshot(): CentralizedSyncRuntimeSnapshot = centralizedAccountSync.runtimeSnapshot(
-            centralized = replicationMode() == ReplicationMode.CENTRALIZED,
-            pendingQueuesEmpty = pendingQueuesEmpty(),
-            localRevision = if (::local.isInitialized) local.revision else 0L,
-            legacyAdoptionPending = ::local.isInitialized && LegacyDependencyStartup.pending(local),
-        )
+        override fun snapshot(): CentralizedSyncRuntimeSnapshot {
+            val eventLog = currentEventLogState()
+            return centralizedAccountSync.runtimeSnapshot(
+                centralized = replicationMode() == ReplicationMode.CENTRALIZED,
+                pendingQueuesEmpty = pendingQueuesEmpty(),
+                localRevision = if (::local.isInitialized) local.revision else 0L,
+                legacyAdoptionPending = ::local.isInitialized && LegacyDependencyStartup.pending(local),
+                eventLogPresent = eventLog != null,
+                eventLogActive = eventLog?.active == true,
+                eventLogEpoch = eventLog?.logEpoch ?: 1L,
+                eventLogLastSeq = eventLog?.lastSeq ?: 0L,
+            )
+        }
 
         override fun accountGeneration(): Long = accountWorkspaceController.generation
 
@@ -3839,6 +4555,7 @@ class TimerRepository(
             val state = snapshot()
             return RevisionStreamAdmission(
                 accountGeneration = admission.generation,
+                accountId = user?.id,
                 eligible = !admission.deletionQuarantined && state.signedIn && state.centralized &&
                     !state.resolutionPending && !state.accountSwitchPending,
             )
@@ -3846,6 +4563,12 @@ class TimerRepository(
 
         override suspend fun prepareSyncAttempt(identity: SyncAttemptIdentity): SyncAttempt? =
             actionMutex.withLock { this@TimerRepository.prepareSyncAttempt(identity) }
+
+        override suspend fun prepareEventLogSyncAttempt(identity: SyncAttemptIdentity): EventLogSyncAttempt? =
+            actionMutex.withLock { this@TimerRepository.prepareEventLogSyncAttempt(identity) }
+
+        override suspend fun adoptEventLog(identity: SyncAttemptIdentity): Boolean =
+            actionMutex.withLock { this@TimerRepository.adoptEventLog(identity) }
 
         override suspend fun accept(event: CentralizedSyncRuntimeEvent) {
             acceptCentralizedSyncRuntimeEvent(event)
@@ -3860,6 +4583,7 @@ class TimerRepository(
                 }
             }
             is CentralizedSyncRuntimeEvent.SyncResponseReady -> acceptSyncSnapshot(event)
+            is CentralizedSyncRuntimeEvent.EventLogSyncResponseReady -> acceptEventLogSyncSnapshot(event)
             is CentralizedSyncRuntimeEvent.AuthenticationExpired -> expireSyncAuthentication(event.identity)
             is CentralizedSyncRuntimeEvent.RevisionAuthenticationExpired ->
                 expireRevisionAuthentication(event.accountGeneration)
@@ -3942,6 +4666,26 @@ class TimerRepository(
         centralizedSyncRuntime.requestSync(force)
     }
 
+    internal fun requestBackgroundSync() {
+        centralizedSyncRuntime.requestSync(force = true)
+    }
+
+    @Volatile private var lastRestoreTransientGeneration: Long? = null
+
+    internal suspend fun performBackgroundSync(): Boolean {
+        initialize()
+        if (!initialized.isCompleted) return false
+        val currentGeneration = accountWorkspaceController.generation
+        if (replicationMode() == ReplicationMode.CENTRALIZED && lastRestoreTransientGeneration == currentGeneration) {
+            return false
+        }
+        val passSucceeded = centralizedSyncRuntime.runBackgroundSyncPass()
+        if (replicationMode() == ReplicationMode.CENTRALIZED && lastRestoreTransientGeneration == accountWorkspaceController.generation) {
+            return false
+        }
+        return passSucceeded
+    }
+
     // The repository scope outlives the cancelled caller.
     private fun handOffIrohFollowUp(captured: Boolean) {
         scope.launch { afterLocalMutation(captured) }
@@ -3997,6 +4741,7 @@ class TimerRepository(
     private fun checkpointEligible(): Boolean =
         ::local.isInitialized && replicationMode() != ReplicationMode.IROH &&
             local.ownerUserId == null && user == null && safeHeadOrNull() == null &&
+            local.eventLogStateJson == null &&
             !localMutationCorrupted && local.accountDeletionState == null &&
             pendingBootstrapResolution == null && legacyDependencyGate() == LegacyDependencyGate.Open
 
@@ -4005,15 +4750,141 @@ class TimerRepository(
 
     private fun replicationMode(): ReplicationMode = replication?.mode ?: ReplicationMode.CENTRALIZED
 
-    suspend fun reloadWorkspace(mode: ReplicationMode = replicationMode()) {
-        actionMutex.withLock {
+    suspend fun reloadWorkspace(
+        mode: ReplicationMode = replicationMode(),
+        suppressExpiryTimerId: String? = null,
+    ) {
+        var savedBreak = false
+        mutationLock.withLock {
             if (!workspaceReloadAdmitted(mode)) return@withLock
+            // The finish attempt's own reloads name their timer. Any other reload carries new data.
+            if (suppressExpiryTimerId == null) failedExpiryTimerId = null
+            val previousTimer = pendingNaturalExpiryTimer ?: projection.timer
+            val workspaceKey = workspaceReloadKey(mode)
+            val sameIrohRoom = mode == ReplicationMode.IROH && lastReloadedWorkspaceKey == workspaceKey
+            val previousCompletedIds = if (sameIrohRoom) {
+                lastReconciledCompletedIds
+            } else {
+                completedTimerIds(effectiveProjectedTimer(), projection.history)
+            }
             installStoredWorkspace(timerStore.loadWorkspace())
+            lastReloadedWorkspaceKey = workspaceKey
+            openTaskPlans()
+            restoreEventLogBoardProjectionLocked()
+            val current = effectiveProjectedTimer()
+            if (sameIrohRoom) {
+                savedBreak = reconcileReloadedIrohCompletionLocked(
+                    previousTimer,
+                    previousCompletedIds,
+                    suppressExpiryTimerId,
+                )
+            }
+            if (suppressExpiryTimerId == null || current?.id != suppressExpiryTimerId) {
+                lastReconciledCompletedIds = completedTimerIds(current, projection.history)
+                pendingNaturalExpiryTimer = null
+            }
+            publish()
             adoptReloadedLegacyDependencies()
         }
+        if (savedBreak) afterLocalMutation()
         if (mode == ReplicationMode.CENTRALIZED && foreground) {
             centralizedSyncRuntime.requestRevisionOpen()
         }
+    }
+
+    private fun workspaceReloadKey(mode: ReplicationMode): String =
+        "${mode.name}:${networkState.roomId.orEmpty()}"
+
+    private suspend fun reconcileReloadedIrohCompletionLocked(
+        previousTimer: CanonicalTimer?,
+        previousCompletedIds: Set<String>,
+        suppressExpiryTimerId: String?,
+    ): Boolean {
+        val current = effectiveProjectedTimer()
+        if (previousTimer?.status == TimerStatus.Running &&
+            current?.id == previousTimer.id &&
+            current.status == TimerStatus.Completed &&
+            current.lastIntent?.type != CommandType.Finish
+        ) {
+            pendingNaturalExpiryTimer = previousTimer
+            if (current.id == suppressExpiryTimerId) return false
+            return applyIrohExpiryLocked(previousTimer).savedBreak
+        }
+        val filteredPrevious = if (suppressExpiryTimerId != null) {
+            previousCompletedIds + suppressExpiryTimerId
+        } else {
+            previousCompletedIds
+        }
+        val nextPhase = nextPhaseAfterCompletion(filteredPrevious, current, projection.history) ?: return false
+        // With no timer left, the peer already skipped the session it finished, so the break is
+        // over too.
+        persistSelectedPhaseLocked(if (current == null) TimerPhase.Focus else nextPhase)
+        return false
+    }
+
+    private fun completedTimerIds(timer: CanonicalTimer?, history: List<HistoryItem>): Set<String> {
+        val ids = history.asSequence()
+            .filter { it.status == TimerStatus.Completed }
+            .map(HistoryItem::timerId)
+            .toMutableSet()
+        if (timer != null && timer.status == TimerStatus.Completed) ids += timer.id
+        return ids
+    }
+
+    private fun completedItems(timer: CanonicalTimer?, history: List<HistoryItem>): List<HistoryItem> {
+        val completed = history.filter { it.status == TimerStatus.Completed }
+        if (timer == null || timer.status != TimerStatus.Completed) return completed
+        if (completed.any { it.timerId == timer.id }) return completed
+        return completed + HistoryItem(
+            id = "canonical-completion:${timer.id}",
+            timerId = timer.id,
+            commandId = timer.lastIntent?.commandId ?: "remote-completion:${timer.id}",
+            phase = timer.phase,
+            status = timer.status,
+            plannedDurationMs = timer.plannedDurationMs,
+            completedAt = timer.anchorAt,
+            endedAt = timer.anchorAt,
+            taskId = timer.taskId,
+        )
+    }
+
+    private fun nextPhaseAfterCompletion(
+        previousCompletedIds: Set<String>,
+        nextTimer: CanonicalTimer?,
+        nextHistory: List<HistoryItem>,
+    ): String? {
+        val completions = completedItems(nextTimer, nextHistory)
+        val newest = completions
+            .filter { it.phase in TimerPhase.all }
+            .maxWithOrNull(compareBy({ completionInstant(it) }, { it.timerId }, { it.id }))
+            ?: return null
+        if (newest.timerId in previousCompletedIds) return null
+        // A completion ends the phase that ran. Another phase that the person picked here stays,
+        // as it does on the other clients.
+        if (settings.phaseChosenByUser && settings.selectedPhase != newest.phase) return null
+        val occurredAt = newest.completedAt ?: newest.endedAt
+            ?: Instant.ofEpochMilli(currentTimeMillis()).toString()
+        return coreCompletion.finishApplied(
+            CoreFinishAppliedInput(
+                commandId = newest.commandId?.takeIf(String::isNotEmpty)
+                    ?: "remote-completion:${newest.timerId}",
+                timerId = newest.timerId,
+                phase = newest.phase,
+                occurredAt = occurredAt,
+                history = completions,
+                autoStartBreaks = false,
+                localDeviceId = local.deviceId,
+                ownedTimerId = local.ownedTimerId,
+                reference = completionInstant(newest),
+                zoneId = ZoneId.systemDefault(),
+            ),
+        ).selectedPhase
+    }
+
+    private fun completionInstant(item: HistoryItem): Instant {
+        val raw = item.completedAt ?: item.endedAt
+        return raw?.let { runCatching { Instant.parse(it) }.getOrNull() }
+            ?: Instant.ofEpochMilli(currentTimeMillis())
     }
 
     private fun workspaceReloadAdmitted(mode: ReplicationMode): Boolean =
@@ -4038,7 +4909,7 @@ class TimerRepository(
         knownTasks = stored.knownTasks
         user = stored.user
         authStatus = if (user != null && auth.hasTokens()) AuthStatus.SignedIn else AuthStatus.SignedOut
-        conflict = networkState.conflict?.let { appContext.getString(R.string.iroh_room_immutable_operation_conflict) }
+        conflict = null
         projectionCheckpoints.install(stored.projectionCheckpoint, fullProjectionRequest().pending)
         rebuildProjections()
         openTaskCompletions()
@@ -4061,12 +4932,391 @@ class TimerRepository(
         }
     }
 
-    private fun pendingQueuesEmpty(): Boolean =
-        pending.isEmpty() &&
+    private fun pendingQueuesEmpty(): Boolean {
+        val eventLog = currentEventLogState()
+        // Pending is what the server lacks. Peers fetch the events of a room themselves.
+        if (eventLog != null && RoomEventLog.isRoomLog(eventLog.ownerId)) return true
+        if (eventLog != null) return eventLog.active && eventLog.pendingEventCount == 0
+        return pending.isEmpty() &&
             pendingTaskOperations.isEmpty() &&
             pendingDurationOperations.isEmpty() &&
             pendingAutoStartOperations.isEmpty() &&
             pendingSelectedTaskOperations.isEmpty()
+    }
+
+    private val sealedHistory by lazy {
+        SealedHistory(dao) { operation, input -> coreDispatch(operation, input).toString() }
+    }
+    private val coreJsonCaller: CoreJsonCaller get() = sealedHistory.completingCoreCall
+
+    @Volatile private var cachedEventLog: Pair<String, PersistedEventLogState>? = null
+
+    private fun currentEventLogState(): PersistedEventLogState? {
+        if (!::local.isInitialized) return null
+        val raw = local.eventLogStateJson ?: return null
+        val cached = cachedEventLog
+        val parsed = if (cached != null && cached.first == raw) {
+            cached.second
+        } else {
+            EventLogRuntime.parseState(local)?.also { cachedEventLog = raw to it }
+        } ?: return null
+        val roomIsOpen = replicationMode() == ReplicationMode.IROH
+        if (RoomEventLog.isRoomLog(parsed.ownerId) != roomIsOpen) return null
+        if (roomIsOpen) return parsed
+        val owner = local.ownerUserId
+        if (owner != null && parsed.ownerId != null && parsed.ownerId != owner) return null
+        return parsed
+    }
+
+    private suspend fun fetchBootstrapOrNullForV2(profile: User): TimedBootstrap? {
+        val existing = actionMutex.withLock { currentEventLogState() }
+        if (existing != null && existing.ownerId == profile.id) return null
+        return try {
+            fetchTimedBootstrap()
+        } catch (error: ApiException) {
+            if (error.statusCode == 409 && error.message == "sync v2 required") null else throw error
+        }
+    }
+
+    private suspend fun completeEventLogAuthentication(
+        profile: User,
+        identity: AccountAttemptIdentity,
+    ): Boolean {
+        val adopted = actionMutex.withLock {
+            if (!isCurrent(identity) || localMutationCorrupted || accountNetworkBlocked()) {
+                return@withLock false
+            }
+            TimerSyncValidation.validateUser(profile)
+            val boundOwnerId = local.ownerUserId ?: pendingBootstrapResolution?.ownerUserId
+            if (boundOwnerId != null && boundOwnerId != profile.id) {
+                throw ProfileProtocolException("Sign out before switching accounts.")
+            }
+            val nextLocal = nextEventLogAuthLocal(profile)
+            timerStore.saveState(nextLocal)
+            if (pendingBootstrapResolution != null) timerStore.discardBootstrapResolution()
+            installEventLogAuthStateLocked(nextLocal, profile)
+            true
+        }
+        if (adopted) {
+            centralizedSyncRuntime.requestSync(force = true)
+            centralizedSyncRuntime.requestRevisionOpen()
+        }
+        return adopted
+    }
+
+    private fun nextEventLogAuthLocal(profile: User): LocalStateEntity {
+        val profileJson = json.encodeToString(profile)
+        if (currentEventLogState() != null) {
+            return local.copy(ownerUserId = profile.id, userJson = profileJson)
+        }
+        val hasPendingBoard = taskCompletions.journal.waiting.isNotEmpty() || taskPlans.pending.isNotEmpty()
+        return EventLogRuntime.beginAdoption(
+            local = local.copy(ownerUserId = profile.id, userJson = profileJson),
+            queuesEmpty = legacyQueuesEmpty(),
+            hasPendingBoardEdits = hasPendingBoard,
+        )
+    }
+
+    private suspend fun installEventLogAuthStateLocked(nextLocal: LocalStateEntity, profile: User) {
+        local = nextLocal
+        user = profile
+        authStatus = AuthStatus.SignedIn
+        accountWorkspaceController.advanceGeneration(AccountWorkspaceReason.AuthenticationCompleted)
+        accountWorkspaceController.clearAccountSwitch(AccountWorkspaceReason.AuthenticationCompleted)
+        accountWorkspaceController.clearBootstrap(AccountWorkspaceReason.AuthenticationCompleted)
+        pendingBootstrapResolution = null
+        accountSwitch = null
+        historyResolution = null
+        conflict = null
+        terminalSyncError = null
+        notice = null
+        openTaskCompletions(adoptLocal = false, reset = false)
+        openTaskPlans(adoptLocal = false, reset = false)
+        restoreEventLogBoardProjectionLocked()
+        publish()
+        scheduleAlarm()
+    }
+
+    private suspend fun restoreEventLogBoardProjectionLocked() {
+        try {
+            val persisted = currentEventLogState() ?: return
+            if (!persisted.active) return
+            val projection = EventLogRuntime.reduceProjection(persisted, coreJsonCaller, currentTimeMillis())
+            val liveIds = projection.tasks.mapTo(mutableSetOf()) { it.id }
+            taskCompletions.installEventLogCompletions(projection.taskCompletions, liveIds)
+            completionSyncError = false
+            taskPlans.installEventLogPlans(
+                projection.taskPlans,
+                currentLocalDay(),
+                projection.tasks,
+                taskCompletions.journal.completed,
+            )
+            planSyncError = false
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            CrashReporter.report(error)
+            completionSyncError = true
+            planSyncError = true
+        }
+    }
+
+    private suspend fun adoptEventLog(identity: SyncAttemptIdentity): Boolean {
+        if (!currentSyncAttempt(identity)) return false
+        val hasPendingBoardEdits = taskCompletions.journal.waiting.isNotEmpty() || taskPlans.pending.isNotEmpty()
+        val adopted = EventLogRuntime.beginAdoption(
+            local = local,
+            queuesEmpty = legacyQueuesEmpty(),
+            hasPendingBoardEdits = hasPendingBoardEdits,
+        )
+        timerStore.saveState(adopted)
+        local = adopted
+        return true
+    }
+
+    private fun legacyQueuesEmpty(): Boolean =
+        pending.isEmpty() && pendingTaskOperations.isEmpty() &&
+            pendingDurationOperations.isEmpty() && pendingAutoStartOperations.isEmpty() &&
+            pendingSelectedTaskOperations.isEmpty()
+
+    private fun prepareEventLogSyncAttempt(identity: SyncAttemptIdentity): EventLogSyncAttempt? {
+        if (historyResolution != null || accountSwitch != null) return null
+        if (identity.accountGeneration != accountWorkspaceController.generation ||
+            authStatus != AuthStatus.SignedIn || replicationMode() != ReplicationMode.CENTRALIZED
+        ) return null
+        val persisted = currentEventLogState() ?: return null
+        activeSyncAttempt = identity
+        val request = EventLogRuntime.buildSyncRequest(persisted, coreJsonCaller)
+        val sentPhysicalMs = currentTimeMillis()
+        val sentElapsedRealtimeMs = elapsedRealtimeMillis()
+        syncing = true
+        retrying = false
+        publish()
+        return EventLogSyncAttempt(
+            identity,
+            request,
+            sentPhysicalMs,
+            sentElapsedRealtimeMs,
+            selectedPhaseGeneration,
+            sealedHistory.heldFor(EventLogRuntime.persistedForSyncRequest(persisted).snapshot),
+        )
+    }
+
+    private suspend fun acceptEventLogSyncSnapshot(
+        event: CentralizedSyncRuntimeEvent.EventLogSyncResponseReady,
+    ) {
+        val outcome = actionMutex.withLock { acceptEventLogSyncSnapshotLocked(event) } ?: return
+        if (outcome.activated) {
+            centralizedSyncRuntime.closeRevisionStream()
+            centralizedSyncRuntime.requestRevisionOpen()
+        }
+        outcome.divergence?.let { reportSyncDivergenceAsync(event.attempt.request.deviceId, it) }
+        if (outcome.retrySuggested || outcome.healTriggered) {
+            centralizedSyncRuntime.requestSync(force = true)
+        }
+    }
+
+    /**
+     * Folding completes a session whose deadline is before a folded event. The device that runs the
+     * session could then not finish it and start the break, so the fold waits for a later page.
+     */
+    private fun foldableResponse(response: SyncV2Response): SyncV2Response =
+        if (ownedSessionRuns()) response.copy(compactedSeq = null) else response
+
+    private fun ownedSessionRuns(): Boolean = canonicalTimer?.let {
+        it.status == TimerStatus.Running && it.id == local.ownedTimerId
+    } == true
+
+    private suspend fun acceptEventLogSyncSnapshotLocked(
+        event: CentralizedSyncRuntimeEvent.EventLogSyncResponseReady,
+    ): EventLogSyncOutcome? {
+        if (!currentSyncAttempt(event.attempt.identity)) return null
+        val persisted = currentEventLogState() ?: return null
+        sealedHistory.storeForPage(
+            event.response,
+            EventLogRuntime.persistedForSyncRequest(persisted).snapshot,
+            event.historySegments,
+        )
+        val (nextPersisted, synced) = EventLogRuntime.applySyncResponse(
+            persisted, foldableResponse(event.response), event.attempt.request, coreJsonCaller,
+        )
+        val result = synced.copy(
+            projection = EventLogRuntime.withOwnedSessionOpen(
+                nextPersisted, synced.projection, local.ownedTimerId, coreJsonCaller,
+            ),
+        )
+        val clockSample = trustedClock.sampleServerTimeMs(
+            serverMs = event.response.serverTimeMs,
+            sentPhysicalMs = event.attempt.sentPhysicalMs,
+            sentElapsedRealtimeMs = event.attempt.sentElapsedRealtimeMs,
+            receivedPhysicalMs = event.receivedPhysicalMs,
+            receivedElapsedRealtimeMs = event.receivedElapsedRealtimeMs,
+        )
+        val (nextLocal, nextSettings) = eventLogSyncLocalState(
+            persisted,
+            nextPersisted,
+            result,
+            event.response.serverTimeMs,
+            clockSample,
+            event.attempt.selectedPhaseGeneration,
+        )
+        timerStore.saveMutationState(nextLocal, emptyLegacyQueues(), emptyMap())
+        trustedClock.install(clockSample)
+        activeSyncAttempt = null
+        syncing = false
+        retrying = false
+        lastSyncAtMs = currentTimeMillis()
+        if (result.rejected.isNotEmpty()) {
+            conflict = "Server rejected ${result.rejected.size} queued changes."
+        }
+        installEventLogProjectionLocked(nextLocal, nextSettings, result.projection, trustedClock.now(nextLocal, clockSample))
+        sealedHistory.keepOnly(
+            segmentRefs(nextPersisted.snapshot).keys + segmentRefs(nextPersisted.healingStaging?.snapshot).keys,
+        )
+        return result
+    }
+
+    private fun eventLogSyncLocalState(
+        previous: PersistedEventLogState,
+        nextPersisted: PersistedEventLogState,
+        result: EventLogSyncOutcome,
+        serverTimeMs: Long,
+        clockSample: ServerClockSample,
+        attemptPhaseGeneration: Long,
+    ): Pair<LocalStateEntity, TimerSettings> {
+        val previousCompletedIds = completedTimerIds(canonicalTimer, canonicalHistory)
+        val (projectedLocal, projectedSettings) = EventLogRuntime.applyProjectionToLocal(
+            local, nextPersisted, result.projection, settings, json,
+        )
+        val advancedPhase = if (previous.active && attemptPhaseGeneration == selectedPhaseGeneration) {
+            nextPhaseAfterCompletion(previousCompletedIds, result.projection.canonicalTimer, result.projection.history)
+        } else {
+            null
+        }
+        val nextSettings = if (advancedPhase != null && advancedPhase != projectedSettings.selectedPhase) {
+            projectedSettings.advancingPhase(advancedPhase)
+        } else {
+            projectedSettings
+        }
+        val hlcWallMs = if (result.restampedCount > 0) {
+            maxOf(nextPersisted.maxAtMs, serverTimeMs)
+        } else {
+            maxOf(projectedLocal.hlcWallMs, serverTimeMs)
+        }
+        val nextLocal = projectedLocal.copy(
+            settingsJson = json.encodeToString(nextSettings),
+            hlcWallMs = hlcWallMs,
+            serverClockOffsetMs = clockSample.offsetMs,
+            serverClockUncertaintyMs = clockSample.uncertaintyMs,
+            serverClockSamplePhysicalMs = clockSample.midpointPhysicalMs,
+            serverClockSampleElapsedRealtimeMs = clockSample.midpointElapsedRealtimeMs,
+            serverClockBootId = trustedClock.bootId(),
+        )
+        return nextLocal to nextSettings
+    }
+
+    private fun reportSyncDivergenceAsync(deviceId: String, mismatch: EventLogFingerprintMismatch) {
+        scope.launch {
+            try {
+                auth.authorized { token ->
+                    api.reportSyncDivergence(
+                        token,
+                        me.egigoka.pomodorough.data.api.SyncDivergenceReportRequest(
+                            deviceId = deviceId,
+                            logEpoch = mismatch.logEpoch,
+                            headSeq = mismatch.headSeq,
+                            expectedFingerprint = mismatch.expected,
+                            localFingerprint = mismatch.actual,
+                        ),
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                CrashReporter.report(error)
+            }
+        }
+    }
+
+    private suspend fun commitEventLogActionsLocked(
+        actions: List<Pair<String?, kotlinx.serialization.json.JsonObject>>,
+        baseLocal: LocalStateEntity = local,
+        baseSettings: TimerSettings = settings,
+    ) {
+        val persisted = currentEventLogState()
+            ?: throw SyncProtocolException("Event log not initialized.")
+        val wallNowMs = trustedClock.sampledNowOrNull(
+            baseLocal,
+            retainedWallMs = maxOf(baseLocal.hlcWallMs, persisted.maxAtMs),
+        ) ?: currentTimeMillis()
+        val (nextPersisted, recorded) = EventLogRuntime.recordActions(
+            persisted, actions, wallNowMs, coreJsonCaller,
+        )
+        // A break that is already over needs no finish and no alert. Focus comes next.
+        val breakIsOver = EventLogRuntime.startedAnEndedBreak(actions, recorded)
+        val ownedTimerId = baseLocal.ownedTimerId.takeUnless { breakIsOver }
+        val projection = EventLogRuntime.withOwnedSessionOpen(
+            nextPersisted, recorded, ownedTimerId, coreJsonCaller,
+        )
+        val (nextLocal, nextSettings) = EventLogRuntime.applyProjectionToLocal(
+            baseLocal.copy(ownedTimerId = ownedTimerId),
+            nextPersisted,
+            projection,
+            if (breakIsOver) baseSettings.advancingPhase(TimerPhase.Focus) else baseSettings,
+            json,
+        )
+        timerStore.saveMutationState(nextLocal, emptyLegacyQueues(), emptyMap())
+        clearMutationStorageNotice()
+        installEventLogProjectionLocked(nextLocal, nextSettings, projection, projectionNowMs = wallNowMs)
+    }
+
+    private fun emptyLegacyQueues() = PendingSyncQueues(
+        commands = emptyList(),
+        taskOperations = emptyList(),
+        durationOperations = emptyList(),
+        autoStartOperations = emptyList(),
+        selectedTaskOperations = emptyList(),
+    )
+
+    private suspend fun installEventLogProjectionLocked(
+        nextLocal: LocalStateEntity,
+        nextSettings: TimerSettings,
+        eventProjection: EventLogReduceProjection,
+        projectionNowMs: Long,
+    ) {
+        local = nextLocal
+        if (nextSettings.selectedPhase != settings.selectedPhase) selectedPhaseGeneration += 1L
+        settings = nextSettings
+        pending = emptyList()
+        pendingTaskOperations = emptyList()
+        pendingDurationOperations = emptyList()
+        pendingAutoStartOperations = emptyList()
+        pendingSelectedTaskOperations = emptyList()
+        commandDependencies = emptyMap()
+        neverSentProof = CoreNeverSentProof()
+        canonicalTimer = eventProjection.canonicalTimer
+        canonicalHistory = eventProjection.history
+        canonicalTasks = eventProjection.tasks
+        canonicalAutoStartBreaks = eventProjection.autoStartBreaks
+        knownTasks = eventProjection.tasks.associateBy(FocusTask::id)
+        // The tick and the alarm that finish the owned session follow only a running timer.
+        val projected = projectSynchronizedState(
+            now = if (ownedSessionRuns()) null else Instant.ofEpochMilli(projectionNowMs),
+        )
+        installCoreProjection(projected, commands = emptyList())
+        val liveIds = eventProjection.tasks.mapTo(mutableSetOf()) { it.id }
+        taskCompletions.installEventLogCompletions(eventProjection.taskCompletions, liveIds)
+        completionSyncError = false
+        taskPlans.installEventLogPlans(
+            eventProjection.taskPlans,
+            currentLocalDay(),
+            eventProjection.tasks,
+            taskCompletions.journal.completed,
+        )
+        planSyncError = false
+        publish()
+        scheduleAlarm()
+    }
 
     private suspend fun prepareSyncAttempt(identity: SyncAttemptIdentity): SyncAttempt? {
         if (historyResolution != null || accountSwitch != null) return null
@@ -4112,8 +5362,60 @@ class TimerRepository(
         return attempt
     }
 
+    private suspend fun executeCentralizedSync(request: SyncRequest): SyncResponse {
+        val wireRequest = if (supportsOpenEnded == false) stripOpenEndedForWire(request) else request
+        return try {
+            auth.authorized { api.sync(it, wireRequest) }.also { response ->
+                response.serverSupportsOpenEnded?.let { supportsOpenEnded = it }
+            }
+        } catch (error: ApiException) {
+            if (supportsOpenEnded == null && error.statusCode == 400 &&
+                error.serverSupportsOpenEnded == false && hasOpenEndedStart(wireRequest)
+            ) {
+                supportsOpenEnded = false
+                auth.authorized { api.sync(it, stripOpenEndedForWire(request)) }.also { response ->
+                    response.serverSupportsOpenEnded?.let { supportsOpenEnded = it }
+                }
+            } else {
+                throw error
+            }
+        }
+    }
+
+    private fun hasOpenEndedStart(request: SyncRequest): Boolean =
+        request.commands.any { it.type == CommandType.Start && it.openEnded != null }
+
+    private fun stripOpenEndedForWire(request: SyncRequest): SyncRequest =
+        if (!hasOpenEndedStart(request)) request
+        else request.copy(commands = stripOpenEndedCommands(request.commands))
+
+    private fun bootstrapResolutionWireRequest(
+        request: BootstrapResolutionRequest,
+        bootstrap: SyncResponse,
+    ): BootstrapResolutionRequest =
+        if (supportsOpenEnded == false || bootstrap.serverSupportsOpenEnded == false) {
+            stripOpenEndedForWire(request)
+        } else {
+            request
+        }
+
+    private fun stripOpenEndedForWire(request: BootstrapResolutionRequest): BootstrapResolutionRequest =
+        if (request.commands.none { it.type == CommandType.Start && it.openEnded != null }) request
+        else request.copy(commands = stripOpenEndedCommands(request.commands))
+
+    private fun stripOpenEndedCommands(commands: List<TimerCommand>): List<TimerCommand> =
+        commands.map { command ->
+            if (command.type == CommandType.Start && command.openEnded != null) {
+                command.copy(openEnded = null)
+            } else {
+                command
+            }
+        }
+
     private suspend fun acceptSyncSnapshot(event: CentralizedSyncRuntimeEvent.SyncResponseReady) {
         val incarnation = event.response.taskCompletionIncarnation
+        val planIncarnation = event.response.taskPlanIncarnation
+        event.response.serverSupportsOpenEnded?.let { supportsOpenEnded = it }
         val accepted = actionMutex.withLock {
             if (!currentSyncAttempt(event.attempt.identity)) return@withLock false
             applySyncResponse(event.attempt, event.response, event.receivedPhysicalMs, event.receivedElapsedRealtimeMs)
@@ -4124,16 +5426,67 @@ class TimerRepository(
                 lastSyncedCompletionIncarnation = null
                 lastSyncedCompletionRevision = null
             }
+            planSupported = planIncarnation != null
+            if (!planSupported) planSyncError = false
             publish()
             true
         }
+        val serverTaskIds = event.response.tasks.map { it.id }.toSet()
         if (accepted && incarnation != null) {
             syncTaskCompletions(
                 event.attempt.accountGeneration,
                 incarnation,
                 event.response.revision,
-                event.response.tasks.map { it.id }.toSet(),
+                serverTaskIds,
             )
+        }
+        if (accepted && planIncarnation != null) {
+            syncTaskPlans(event.attempt.accountGeneration, planIncarnation, serverTaskIds)
+        }
+    }
+
+    private suspend fun syncTaskPlans(generation: Long, incarnation: String, serverTaskIds: Set<String>) {
+        try {
+            val sent = actionMutex.withLock {
+                if (!acceptsCompletions(generation)) return@withLock null
+                if (unreadPlansOpen != null) {
+                    openTaskPlans()
+                    publish()
+                    if (unreadPlansOpen != null) return@withLock null
+                }
+                taskPlans.bindIncarnation(incarnation)
+                taskPlans.uploadRequest(serverTaskIds)
+            } ?: return
+            val response = auth.authorized { token ->
+                if (!actionMutex.withLock { acceptsCompletions(generation) }) return@authorized null
+                api.taskPlans(token, incarnation, sent)
+            } ?: return
+            actionMutex.withLock {
+                if (!acceptsCompletions(generation) || taskPlans.incarnation != incarnation) return@withLock
+                val hasMore = taskPlans.receiveSync(
+                    sent = sent,
+                    response = response,
+                    activeTaskIds = tasks.map { it.id }.toSet(),
+                    serverTaskIds = serverTaskIds,
+                    today = currentLocalDay(),
+                    tasks = tasks,
+                    completedTaskIds = taskCompletions.journal.completed,
+                    nowMs = currentTimeMillis(),
+                )
+                planSyncError = false
+                publish()
+                if (hasMore) requestSync(force = true)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            // expected-silent: network or server rejection surfaces in Settings and Today via planSyncError.
+            actionMutex.withLock {
+                if (!acceptsCompletions(generation)) return@withLock
+                planSupported = error !is ApiException || error.statusCode != 404
+                planSyncError = planSupported && uploadablePendingTaskPlans().isNotEmpty()
+                publish()
+            }
         }
     }
 
@@ -4176,7 +5529,8 @@ class TimerRepository(
             actionMutex.withLock {
                 if (!acceptsCompletions(generation)) return@withLock
                 completionSupported = error !is ApiException || error.statusCode != 404
-                completionSyncError = completionSupported
+                completionSyncError = completionSupported &&
+                    tasks.any { it.id in taskCompletions.journal.waiting }
                 lastSyncedCompletionRevision = null
                 publish()
             }
@@ -4198,20 +5552,21 @@ class TimerRepository(
             receivedPhysicalMs,
             receivedElapsedRealtimeMs,
         )
+        val effectiveResponse = preserveLegacyOpenEnded(response, attempt.request.commands)
         val delta = trustedClock.responsePhysicalDelta(clockSample)
         val application = centralizedSyncCoordinator.applySync(
             CentralizedSyncApplicationInput(
                 snapshot = centralizedSyncSnapshot(),
                 attempt = attempt,
-                response = response,
-                sampledLocal = localWithClockSample(response, clockSample),
+                response = effectiveResponse,
+                sampledLocal = localWithClockSample(effectiveResponse, clockSample),
                 localizedTimer = localizedCanonicalTimer(
-                    response.canonicalTimer,
+                    effectiveResponse.canonicalTimer,
                     attempt.request.commands,
                     delta,
                 ),
                 localizedHistory = localizedHistory(
-                    response.history,
+                    effectiveResponse.history,
                     attempt.request.commands,
                     delta,
                 ),
@@ -4219,10 +5574,25 @@ class TimerRepository(
             ),
         )
         val event = transitionCommitter.commit(
-            repositorySyncTransition(attempt, response, application, clockSample),
+            repositorySyncTransition(attempt, effectiveResponse, application, clockSample),
         )
         installSyncApplication(event.application, event.response, event.clockSample)
         if (activeSyncAttempt == attempt.identity) activeSyncAttempt = null
+    }
+
+    private fun preserveLegacyOpenEnded(
+        response: SyncResponse,
+        commands: List<TimerCommand>,
+    ): SyncResponse {
+        if (response.serverSupportsOpenEnded == true) return response
+        if (response.serverSupportsOpenEnded != false && supportsOpenEnded != false) return response
+        val timer = response.canonicalTimer ?: return response
+        if (timer.openEnded == true) return response
+        val isLocalFlow = commands.any { it.type == CommandType.Start && it.timerId == timer.id && it.openEnded == true } ||
+            pending.any { it.type == CommandType.Start && it.timerId == timer.id && it.openEnded == true } ||
+            (canonicalTimer?.id == timer.id && canonicalTimer?.openEnded == true) ||
+            (projection.timer?.id == timer.id && projection.timer?.openEnded == true)
+        return if (isLocalFlow) response.copy(canonicalTimer = timer.copy(openEnded = true)) else response
     }
 
     private fun repositorySyncTransition(
@@ -4314,7 +5684,19 @@ class TimerRepository(
     }
 
     private fun scheduleAlarm() {
-        alarmCoordinator.schedule(projection.timer, local.ownedTimerId)
+        alarmCoordinator.schedule(timerForLocalRtc(projection.timer), local.ownedTimerId)
+    }
+
+    private fun timerForLocalRtc(timer: CanonicalTimer?): CanonicalTimer? {
+        // Legacy Sync v1 already localizes local Start/Resume anchors via localizedProjectedTimer;
+        // only translate Sync v2 timers whose anchorAt is always in server-calibrated trusted time.
+        if (currentEventLogState()?.active != true) return timer
+        val offsetMs = local.serverClockOffsetMs ?: return timer
+        if (timer == null || offsetMs == 0L) return timer
+        val trustedAnchor = runCatching { Instant.parse(timer.anchorAt).toEpochMilli() }.getOrNull() ?: return timer
+        val localAnchor = trustedAnchor - offsetMs
+        if (localAnchor <= 0L) return timer
+        return timer.copy(anchorAt = Instant.ofEpochMilli(localAnchor).toString())
     }
 
     private fun eligiblePendingCommands(): List<TimerCommand> =
@@ -4489,12 +5871,14 @@ class TimerRepository(
         )
         alarmCoordinator.reconcileCompletionAlert(projection.timer)
         alarmCoordinator.reconcileEndAnnouncement(projection.timer)
+        alarmCoordinator.reconcileFlowZeroAnnouncement(projection.timer)
         tasks = result.tasks
         selectedTaskId = result.selectedTaskId
         settings = settings.withDurations(result.durationsMs).copy(
             autoStartBreaks = result.autoStartBreaks,
         )
         knownTasks = (knownTasks.values + canonicalTasks + result.tasks).associateBy(FocusTask::id)
+        refreshDayPlanListsLocked()
     }
 
     private fun awaitingDurableLocalCompletion(): Boolean {
@@ -4548,6 +5932,7 @@ class TimerRepository(
             CrashReporter.report(error)
             val message = projectionFailureMessage(error)
             mutationFailure = message
+            if (!initialized.isCompleted) workspaceHeld = true
             notice = message
         } else {
             handleMutationPersistenceFailure(error)
@@ -4615,6 +6000,11 @@ class TimerRepository(
             ),
         )
         installResolvedBootstrap(event.application, event.response, event.clockSample, request.strategy)
+        openTaskPlans(
+            adoptLocal = request.strategy != BootstrapStrategy.KeepRemote,
+            reset = request.strategy == BootstrapStrategy.KeepRemote,
+        )
+        publish()
     }
 
     private fun installResolvedBootstrap(
@@ -5122,7 +6512,7 @@ class TimerRepository(
             LegacyDependencyStartup.blocked(local)
 
     private fun localWorkspaceAdmissionBlocked(allowWhileLoading: Boolean = true): Boolean =
-        !::local.isInitialized || mutationFailure != null || mutationsBlocked(allowWhileLoading) ||
+        !::local.isInitialized || workspaceHeld || coreStopped || mutationsBlocked(allowWhileLoading) ||
             auth.credentialState() !in setOf(AuthCredentialState.Empty, AuthCredentialState.Active)
 
     private fun mutationsBlocked(allowWhileLoading: Boolean = false): Boolean =
@@ -5143,9 +6533,9 @@ class TimerRepository(
             replicationStartupReadFailed ||
             local.accountDeletionState != null ||
             replication?.state?.value?.transitioning == true ||
-            (replicationMode() == ReplicationMode.IROH && networkState.conflict != null) ||
             historyResolution != null ||
-            accountSwitch != null
+            accountSwitch != null ||
+            currentEventLogState()?.active == false
     }
 
     private fun PendingBootstrapResolutionEntity.toRequestStrict(): BootstrapResolutionRequest {
@@ -5207,7 +6597,9 @@ class TimerRepository(
         val allCommands = pending.map(::forTrustedWire).sortedBy(TimerCommand::deviceSequence)
         require(
             requestedCommands == eligibleCommands ||
-                allowLegacyFullCommandQueue && requestedCommands == allCommands,
+                requestedCommands == stripOpenEndedCommands(eligibleCommands) ||
+                allowLegacyFullCommandQueue &&
+                (requestedCommands == allCommands || requestedCommands == stripOpenEndedCommands(allCommands)),
         ) { "Saved bootstrap commands do not match local queues" }
         require(request.taskOperations.sortedWith(taskOperationComparator) ==
             pendingTaskOperations.map(::forTrustedWire).sortedWith(taskOperationComparator)
@@ -5331,8 +6723,21 @@ class TimerRepository(
         accountPublication.publish(::publishSnapshot)
     }
 
+    private fun uploadablePendingTaskPlans(): List<TaskPlanRecord> {
+        if ((!planSupported && taskPlans.incarnation == null) || taskScope.isEmpty()) return emptyList()
+        if (taskPlans.pending.isEmpty()) return emptyList()
+        val liveIds = buildSet(tasks.size + canonicalTasks.size) {
+            tasks.forEach { add(it.id) }
+            canonicalTasks.forEach { add(it.id) }
+        }
+        return taskPlans.pending.values.filter { it.taskId in liveIds }
+    }
+
     private fun publishedPendingCounts(accountQuarantined: Boolean): List<Int> {
-        if (accountQuarantined) return List(6) { 0 }
+        if (accountQuarantined) return List(7) { 0 }
+        currentEventLogState()?.let { eventLog ->
+            return listOf(eventLog.pendingEventCount.takeUnless { RoomEventLog.isRoomLog(eventLog.ownerId) } ?: 0)
+        }
         return listOf(
             pending.size,
             pendingTaskOperations.size,
@@ -5340,11 +6745,28 @@ class TimerRepository(
             pendingAutoStartOperations.size,
             pendingSelectedTaskOperations.size,
             if (completionSupported && taskScope.isNotEmpty()) tasks.count { it.id in taskCompletions.journal.waiting } else 0,
+            uploadablePendingTaskPlans().size,
         )
+    }
+
+    private fun oldestPendingAtMs(): Long? {
+        currentEventLogState()?.let { eventLog ->
+            if (RoomEventLog.isRoomLog(eventLog.ownerId)) return null
+            return eventLog.pendingEvents.values.minOfOrNull { it.atMs }
+        }
+        return listOfNotNull(
+            pending.minOfOrNull { it.hlcWallMs },
+            pendingTaskOperations.minOfOrNull { it.hlcWallMs },
+            pendingDurationOperations.minOfOrNull { it.hlcWallMs },
+            pendingAutoStartOperations.minOfOrNull { it.hlcWallMs },
+            pendingSelectedTaskOperations.minOfOrNull { it.hlcWallMs },
+            uploadablePendingTaskPlans().minOfOrNull { it.updatedAtMs },
+        ).minOrNull()
     }
 
     private fun publishSnapshot(accountQuarantined: Boolean) {
         statePublisher.publish(RepositoryPublication(
+            skipTimerId = if (accountQuarantined) null else effectiveTimer()?.id,
             ready = initialized.isCompleted && !replicationStartupReadFailed,
             localStorageReadFailed = (localStorageReadFailed && !initialized.isCompleted) ||
                 replicationStartupReadFailed,
@@ -5363,6 +6785,7 @@ class TimerRepository(
             completionSyncError = completionSyncError && !accountQuarantined,
             settings = if (accountQuarantined) TimerSettings() else settings,
             pendingCounts = publishedPendingCounts(accountQuarantined),
+            oldestPendingAtMs = oldestPendingAtMs().takeUnless { accountQuarantined },
             online = online && !accountQuarantined,
             syncing = syncing && !accountQuarantined,
             retrying = retrying && !accountQuarantined,
@@ -5374,7 +6797,30 @@ class TimerRepository(
             deviceId = if (::local.isInitialized && !accountQuarantined) local.deviceId else "",
             network = if (accountQuarantined) IrohNetworkState() else networkState,
             skipDestinationPhase = if (accountQuarantined) null else skipDestinationPhase(),
+            nextBreakDurationMs = if (accountQuarantined) null else nextBreakDurationMs(),
+            todayPlan = if (accountQuarantined || taskScope.isEmpty()) emptyList() else taskPlans.todayList,
+            laterPlan = if (accountQuarantined || taskScope.isEmpty()) emptyList() else taskPlans.laterList,
+            planSyncError = planSyncError && !accountQuarantined,
         ))
+    }
+
+    private fun nextBreakDurationMs(): Long? {
+        if (!initialized.isCompleted || !::local.isInitialized || mutationFailure != null) return null
+        val phase = settings.selectedPhase
+        if (phase != TimerPhase.ShortBreak && phase != TimerPhase.LongBreak) return null
+        val durations = settings.effectiveDurationsMs()
+        val memo = breakLengthMemo
+        if (memo != null && memo.matches(phase, durations, projection.history)) return memo.durationMs
+        val computed = try {
+            coreBreakLength.durationMs(phase, durations, projection.history)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            CrashReporter.report(error)
+            null
+        }
+        breakLengthMemo = BreakLengthMemo(phase, durations, projection.history, computed)
+        return computed
     }
 
     // Idle skip and the running focus preview share a destination. Core owns it
@@ -5419,6 +6865,7 @@ class TimerRepository(
         const val CompletionAlertPreferences = "completion-alert"
         const val CompletionAlertTimerId = "timer-id"
         const val EndAnnouncementTimerId = "end-announced-timer-id"
+        const val FlowZeroAnnouncementTimerId = "flow-zero-announced-timer-id"
         const val MaxBootstrapOperations = 4096
         const val MaxTimerDurationMs = 14_400_000L
         const val AccountDeletionPrepared = "prepared"
@@ -5463,6 +6910,18 @@ class TimerRepository(
             File("/proc/sys/kernel/random/boot_id").readText().trim().ifBlank { null }
         }.getOrNull()
     }
+}
+
+private data class BreakLengthMemo(
+    val breakPhase: String,
+    val durationsMs: DurationsMs,
+    val history: List<HistoryItem>,
+    val durationMs: Long?,
+) {
+    fun matches(breakPhase: String, durationsMs: DurationsMs, history: List<HistoryItem>): Boolean =
+        this.breakPhase == breakPhase &&
+            this.durationsMs == durationsMs &&
+            (this.history === history || this.history == history)
 }
 
 private data class SkipDestinationMemo(

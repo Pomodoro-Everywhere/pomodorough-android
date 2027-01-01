@@ -32,7 +32,7 @@ class R54A13BoundedStateMessageTest {
             activeRoomId = "room-test0001",
         )
         val reported = harness.reportingCrashes {
-            captureLocalOperationsFailure = failure
+            openRoomLogFailure = failure
             orchestration.initialize()
         }
         assertBoundedMessage(harness, IrohRouteFailure.SAVED_OPERATIONS_RECOVERY, reported)

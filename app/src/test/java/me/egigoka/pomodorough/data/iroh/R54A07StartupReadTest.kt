@@ -38,7 +38,6 @@ import me.egigoka.pomodorough.data.auth.AuthSession
 import me.egigoka.pomodorough.data.auth.GoogleCredentialProvider
 import me.egigoka.pomodorough.data.local.IrohRoomEntity
 import me.egigoka.pomodorough.data.local.LocalStateEntity
-import me.egigoka.pomodorough.data.local.LocalWorkspaceSnapshot
 import me.egigoka.pomodorough.data.local.PomodoroughDatabase
 import me.egigoka.pomodorough.data.local.ReplicationSettingsEntity
 import me.egigoka.pomodorough.data.local.TimerDao
@@ -430,9 +429,7 @@ class R54A07StartupReadTest {
             snapshot = { roomId ->
                 read(Site.SNAPSHOT) { IrohNetworkState(mode = ReplicationMode.OFFLINE, roomId = roomId) }
             },
-            captureLocalOperations = {
-                IrohRoomProjection(LocalWorkspaceSnapshot(checkNotNull(dao.localState())), 0)
-            },
+            openRoomLog = {},
             createRoom = { error("unexpected create") }, activeRoom = { dao.irohRoom(RoomId) },
             activeRoomSecret = { null }, prepareJoinedRoom = { _, _ -> error("unexpected join") },
             discardIncompleteInactiveRoom = { error("unexpected discard") },

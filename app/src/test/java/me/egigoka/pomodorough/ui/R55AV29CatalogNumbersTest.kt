@@ -126,16 +126,6 @@ class R55AV29CatalogNumbersTest {
     }
 
     @Test
-    fun historyRowShowsLatinMinutes() {
-        compose.setContent {
-            PomodoroughTheme(darkTheme = false) {
-                HistoryRow(completedAtTwentyTwoTwentySix(), taskTitle = null, showPending = false)
-            }
-        }
-        compose.onNodeWithText("25 min", useUnmergedTree = true).assertExists()
-    }
-
-    @Test
     fun timerChipShowsLatinMinutes() {
         val state = AppState(
             ready = true,

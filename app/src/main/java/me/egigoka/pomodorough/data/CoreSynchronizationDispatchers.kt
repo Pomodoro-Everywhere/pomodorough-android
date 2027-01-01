@@ -799,7 +799,8 @@ internal fun v2TimerCommandUnchanged(next: TimerCommand, original: TimerCommand)
         next.hlcCounter != original.hlcCounter || next.occurredAt != original.occurredAt ||
         next.observedElapsedMs != original.observedElapsedMs
     ) return false
-    return next.phase == original.phase && next.plannedDurationMs == original.plannedDurationMs
+    return next.phase == original.phase && next.plannedDurationMs == original.plannedDurationMs &&
+        next.openEnded == original.openEnded
 }
 
 // Mirrors Core normalize(): accepted generated-break batches keep identity
@@ -809,7 +810,8 @@ internal fun v2NeverSentCommandNormalized(next: TimerCommand, original: TimerCom
     if (next.id != original.id || next.deviceSequence != original.deviceSequence ||
         next.timerId != original.timerId || next.taskId != original.taskId ||
         next.type != original.type || next.hlcWallMs != original.hlcWallMs ||
-        next.hlcCounter != original.hlcCounter || next.occurredAt != original.occurredAt
+        next.hlcCounter != original.hlcCounter || next.occurredAt != original.occurredAt ||
+        next.openEnded != original.openEnded
     ) return false
     return next.observedElapsedMs in 0..next.plannedDurationMs
 }
@@ -901,7 +903,7 @@ private data class CoreCanonicalResponse(
                 value.selectedTaskAcknowledgements,
                 value.revision,
                 normalizedTimer?.let(CoreWireCanonicalTimer::from),
-                value.history,
+                value.history.map { it.forCoreHistory() },
                 value.tasks,
                 CoreWireDurationsMs.from(value.durationsMs),
                 value.autoStartBreaks,
@@ -916,6 +918,7 @@ private data class CoreCanonicalResponse(
     }
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 private data class CoreWireCanonicalTimer(
     val id: String,
@@ -927,6 +930,8 @@ private data class CoreWireCanonicalTimer(
     val anchorAt: String,
     val startedByDeviceId: String = "",
     val lastIntent: CoreWireTimerIntent? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val startedAt: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val openEnded: Boolean? = null,
 ) {
     fun toModel() = CanonicalTimer(
         id = id,
@@ -938,6 +943,8 @@ private data class CoreWireCanonicalTimer(
         taskId = taskId,
         startedByDeviceId = startedByDeviceId.ifEmpty { null },
         lastIntent = lastIntent?.toModel(),
+        startedAt = startedAt,
+        openEnded = openEnded,
     )
 
     companion object {
@@ -951,6 +958,8 @@ private data class CoreWireCanonicalTimer(
             anchorAt = value.anchorAt,
             startedByDeviceId = value.startedByDeviceId.orEmpty(),
             lastIntent = value.lastIntent?.let(CoreWireTimerIntent::from),
+            startedAt = value.startedAt,
+            openEnded = value.openEnded,
         )
     }
 }
@@ -1015,6 +1024,7 @@ private data class CoreWireDurationsMs(
     }
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 private data class CoreWireTimerCommand(
     val id: String,
@@ -1029,10 +1039,12 @@ private data class CoreWireTimerCommand(
     val hlcWallMs: Long,
     val hlcCounter: Long,
     val observedElapsedMs: Long,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val openEnded: Boolean? = null,
 ) {
     fun toModel(physicalOccurredAt: String?) = TimerCommand(
         id, deviceSequence, timerId, type, phase, plannedDurationMs, occurredAt,
         hlcWallMs, hlcCounter, observedElapsedMs, taskId, physicalOccurredAt,
+        openEnded = openEnded,
     )
 
     companion object {
@@ -1041,7 +1053,7 @@ private data class CoreWireTimerCommand(
                 operation.id, value.deviceId, operation.deviceSequence, operation.timerId,
                 operation.taskId, operation.type, operation.phase, operation.plannedDurationMs,
                 operation.occurredAt, operation.hlcWallMs, operation.hlcCounter,
-                operation.observedElapsedMs,
+                operation.observedElapsedMs, operation.openEnded.takeIf { it == true },
             )
         }
     }

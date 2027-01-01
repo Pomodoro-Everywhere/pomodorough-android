@@ -24,6 +24,8 @@ import okhttp3.sse.EventSourceListener
 internal sealed interface RevisionStreamEvent {
     data class RevisionObserved(val revision: Long?) : RevisionStreamEvent
 
+    data class EventLogHeadObserved(val logEpoch: Long, val headSeq: Long) : RevisionStreamEvent
+
     data object Unauthorized : RevisionStreamEvent
 
     data class AuthenticationExpired(val accountGeneration: Long) : RevisionStreamEvent
@@ -37,6 +39,8 @@ private sealed interface RevisionStreamSignal {
 
 internal data class RevisionStreamAdmission(
     val accountGeneration: Long,
+    /** Unlike [accountGeneration], stays the same when only the sync route changes. */
+    val accountId: String?,
     val eligible: Boolean,
 )
 
@@ -58,7 +62,13 @@ internal class RevisionStreamLifecycle(
     private val streamMutex = Mutex()
     private val signals = Channel<RevisionStreamSignal>(Channel.UNLIMITED)
     private var eventSource: EventSource? = null
-    private var reconnectAttempt: Int = 0
+    @Volatile private var reconnectAttempt: Int = 0
+
+    // The account whose failures reconnectAttempt counts.
+    private var reconnectAccountId: String? = null
+
+    // Every Retry-After still running. No trigger may reopen an account before all of its own pass.
+    private val cooldowns = mutableSetOf<Cooldown>()
 
     @Volatile
     var foreground: Boolean = false
@@ -148,8 +158,14 @@ internal class RevisionStreamLifecycle(
             if (!foreground || !online) return
             val admitted = admission()
             if (!admitted.eligible || eventSource != null) return
+            if (admitted.accountId != reconnectAccountId) {
+                // The failures of the previous account do not slow the new one.
+                reconnectAccountId = admitted.accountId
+                reconnectAttempt = 0
+            }
+            if (cooldowns.any { it.accountId == admitted.accountId }) return
             try {
-                eventSource = open(listener())
+                eventSource = open(listener(admitted.accountId))
             } catch (_: AuthenticationRequired) {
                 // expected-silent: session expiry surfaces as sign-in notice via expire, not a crash.
                 expireAuthentication(admitted.accountGeneration)
@@ -157,24 +173,36 @@ internal class RevisionStreamLifecycle(
         }
     }
 
-    private fun listener() = object : EventSourceListener() {
+    private fun listener(accountId: String?) = object : EventSourceListener() {
         override fun onOpen(source: EventSource, response: Response) {
             reconnectAttempt = 0
         }
 
         override fun onEvent(source: EventSource, id: String?, type: String?, data: String) {
             reconnectAttempt = 0
+            if (type == "head" || (type == null && data.contains("\"logEpoch\""))) {
+                parseEventLogHead(data)?.let(emit)
+                return
+            }
             emit(RevisionStreamEvent.RevisionObserved(parseRevision(data)))
         }
 
         override fun onClosed(source: EventSource) {
-            handleEnd(source)
+            handleEnd(source, accountId)
         }
 
         override fun onFailure(source: EventSource, t: Throwable?, response: Response?) {
-            handleEnd(source, response?.code, parseRetryAfterMs(response))
+            handleEnd(source, accountId, response?.code, parseRetryAfterMs(response))
         }
     }
+
+    private fun parseEventLogHead(data: String): RevisionStreamEvent.EventLogHeadObserved? = runCatching {
+        val obj = json.parseToJsonElement(data).jsonObject
+        val epoch = obj["logEpoch"]?.jsonPrimitive?.takeIf { !it.isString }?.content?.toLongOrNull() ?: return null
+        val seq = obj["headSeq"]?.jsonPrimitive?.takeIf { !it.isString }?.content?.toLongOrNull() ?: return null
+        if (epoch < 1L || seq < 0L) return null
+        RevisionStreamEvent.EventLogHeadObserved(epoch, seq)
+    }.getOrNull()
 
     private fun parseRevision(data: String): Long? = data.toLongOrNull() ?: runCatching {
         json.parseToJsonElement(data).jsonObject["revision"]?.jsonPrimitive?.content?.toLong()
@@ -186,32 +214,61 @@ internal class RevisionStreamLifecycle(
         return seconds.coerceIn(1L, 300L) * 1_000L
     }
 
-    private fun handleEnd(source: EventSource, responseCode: Int? = null, retryAfterMs: Long? = null) {
+    private fun handleEnd(
+        source: EventSource,
+        accountId: String?,
+        responseCode: Int? = null,
+        retryAfterMs: Long? = null,
+    ) {
         lifecycleScope.launch {
             val reconnectGeneration = streamMutex.withLock {
-                if (eventSource !== source) return@withLock null
-                eventSource = null
+                val isCurrentStream = eventSource === source
+                if (isCurrentStream) eventSource = null
+                val isCurrentAccount = admission().accountId == accountId
+                if (retryAfterMs != null) {
+                    // Also for a stream that was closed meanwhile: the server limits the account.
+                    val backoffMs = if (isCurrentAccount) nextReconnectDelayMs() else 0L
+                    startCooldown(accountId, maxOf(backoffMs, retryAfterMs))
+                }
+                if (!isCurrentStream) return@withLock null
+                if (!isCurrentAccount) {
+                    requestOpen()
+                    return@withLock null
+                }
+                if (retryAfterMs != null) return@withLock null
                 generation.takeIf { foreground && online && admission().eligible }
             }
             if (responseCode == 401) emit(RevisionStreamEvent.Unauthorized)
-            reconnectGeneration?.let { scheduleOpenRetry(it, retryAfterMs) }
+            reconnectGeneration?.let(::scheduleOpenRetry)
         }
     }
 
-    private fun scheduleOpenRetry(expectedGeneration: Long, retryAfterMs: Long? = null) {
-        val delayMs = nextReconnectDelayMs(retryAfterMs)
+    /** Runs under [streamMutex], so no open slips in between the failure and its cooldown. */
+    private fun startCooldown(accountId: String?, delayMs: Long) {
+        val started = Cooldown(accountId)
+        cooldowns += started
+        lifecycleScope.launch {
+            delay(delayMs)
+            streamMutex.withLock { cooldowns -= started }
+            requestOpen()
+        }
+    }
+
+    private fun scheduleOpenRetry(expectedGeneration: Long) {
+        val delayMs = nextReconnectDelayMs()
         lifecycleScope.launch {
             delay(delayMs)
             if (foreground && generation == expectedGeneration) requestOpen()
         }
     }
 
-    private fun nextReconnectDelayMs(retryAfterMs: Long?): Long {
+    private fun nextReconnectDelayMs(): Long {
         val shift = reconnectAttempt.coerceAtMost(4)
         reconnectAttempt += 1
-        val backedOff = (reconnectDelayMs * (1L shl shift)).coerceAtMost(MAX_RECONNECT_DELAY_MS)
-        return maxOf(backedOff, retryAfterMs ?: 0L)
+        return (reconnectDelayMs * (1L shl shift)).coerceAtMost(MAX_RECONNECT_DELAY_MS)
     }
+
+    private class Cooldown(val accountId: String?)
 
     private companion object {
         const val MAX_RECONNECT_DELAY_MS = 30_000L

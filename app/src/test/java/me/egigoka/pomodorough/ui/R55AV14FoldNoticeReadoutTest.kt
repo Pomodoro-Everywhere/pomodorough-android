@@ -415,7 +415,7 @@ class R55AV14FoldNoticeReadoutTest {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val bounds = hinge.bounds(constraints.maxWidth, constraints.maxHeight)
             val fold = FoldWindowState(FoldPosture.HalfOpen, hinge.orientation, bounds)
-            HalfOpenTimerScreen(state, true, NoActions, fold, MainTab.Timer, {})
+            HalfOpenTimerScreen(state, true, NoActions, fold)
         }
     }
 

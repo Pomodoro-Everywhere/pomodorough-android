@@ -56,22 +56,6 @@ class WorkspaceLoadBoundsTest {
     }
 
     @Test
-    fun boundedIrohLoadPreservesOrderUnderLimit() = runTest {
-        val rows = listOf(irohOp("operation-0001"), irohOp("operation-0002"))
-        val dao = recordsProxy(mapOf("irohOperationsCapped" to rows))
-
-        assertEquals(rows, dao.loadOperationsBounded("room"))
-    }
-
-    @Test
-    fun largeRoomFailsClosedInsteadOfOom() = runTest {
-        val rows = List(WorkspaceLoadBounds.MaxIrohOperations + 1) { irohOp("operation-$it") }
-        val dao = recordsProxy(mapOf("irohOperationsCapped" to rows))
-
-        expectBoundedFailure { dao.loadOperationsBounded("room") }
-    }
-
-    @Test
     fun oversizedPeerListFailsClosed() = runTest {
         val rows = List(WorkspaceLoadBounds.MaxIrohPeers + 1) { peer("endpoint-$it") }
         val dao = peersProxy(mapOf("irohPeersCapped" to rows))
@@ -107,8 +91,6 @@ private fun autoOp(id: String) = DaoBoundaryFixtures.autoStart.copy(id = id)
 
 private fun selectedOp(id: String) = DaoBoundaryFixtures.selected.copy(id = id)
 
-private fun irohOp(id: String) = IrohOperationEntity("room", "timer", id, "device", "{}", "digest-$id", 1L, 0L, null)
-
 private fun peer(endpoint: String) = IrohPeerEntity("room", endpoint, "ticket", null, null, null)
 
 private fun room(id: String) = IrohRoomEntity(id, null, byteArrayOf(1), "return", "state", 1L)
@@ -119,13 +101,6 @@ private fun workspaceProxy(values: Map<String, Any?>): TimerWorkspaceDao =
         TimerWorkspaceDao::class.java.classLoader,
         arrayOf(TimerWorkspaceDao::class.java),
     ) { _, method, _ -> values[method.name] } as TimerWorkspaceDao
-
-@Suppress("UNCHECKED_CAST")
-private fun recordsProxy(values: Map<String, Any?>): IrohRecordsDao =
-    Proxy.newProxyInstance(
-        IrohRecordsDao::class.java.classLoader,
-        arrayOf(IrohRecordsDao::class.java),
-    ) { _, method, _ -> values[method.name] } as IrohRecordsDao
 
 @Suppress("UNCHECKED_CAST")
 private fun peersProxy(values: Map<String, Any?>): IrohPeersDao =

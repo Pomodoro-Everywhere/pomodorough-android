@@ -74,6 +74,7 @@ private data class StoredLocalState(
     val legacyDependency: StoredLegacyDependency? = null,
     // Present only in return states. Room states and states written before it decode as null.
     val safeBase: StoredSafeBase? = null,
+    val eventLogStateJson: String? = null,
 )
 
 @Serializable
@@ -106,6 +107,7 @@ private data class StoredCommand(
     val generatedByFinishCommandId: String?,
     val physicalOccurredAt: String?,
     val neverSent: Boolean = false,
+    val openEnded: Boolean = false,
 )
 
 @Serializable
@@ -180,13 +182,14 @@ private fun LocalWorkspaceSnapshot.toStored(carrySafeBase: Boolean) = StoredWork
             StoredSafeBase(
                 safeBaseDurationsJson, safeBaseSelectedTaskId, safeCanonicalHeadWallMs, safeCanonicalHeadCounter,
             ).takeIf { carrySafeBase },
+            eventLogStateJson.takeIf { carrySafeBase || RoomEventLog.isStoredRoomLog(it) },
         )
     },
     commands = commands.map { value -> value.run {
         StoredCommand(
             id, deviceSequence, timerId, type, phase, plannedDurationMs, occurredAt,
             hlcWallMs, hlcCounter, observedElapsedMs, taskId, generatedByFinishCommandId,
-            physicalOccurredAt, neverSent,
+            physicalOccurredAt, neverSent, openEnded,
         )
     } },
     taskOperations = taskOperations.map { value -> value.run {
@@ -225,13 +228,14 @@ private fun StoredWorkspace.toEntity() = LocalWorkspaceSnapshot(
             safeBaseSelectedTaskId = safeBase?.selectedTaskId,
             safeCanonicalHeadWallMs = safeBase?.canonicalHeadWallMs,
             safeCanonicalHeadCounter = safeBase?.canonicalHeadCounter,
+            eventLogStateJson = eventLogStateJson,
         )
     },
     commands = commands.map { value -> value.run {
         PendingCommandEntity(
             id, deviceSequence, timerId, type, phase, plannedDurationMs, occurredAt,
             hlcWallMs, hlcCounter, observedElapsedMs, taskId, generatedByFinishCommandId,
-            physicalOccurredAt, neverSent,
+            physicalOccurredAt, neverSent, openEnded,
         )
     } },
     taskOperations = taskOperations.map { value -> value.run {

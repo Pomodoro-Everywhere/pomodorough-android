@@ -126,6 +126,7 @@ import me.egigoka.pomodorough.data.TimerPhase
 import me.egigoka.pomodorough.data.TimerSettings
 import me.egigoka.pomodorough.data.TimerStatus
 import me.egigoka.pomodorough.domain.elapsedMinutes
+import me.egigoka.pomodorough.domain.shownRunMinutes
 import me.egigoka.pomodorough.domain.finishedEarly
 import me.egigoka.pomodorough.data.iroh.IrohConnectionStatus
 import me.egigoka.pomodorough.data.iroh.ReplicationMode
@@ -317,6 +318,7 @@ internal fun linearChannel(value: Float): Double {
 
 @Composable
 internal fun contentColorForContainer(container: Color): Color = when (container) {
+    LocalBreakNight.current?.surface -> LocalBreakNight.current?.text ?: Cloud
     Lavender -> textColorOnLavender()
     PaleSky -> Violet
     Violet -> darkModeTextColor(Cloud)
@@ -331,8 +333,17 @@ internal data class PhasePalette(
 
 @Composable
 internal fun phasePalette(phase: String): PhasePalette = when (phase) {
-    TimerPhase.ShortBreak, TimerPhase.LongBreak -> PhasePalette(container = Lavender, accent = DangerAccent)
+    TimerPhase.ShortBreak, TimerPhase.LongBreak -> breakPalette()
     else -> focusPalette()
+}
+
+// DESIGN §5: at night the break card takes the break sky's surface; in high
+// contrast, where no night falls, it keeps Lavender.
+@Composable
+private fun breakPalette(): PhasePalette {
+    val night = LocalBreakNight.current?.takeIf { it.dark }
+        ?: return PhasePalette(container = Lavender, accent = DangerAccent)
+    return PhasePalette(container = night.surface, accent = DialSpec.brandSignal, onContainer = night.text)
 }
 
 @Composable
@@ -347,7 +358,6 @@ internal fun syncLabel(state: AppState): String {
         IrohConnectionStatus.LISTENING -> stringResource(R.string.ready_for_peers)
         IrohConnectionStatus.SYNCING -> stringResource(R.string.syncing_with_peers)
         IrohConnectionStatus.WAITING_FOR_PEERS -> stringResource(R.string.waiting_for_peers)
-        IrohConnectionStatus.CONFLICT -> stringResource(R.string.peer_conflict)
         IrohConnectionStatus.UNAVAILABLE -> stringResource(R.string.peer_route_unavailable)
         IrohConnectionStatus.STOPPED -> stringResource(R.string.peer_route_stopped)
     }
@@ -392,10 +402,18 @@ internal fun displayPhase(timer: CanonicalTimer?, settings: TimerSettings): Stri
         timer?.phase ?: settings.selectedPhase
     }
 
-internal fun displayPlannedDurationMs(timer: CanonicalTimer?, settings: TimerSettings): Long {
+internal fun displayPlannedDurationMs(
+    timer: CanonicalTimer?,
+    settings: TimerSettings,
+    nextBreakDurationMs: Long? = null,
+): Long {
     val phase = displayPhase(timer, settings)
     return if (timer == null || timer.status == TimerStatus.Completed) {
-        settings.durationMsFor(phase)
+        if (phase != TimerPhase.Focus && nextBreakDurationMs != null) {
+            nextBreakDurationMs
+        } else {
+            settings.durationMsFor(phase)
+        }
     } else {
         timer.plannedDurationMs
     }
@@ -438,28 +456,6 @@ internal const val ControlOutlineAlpha = 0.7f
 // and Cloud on Ink 6.18:1.
 internal const val DisabledControlAlpha = 0.6f
 
-// AND-04: the chip colour follows the same route and account branches as syncLabel, so a
-// calm label such as "On device" never sits on the attention colour of a stale sync status.
-@Composable
-internal fun syncColor(state: AppState): Color =
-    if (syncNeedsAttention(state)) MaterialTheme.colorScheme.tertiaryContainer else Lavender
-
-internal fun syncNeedsAttention(state: AppState): Boolean = when (state.network.mode) {
-    ReplicationMode.OFFLINE -> false
-    ReplicationMode.IROH -> roomNeedsAttention(state.network.status)
-    ReplicationMode.CENTRALIZED -> cloudNeedsAttention(state)
-}
-
-private fun roomNeedsAttention(status: IrohConnectionStatus): Boolean =
-    status != IrohConnectionStatus.LISTENING && status != IrohConnectionStatus.WAITING_FOR_PEERS
-
-// Signed out, the Cloud route stays on this device and the chip reads "On device".
-private fun cloudNeedsAttention(state: AppState): Boolean = when {
-    state.historyResolution != null || state.completionSyncError -> true
-    state.authStatus == AuthStatus.SignedIn -> state.syncStatus != SyncStatus.Synced && state.syncStatus != SyncStatus.Offline
-    else -> state.authStatus == AuthStatus.Loading || state.authStatus == AuthStatus.SigningIn
-}
-
 internal fun timerOutcomeMessage(status: String?): Int? = when (status) {
     TimerStatus.Completed -> R.string.session_complete
     TimerStatus.Cancelled -> R.string.start_again_when_ready
@@ -480,7 +476,13 @@ internal fun TimerOutcome(status: String?, color: Color) {
 }
 
 @Composable
-internal fun timerTimeText(minutes: Long, seconds: Long, paused: Boolean, color: Color): AnnotatedString {
+internal fun timerTimeText(
+    minutes: Long,
+    seconds: Long,
+    paused: Boolean,
+    color: Color,
+    prefix: String = "",
+): AnnotatedString {
     val blinkingAlpha = if (paused && ValueAnimator.areAnimatorsEnabled()) {
         val transition = rememberInfiniteTransition(label = "Paused timer separator")
         val alpha by transition.animateFloat(
@@ -499,6 +501,7 @@ internal fun timerTimeText(minutes: Long, seconds: Long, paused: Boolean, color:
     // R55-AV29: the readout digits match the catalog language of the text around them.
     val locale = CatalogLocale.of(LocalContext.current)
     return buildAnnotatedString {
+        if (prefix.isNotEmpty()) append(prefix)
         append(String.format(locale, "%02d", minutes))
         withStyle(SpanStyle(color = color.copy(alpha = blinkingAlpha))) {
             append(":")
@@ -511,6 +514,7 @@ internal fun timerTimeText(minutes: Long, seconds: Long, paused: Boolean, color:
 internal fun phaseLabel(phase: String): String = when (phase) {
     TimerPhase.ShortBreak -> stringResource(R.string.short_break)
     TimerPhase.LongBreak -> stringResource(R.string.long_break)
+    FlowDuskPhase -> stringResource(R.string.phase_flow)
     else -> stringResource(R.string.focus)
 }
 
@@ -536,9 +540,12 @@ internal fun historyEpoch(item: HistoryItem): Long {
 }
 
 @Composable
-internal fun formatTaskDuration(milliseconds: Long): String {
-    val minutes = milliseconds / 60_000
-    if (minutes == 0L) return catalogPluralStringResource(R.plurals.minutes_short, 0, 0)
+internal fun formatTaskDuration(milliseconds: Long): String =
+    formatMinutes(shownRunMinutes(milliseconds))
+
+@Composable
+internal fun formatMinutes(minutes: Long): String {
+    if (minutes <= 0L) return catalogPluralStringResource(R.plurals.minutes_short, 0, 0)
     val hours = minutes / 60
     val remainingMinutes = minutes % 60
     return when {

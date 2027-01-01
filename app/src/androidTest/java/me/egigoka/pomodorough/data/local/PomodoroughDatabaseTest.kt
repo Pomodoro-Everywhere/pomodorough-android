@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import me.egigoka.pomodorough.data.iroh.insertRecordRoomRows
 import me.egigoka.pomodorough.data.AutoStartOperation
 import me.egigoka.pomodorough.data.CommandType
 import me.egigoka.pomodorough.data.DurationOperation
@@ -1102,7 +1103,20 @@ class PomodoroughDatabaseTest {
     }
 
     @Test
-    fun irohLogInsertIsIdempotentAndModeSwitchWorkspaceSwapIsNonDestructive() = runBlocking {
+    fun migrationTwentyTwoToTwentyThreeAddsTheSealedMonths() {
+        context.deleteDatabase(MigrationDatabaseName)
+        migrationHelper.createDatabase(MigrationDatabaseName, 22).close()
+
+        migrationHelper.runMigrationsAndValidate(
+            MigrationDatabaseName,
+            23,
+            true,
+            PomodoroughDatabase.Migration22To23,
+        ).close()
+    }
+
+    @Test
+    fun modeSwitchWorkspaceSwapKeepsTheRowsOfTheRoom() = runBlocking {
         val central = state().copy(revision = 8, historyJson = "[{\"id\":\"central\"}]")
         dao.insertState(central)
         val room = IrohRoomEntity(
@@ -1114,20 +1128,7 @@ class PomodoroughDatabaseTest {
             createdAtMs = 1,
         )
         dao.insertIrohRoom(room)
-        val operation = IrohOperationEntity(
-            roomId = room.roomId,
-            domain = "genesis",
-            operationId = "genesis",
-            originDeviceId = "device-1",
-            operationJson = "{}",
-            digest = "digest",
-            hlcWallMs = 0,
-            hlcCounter = 0,
-            deviceSequence = null,
-        )
-
-        assertTrue(dao.insertIrohOperations(listOf(operation)).single() != -1L)
-        assertEquals(-1L, dao.insertIrohOperations(listOf(operation)).single())
+        database.insertRecordRoomRows(room.roomId)
 
         val roomWorkspace = LocalWorkspaceSnapshot(
             local = central.copy(revision = 0, historyJson = "[{\"id\":\"room\"}]"),
@@ -1138,7 +1139,7 @@ class PomodoroughDatabaseTest {
             roomWorkspace,
         )
         assertEquals(0L, dao.localState()?.revision)
-        assertEquals(1, dao.irohOperations(room.roomId).size)
+        assertEquals(1, dao.hasIrohGenesis(room.roomId))
 
         dao.activateIrohWorkspace(
             room,
@@ -1146,7 +1147,7 @@ class PomodoroughDatabaseTest {
             LocalWorkspaceSnapshot(central),
         )
         assertEquals(central, dao.localState())
-        assertEquals(1, dao.irohOperations(room.roomId).size)
+        assertEquals(1, dao.hasIrohGenesis(room.roomId))
     }
 
     private fun state() = LocalStateEntity(

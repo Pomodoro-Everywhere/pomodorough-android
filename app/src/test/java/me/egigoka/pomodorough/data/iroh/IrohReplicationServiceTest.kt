@@ -5,7 +5,10 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import me.egigoka.pomodorough.crash.CrashReporter
+import me.egigoka.pomodorough.data.IrohEventLogDelta
+import me.egigoka.pomodorough.data.IrohEventLogHello
 import me.egigoka.pomodorough.data.local.IrohPeerEntity
+import me.egigoka.pomodorough.data.local.LocalWorkspaceSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -50,6 +53,14 @@ class IrohReplicationServiceTest {
             service.state.value,
         )
         assertEquals(2, calls)
+    }
+
+    @Test
+    fun listeningDuringJoinDoesNotFinishTheTransition() = runTest {
+        val service = IrohReplicationService(store = FakeStore(), binding = NoopBinding(), onProjection = {})
+        service.replaceState(IrohNetworkState(roomId = "room-test0001", transitioning = true))
+        service.updateState(IrohConnectionStatus.LISTENING, roomId = "room-test0001")
+        assertTrue(service.state.value.transitioning)
     }
 
     @Test
@@ -119,29 +130,6 @@ class IrohReplicationServiceTest {
     }
 
     @Test
-    fun updateStateConflictSnapshotForcesConflictStatus() = runTest {
-        val service = IrohReplicationService(
-            store = FakeStore(
-                snapshotState = IrohNetworkState(
-                    roomId = "room-test0001",
-                    conflict = IrohConflictEvidence(
-                        domain = IrohDomain.timer,
-                        id = "timer-1",
-                        localDigest = "local",
-                        receivedDigest = "remote",
-                        detectedAtMs = 1,
-                    ),
-                ),
-            ),
-            binding = NoopBinding(),
-            onProjection = {},
-        )
-        service.updateState(IrohConnectionStatus.LISTENING, roomId = "room-test0001")
-        assertEquals(IrohConnectionStatus.CONFLICT, service.state.value.status)
-        assertEquals("room-test0001", service.state.value.roomId)
-    }
-
-    @Test
     fun recoveryRequiredReplacesAFailureRecordedWhileTheEndpointBinds() = runTest {
         // R55-AV06, R55-AV28AV29 VL1: the recovery card is the latest word on the route, so a
         // failure written before the vault refused the identity must not stay beside it.
@@ -174,17 +162,6 @@ class IrohReplicationServiceTest {
     ) : IrohReplicationStore {
         override suspend fun upsertPeer(peer: IrohPeerEntity) = Unit
 
-        override suspend fun inventory(
-            roomId: String,
-            after: String?,
-            limit: Int,
-        ): Pair<List<IrohInventoryEntry>, String?> = emptyList<IrohInventoryEntry>() to null
-
-        override suspend fun operations(
-            roomId: String,
-            references: List<IrohInventoryReference>,
-        ): List<IrohOperationRecord> = emptyList()
-
         override suspend fun peers(roomId: String): List<IrohPeerEntity> = emptyList()
 
         override suspend fun snapshot(roomId: String): IrohNetworkState {
@@ -192,20 +169,23 @@ class IrohReplicationServiceTest {
             return snapshotState
         }
 
-        override suspend fun hasGenesis(roomId: String): Boolean = true
+        override suspend fun activateJoinedRoom(roomId: String, copy: IrohEventLogDelta): LocalWorkspaceSnapshot =
+            error("unreachable")
 
-        override suspend fun missingReferences(
+        override suspend fun roomLogHello(roomId: String, keyEpoch: Long): IrohEventLogHello =
+            error("unreachable")
+
+        override suspend fun roomLogDelta(
             roomId: String,
-            remote: List<IrohInventoryEntry>,
-        ): List<IrohInventoryReference> = emptyList()
+            remote: IrohEventLogHello,
+            keyEpoch: Long,
+        ): IrohEventLogDelta = error("unreachable")
 
-        override suspend fun insertRemoteRecords(roomId: String, records: List<IrohOperationRecord>) = Unit
-
-        override suspend fun refreshProjection(roomId: String): IrohRoomProjection =
-            error("unreachable")
-
-        override suspend fun activateJoinedRoom(roomId: String): IrohRoomProjection =
-            error("unreachable")
+        override suspend fun applyRoomLogDelta(
+            roomId: String,
+            delta: IrohEventLogDelta,
+            onStored: suspend () -> Unit,
+        ) = error("unreachable")
     }
 
     private class NoopBinding : IrohEndpointBinding {

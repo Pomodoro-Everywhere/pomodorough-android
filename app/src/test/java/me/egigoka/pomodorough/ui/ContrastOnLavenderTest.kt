@@ -35,7 +35,8 @@ class ContrastOnLavenderTest {
         val pattern = File(base, "me/egigoka/pomodorough/ui/PatternHistoryViews.kt").readText()
         val components = File(base, "me/egigoka/pomodorough/ui/UiComponents.kt").readText()
         assertTrue(hero.contains("contentColorForContainer(palette.container)"))
-        assertTrue(content.contains("contentColorForContainer(syncColor("))
+        val attention = File(base, "me/egigoka/pomodorough/ui/SyncAttention.kt").readText()
+        assertTrue(attention.contains("contentColorForContainer(MaterialTheme.colorScheme.tertiaryContainer)"))
         assertTrue(pattern.contains("contentColorForContainer(palette.container)"))
         assertTrue(components.contains("contentColorForContainer(containerColor)"))
     }

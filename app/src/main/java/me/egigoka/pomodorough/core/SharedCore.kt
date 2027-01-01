@@ -7,7 +7,6 @@ import com.dylibso.chicory.runtime.Machine
 import com.dylibso.chicory.runtime.Memory
 import com.dylibso.chicory.wasm.Parser
 import com.dylibso.chicory.wasm.WasmModule
-import me.egigoka.pomodorough.core.aot.PomodoroughCoreMachine
 import com.dylibso.chicory.wasm.types.FunctionType
 import com.dylibso.chicory.wasm.types.ValType
 import java.io.InputStream
@@ -24,6 +23,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import me.egigoka.pomodorough.core.aot.PomodoroughCoreMachine
 
 /** Thread-safe transport adapter for pinned shared-core WebAssembly ABI. */
 class SharedCore internal constructor(
@@ -66,7 +66,7 @@ class SharedCore internal constructor(
         require(operationBytes.isNotEmpty()) { "shared-core operation must not be empty" }
         require(inputBytes.isNotEmpty()) { "shared-core input JSON must not be empty" }
         require(operationBytes.size <= MAX_OPERATION_BYTES) { "shared-core operation is too large" }
-        require(inputBytes.size <= MAX_TRANSFER_BYTES) { "shared-core input is too large" }
+        if (inputBytes.size > MAX_TRANSFER_BYTES) throw SharedCoreInputTooLargeException()
         try {
             transfer(operation, operationBytes, inputBytes)
         } catch (cause: SharedCoreException) {
@@ -291,8 +291,8 @@ class SharedCore internal constructor(
 
     companion object {
         const val ASSET_NAME = "pomodorough_core.wasm"
-        const val CORE_COMMIT = "756b476ee02d0514c36ccdd9a891f036467b88b8"
-        const val CORE_SHA256 = "4335c5002e2371e6ce7ccd459dc64382240a95157cf69a08fbe7bf9aa55cdf2a"
+        const val CORE_COMMIT = "6a7531555005fe49645ac6c2908491a460491a13"
+        const val CORE_SHA256 = "c3aee611965e9c50f8827b01eee8283d632555ad0d81a48bfbf6692493b0caed"
 
         private const val MAX_OPERATION_BYTES = 256
         private const val MAX_TRANSFER_BYTES = 16 * 1024 * 1024
@@ -367,6 +367,9 @@ class SharedCore internal constructor(
         private fun unsigned(value: Int): Long = value.toLong() and UINT32_MASK
     }
 }
+
+/** Core would refuse the input, so it was not sent. The core stays usable. */
+class SharedCoreInputTooLargeException : IllegalArgumentException("shared-core input is too large")
 
 sealed class SharedCoreException(
     message: String,

@@ -20,7 +20,7 @@ internal object SentryKeyPolicy {
     // A long alphanumeric run with two or more digits reads as an opaque
     // identifier (hex ids, base64url payloads), not as a static name.
     private val opaqueRun = Regex("[A-Za-z0-9]{16,}")
-    private val privateText = Regex("(?i)pomodorough1|[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+")
+    private val privateText = Regex("(?i)pomodorough[13]|[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+")
 
     fun isDiagnosticName(key: String): Boolean {
         if (key.length > KEY_LENGTH_LIMIT || !diagnosticName.matches(key)) return false

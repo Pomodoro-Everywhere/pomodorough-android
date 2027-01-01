@@ -227,12 +227,25 @@ class PendingTimerActionCoordinatorA6Test {
         return expectPermission(action.confirmNotificationIntro(requireActionId(action)))
     }
 
+    @Test
+    fun decliningNotificationIntroProceedsToStartTimerWithoutRecoveryDialog() {
+        val identities = SequenceIdentityGenerator()
+        val action = coordinator(identities)
+        assertNone(action.begin(needsNotificationPermission = true))
+        val actionId = requireActionId(action)
+
+        val exactCheck = expectCheck(action.declineNotificationIntro(actionId))
+        assertEquals(PendingTimerActionStep.ExactAlarmCheck, action.step)
+        expectToggle(action.exactAlarmResult(exactCheck, needsFallback = false))
+        assertEquals(PendingTimerActionStep.Idle, action.step)
+    }
+
     private fun startNotificationSettings(
         action: PendingTimerActionCoordinator,
     ): PendingTimerActionCallbackIdentity {
-        assertNone(action.begin(needsNotificationPermission = true))
+        val permission = startPermission(action)
+        assertNone(action.notificationPermissionResult(permission, granted = false))
         val actionId = requireActionId(action)
-        assertNone(action.declineNotificationIntro(actionId))
         return expectNotificationSettings(action.openNotificationSettings(actionId))
     }
 

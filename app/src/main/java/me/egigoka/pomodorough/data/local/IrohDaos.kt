@@ -45,11 +45,11 @@ interface IrohRoomMetadataDao {
     suspend fun deleteAllIrohRooms()
 
     @Query(
-        "DELETE FROM iroh_rooms WHERE NOT EXISTS (" +
+        "SELECT * FROM iroh_rooms WHERE NOT EXISTS (" +
             "SELECT 1 FROM iroh_operations WHERE iroh_operations.roomId = iroh_rooms.roomId " +
             "AND domain = 'genesis' AND operationId = 'genesis')",
     )
-    suspend fun deleteIncompleteIrohRooms()
+    suspend fun irohRoomsWithoutGenesis(): List<IrohRoomEntity>
 }
 
 @Dao
@@ -70,171 +70,24 @@ interface IrohPeersDao {
     suspend fun deleteAllIrohPeers()
 }
 
+/**
+ * What is left of the records that rooms synced before they had an event log. The records are not
+ * read any more: they only tell that this device had the state of the room.
+ */
 @Dao
 interface IrohRecordsDao {
-    @Query(
-        "SELECT * FROM iroh_operations WHERE roomId = :roomId " +
-            "ORDER BY domain COLLATE BINARY, operationId COLLATE BINARY",
-    )
-    suspend fun irohOperations(roomId: String): List<IrohOperationEntity>
-
-    @Query(
-        "SELECT * FROM iroh_operations WHERE roomId = :roomId " +
-            "ORDER BY domain COLLATE BINARY, operationId COLLATE BINARY LIMIT :limit",
-    )
-    suspend fun irohOperationsCapped(roomId: String, limit: Int): List<IrohOperationEntity>
-
-    @Query("SELECT COUNT(*) FROM iroh_operations WHERE roomId = :roomId")
-    suspend fun irohOperationCount(roomId: String): Int
-
-    @Query(
-        "SELECT * FROM iroh_operations WHERE roomId = :roomId AND domain = :domain " +
-            "AND operationId = :operationId",
-    )
-    suspend fun irohOperation(
-        roomId: String,
-        domain: String,
-        operationId: String,
-    ): IrohOperationEntity?
-
     @Query(
         "SELECT COUNT(*) FROM iroh_operations " +
             "WHERE roomId = :roomId AND domain = 'genesis' AND operationId = 'genesis'",
     )
     suspend fun hasIrohGenesis(roomId: String): Int
 
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertIrohOperations(operations: List<IrohOperationEntity>): List<Long>
-
     @Query("DELETE FROM iroh_operations")
     suspend fun deleteAllIrohOperations()
 
-    @Insert
-    suspend fun insertNewIrohOperations(operations: List<IrohOperationEntity>)
-}
-
-@Dao
-interface IrohInventoryDao {
-    @Query(
-        "SELECT * FROM iroh_operations WHERE roomId = :roomId AND " +
-            "(:afterDomain IS NULL OR domain > :afterDomain COLLATE BINARY OR " +
-            "(domain = :afterDomain AND operationId > :afterId COLLATE BINARY)) " +
-            "ORDER BY domain COLLATE BINARY, operationId COLLATE BINARY LIMIT :limit",
-    )
-    suspend fun irohOperationPage(
-        roomId: String,
-        afterDomain: String?,
-        afterId: String?,
-        limit: Int,
-    ): List<IrohOperationEntity>
-}
-
-@Dao
-interface IrohConflictsDao {
-    @Query("SELECT * FROM iroh_conflicts WHERE roomId = :roomId")
-    suspend fun irohConflict(roomId: String): IrohConflictEntity?
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertIrohConflict(conflict: IrohConflictEntity)
-
     @Query("DELETE FROM iroh_conflicts")
     suspend fun deleteAllIrohConflicts()
-}
-
-data class IrohClockRow(
-    val hlcWallMs: Long,
-    val hlcCounter: Long,
-)
-
-@Dao
-interface IrohRoomCheckpointsDao {
-    @Query("SELECT * FROM iroh_room_checkpoints WHERE roomId = :roomId")
-    suspend fun irohRoomCheckpoint(roomId: String): IrohRoomCheckpointEntity?
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertIrohRoomCheckpoint(checkpoint: IrohRoomCheckpointEntity)
-
-    @Query("DELETE FROM iroh_room_checkpoints WHERE roomId = :roomId")
-    suspend fun deleteIrohRoomCheckpoint(roomId: String)
 
     @Query("DELETE FROM iroh_room_checkpoints")
     suspend fun deleteAllIrohRoomCheckpoints()
-
-    @Query(
-        "SELECT * FROM iroh_operations WHERE roomId = :roomId AND domain != 'genesis' AND (" +
-            ":hasCursor = 0 " +
-            "OR hlcWallMs > :afterWallMs " +
-            "OR (hlcWallMs = :afterWallMs AND hlcCounter > :afterCounter) " +
-            "OR (hlcWallMs = :afterWallMs AND hlcCounter = :afterCounter AND originDeviceId > :afterDeviceId COLLATE BINARY) " +
-            "OR (hlcWallMs = :afterWallMs AND hlcCounter = :afterCounter AND originDeviceId = :afterDeviceId COLLATE BINARY " +
-            "AND operationId > :afterOperationId COLLATE BINARY) " +
-            "OR (hlcWallMs = :afterWallMs AND hlcCounter = :afterCounter AND originDeviceId = :afterDeviceId COLLATE BINARY " +
-            "AND operationId = :afterOperationId COLLATE BINARY AND domain > :afterDomain COLLATE BINARY)" +
-            ") ORDER BY hlcWallMs, hlcCounter, originDeviceId COLLATE BINARY, " +
-            "operationId COLLATE BINARY, domain COLLATE BINARY LIMIT :limit",
-    )
-    suspend fun irohCanonicalPage(
-        roomId: String,
-        hasCursor: Int,
-        afterWallMs: Long,
-        afterCounter: Long,
-        afterDeviceId: String,
-        afterOperationId: String,
-        afterDomain: String,
-        limit: Int,
-    ): List<IrohOperationEntity>
-
-    @Query(
-        "SELECT * FROM iroh_operations WHERE roomId = :roomId AND domain != 'genesis' AND (" +
-            "hlcWallMs > :frontierWallMs " +
-            "OR (hlcWallMs = :frontierWallMs AND hlcCounter > :frontierCounter) " +
-            "OR (hlcWallMs = :frontierWallMs AND hlcCounter = :frontierCounter AND originDeviceId > :frontierDeviceId COLLATE BINARY) " +
-            "OR (hlcWallMs = :frontierWallMs AND hlcCounter = :frontierCounter AND originDeviceId = :frontierDeviceId COLLATE BINARY " +
-            "AND operationId > :frontierOperationId COLLATE BINARY)" +
-            ") ORDER BY hlcWallMs, hlcCounter, originDeviceId COLLATE BINARY, " +
-            "operationId COLLATE BINARY, domain COLLATE BINARY LIMIT :limit",
-    )
-    suspend fun irohCanonicalTailPage(
-        roomId: String,
-        frontierWallMs: Long,
-        frontierCounter: Long,
-        frontierDeviceId: String,
-        frontierOperationId: String,
-        limit: Int,
-    ): List<IrohOperationEntity>
-
-    @Query(
-        "SELECT COUNT(*) FROM iroh_operations WHERE roomId = :roomId AND domain != 'genesis' AND (" +
-            "hlcWallMs > :frontierWallMs " +
-            "OR (hlcWallMs = :frontierWallMs AND hlcCounter > :frontierCounter) " +
-            "OR (hlcWallMs = :frontierWallMs AND hlcCounter = :frontierCounter AND originDeviceId > :frontierDeviceId COLLATE BINARY) " +
-            "OR (hlcWallMs = :frontierWallMs AND hlcCounter = :frontierCounter AND originDeviceId = :frontierDeviceId COLLATE BINARY " +
-            "AND operationId > :frontierOperationId COLLATE BINARY)" +
-            ")",
-    )
-    suspend fun irohCanonicalTailCount(
-        roomId: String,
-        frontierWallMs: Long,
-        frontierCounter: Long,
-        frontierDeviceId: String,
-        frontierOperationId: String,
-    ): Int
-
-    @Query(
-        "SELECT hlcWallMs, hlcCounter FROM iroh_operations WHERE roomId = :roomId " +
-            "ORDER BY hlcWallMs DESC, hlcCounter DESC LIMIT 1",
-    )
-    suspend fun irohMaxClock(roomId: String): IrohClockRow?
-
-    @Query(
-        "SELECT MAX(deviceSequence) FROM iroh_operations " +
-            "WHERE roomId = :roomId AND originDeviceId = :deviceId",
-    )
-    suspend fun irohMaxDeviceSequence(roomId: String, deviceId: String): Long?
-
-    @Query(
-        "SELECT COUNT(*) FROM iroh_operations " +
-            "WHERE roomId = :roomId AND originDeviceId = :deviceId AND deviceSequence = :deviceSequence",
-    )
-    suspend fun hasIrohDeviceSequence(roomId: String, deviceId: String, deviceSequence: Long): Int
 }

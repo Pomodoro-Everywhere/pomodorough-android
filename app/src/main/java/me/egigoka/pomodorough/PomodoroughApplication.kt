@@ -11,6 +11,8 @@ import kotlinx.serialization.json.JsonElement
 import me.egigoka.pomodorough.core.SharedCore
 import me.egigoka.pomodorough.crash.CrashReportingConsent
 import me.egigoka.pomodorough.crash.CrashReportingRuntime
+import me.egigoka.pomodorough.data.BackgroundSyncScheduler
+import me.egigoka.pomodorough.data.TaskCompletionStore
 import me.egigoka.pomodorough.data.TimerRepository
 import me.egigoka.pomodorough.data.api.PomodoroughApi
 import me.egigoka.pomodorough.data.auth.AuthRepository
@@ -19,6 +21,7 @@ import me.egigoka.pomodorough.data.iroh.IrohReplicationRepository
 import me.egigoka.pomodorough.data.iroh.IrohReplicationService
 import me.egigoka.pomodorough.data.iroh.IrohRoomStore
 import me.egigoka.pomodorough.data.iroh.IrohSecretVault
+import me.egigoka.pomodorough.data.iroh.ReplicationMode
 import me.egigoka.pomodorough.data.local.LocalWorkspaceCoordinator
 import me.egigoka.pomodorough.data.local.PomodoroughDatabase
 import me.egigoka.pomodorough.widget.WidgetRefresh
@@ -39,6 +42,7 @@ class PomodoroughApplication : Application() {
         widgetRefresh = WidgetRefresh(this)
         widgetRefresh.start(widgetRefreshScope, timerRepository.state)
         widgetRefresh.redrawOnMeasurementChange(widgetRefreshScope)
+        BackgroundSyncScheduler.schedulePeriodic(this)
     }
 
     private fun startCrashReporting() {
@@ -97,6 +101,7 @@ private class ApplicationDependencyGraph(
         irohVault,
         sharedCoreDispatch,
         workspaceCoordinator,
+        roomCompletions = TaskCompletionStore.of(application)::saved,
     )
 
     private fun createAuthRepository() = AuthRepository(
@@ -110,6 +115,8 @@ private class ApplicationDependencyGraph(
         val service = IrohReplicationService(
             store = roomStore,
             vault = irohVault,
+            coreCall = { operation, input -> sharedCoreDispatch(operation, input).toString() },
+            reloadWorkspace = { repository?.reloadWorkspace(ReplicationMode.IROH) },
             onProjection = { repository?.scheduleWorkspaceReload() },
         )
         return IrohReplicationRepository(

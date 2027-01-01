@@ -41,8 +41,8 @@ internal fun rememberWidgetSnapshot(
     var plannedEndsReached by remember { mutableIntStateOf(0) }
     val snapshot = remember(state, plannedEndsReached) { renderedWidgetSnapshot(context, state, clock()) }
     LaunchedEffect(snapshot.timing, plannedEndsReached) {
-        val endsAtMs = (snapshot.timing as? TimerSurfaceTiming.Running)?.endsAtMs ?: return@LaunchedEffect
-        delay(endsAtMs - clock())
+        val redrawAtMs = redrawTargetMs(snapshot.timing) ?: return@LaunchedEffect
+        delay(redrawAtMs - clock())
         plannedEndsReached++
     }
     return snapshot
@@ -59,12 +59,18 @@ internal fun rememberWidgetSnapshot(
  * the redraw lands at most ten minutes after the planned end. A force-stop removes every alarm
  * of the app; nothing can redraw the widget until the app or the widget is used again.
  */
+private fun redrawTargetMs(timing: TimerSurfaceTiming): Long? = when (timing) {
+    is TimerSurfaceTiming.Running -> timing.endsAtMs
+    is TimerSurfaceTiming.Flowing -> timing.limitAtMs
+    else -> null
+}
+
 internal class WidgetEndRedraw(context: Context) {
     private val appContext = context.applicationContext
     private val alarmManager = appContext.getSystemService(AlarmManager::class.java)
 
     fun follow(timing: TimerSurfaceTiming) {
-        val redrawAtMs = (timing as? TimerSurfaceTiming.Running)?.endsAtMs
+        val redrawAtMs = redrawTargetMs(timing)
         if (redrawAtMs == null) {
             cancel()
             return

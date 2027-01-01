@@ -188,7 +188,13 @@ class TimerRepositoryTest {
         val saved = database.timerDao().pendingTaskOperations().single().toModel()
         val selected = database.timerDao().pendingSelectedTaskOperations().single().toModel()
         assertEquals(
-            listOf("task.identity.v1", "hlc.tick.v1", "hlc.tick.v1", "projection.applyDelta.v1"),
+            listOf(
+                "task.identity.v1",
+                "hlc.tick.v1",
+                "hlc.tick.v1",
+                "projection.applyDelta.v1",
+                "task.planDay.v1",
+            ),
             calls.map { it.first },
         )
         assertTrue(

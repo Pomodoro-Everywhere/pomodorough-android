@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="start_focus"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_start_focus"
+        android:shortcutLongLabel="@string/shortcut_start_focus_long">
+        <intent
+            android:action="me.egigoka.pomodorough.action.TYPED_START"
+            android:targetPackage="me.egigoka.pomodorough"
+            android:targetClass="me.egigoka.pomodorough.MainActivity">
+            <extra android:name="text" android:value="" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="start_flow"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_start_flow"
+        android:shortcutLongLabel="@string/shortcut_start_flow_long">
+        <intent
+            android:action="me.egigoka.pomodorough.action.TYPED_START"
+            android:targetPackage="me.egigoka.pomodorough"
+            android:targetClass="me.egigoka.pomodorough.MainActivity">
+            <extra android:name="text" android:value="flow" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="start_break"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_start_break"
+        android:shortcutLongLabel="@string/shortcut_start_break_long">
+        <intent
+            android:action="me.egigoka.pomodorough.action.TYPED_START"
+            android:targetPackage="me.egigoka.pomodorough"
+            android:targetClass="me.egigoka.pomodorough.MainActivity">
+            <extra android:name="text" android:value="break" />
+        </intent>
+    </shortcut>
+
+    <capability android:name="actions.intent.OPEN_APP_FEATURE">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="me.egigoka.pomodorough"
+            android:targetClass="me.egigoka.pomodorough.MainActivity">
+            <url-template android:value="pomodorough://start{?text}" />
+            <parameter
+                android:name="feature"
+                android:key="text" />
+        </intent>
+    </capability>
+</shortcuts>

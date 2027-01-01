@@ -1,15 +1,20 @@
 package me.egigoka.pomodorough.data.api
 
 import java.io.IOException
+import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import me.egigoka.pomodorough.data.TaskCompletionRequest
 import me.egigoka.pomodorough.data.TaskCompletionResponse
+import me.egigoka.pomodorough.data.TaskPlanRequest
+import me.egigoka.pomodorough.data.TaskPlanResponse
 import me.egigoka.pomodorough.data.ApiError
 import me.egigoka.pomodorough.data.BootstrapResolutionRequest
 import me.egigoka.pomodorough.data.DeleteAccountRequest
@@ -19,6 +24,8 @@ import me.egigoka.pomodorough.data.NativeExchangeRequest
 import me.egigoka.pomodorough.data.RefreshRequest
 import me.egigoka.pomodorough.data.SyncRequest
 import me.egigoka.pomodorough.data.SyncResponse
+import me.egigoka.pomodorough.data.SyncV2Request
+import me.egigoka.pomodorough.data.SyncV2Response
 import me.egigoka.pomodorough.data.TokenPair
 import okhttp3.Call
 import okhttp3.Callback
@@ -44,6 +51,7 @@ private const val RESPONSE_BODY_READ_BYTES = 8L * 1024L
 open class ApiException(
     val statusCode: Int,
     message: String,
+    val serverSupportsOpenEnded: Boolean? = null,
 ) : IOException(message)
 
 enum class BootstrapConflictKind { Revision, RequestId, Unknown }
@@ -52,6 +60,27 @@ class BootstrapConflictException(
     val kind: BootstrapConflictKind,
     message: String,
 ) : ApiException(409, message)
+
+@Serializable
+data class SyncDivergenceReportRequest(
+    val deviceId: String,
+    val logEpoch: Long,
+    val headSeq: Long,
+    val expectedFingerprint: String,
+    val localFingerprint: String,
+)
+
+@Serializable
+data class PushRegistrationRequest(
+    val deviceId: String,
+    val platform: String = "fcm",
+    val token: String,
+)
+
+@Serializable
+data class PushUnregisterRequest(
+    val deviceId: String,
+)
 
 interface PomodoroughService {
     suspend fun createChallenge(): NativeChallenge
@@ -64,17 +93,34 @@ interface PomodoroughService {
         request: BootstrapResolutionRequest,
     ): SyncResponse
     suspend fun sync(accessToken: String, request: SyncRequest): SyncResponse
+    suspend fun syncV2(accessToken: String, request: SyncV2Request): SyncV2Response {
+        throw UnsupportedOperationException("Sync v2 is not implemented")
+    }
+    suspend fun historySegment(accessToken: String, segmentId: String): JsonObject {
+        throw UnsupportedOperationException("Sealed history is not implemented")
+    }
+    suspend fun reportSyncDivergence(accessToken: String, report: SyncDivergenceReportRequest) = Unit
+    suspend fun registerPushToken(accessToken: String, request: PushRegistrationRequest) = Unit
+    suspend fun unregisterPushToken(accessToken: String, deviceId: String) = Unit
     suspend fun taskCompletions(
         accessToken: String,
         incarnation: String,
         request: TaskCompletionRequest,
     ): TaskCompletionResponse = throw ApiException(404, "Task completion sync is unavailable")
+    suspend fun taskPlans(
+        accessToken: String,
+        incarnation: String,
+        request: TaskPlanRequest,
+    ): TaskPlanResponse = throw ApiException(404, "Task plan sync is unavailable")
     suspend fun logout(accessToken: String)
     suspend fun deleteAccount(accessToken: String, confirmation: String) {
         throw UnsupportedOperationException("Account deletion is not implemented")
     }
     fun revisionStream(accessToken: String, listener: EventSourceListener): EventSource {
         throw UnsupportedOperationException("Revision streaming is not implemented")
+    }
+    fun eventLogStream(accessToken: String, listener: EventSourceListener): EventSource {
+        throw UnsupportedOperationException("Event log streaming is not implemented")
     }
 }
 
@@ -121,28 +167,94 @@ class PomodoroughApi private constructor(
 
     override suspend fun me(accessToken: String): MeResponse = get("me", accessToken)
 
-    override suspend fun bootstrap(accessToken: String): SyncResponse = get("bootstrap", accessToken)
+    override suspend fun bootstrap(accessToken: String): SyncResponse {
+        val call = requestBuilder("bootstrap", accessToken).get().build()
+        return execute(call).use(::decodeSyncResponse)
+    }
 
     override suspend fun resolveBootstrap(
         accessToken: String,
         request: BootstrapResolutionRequest,
-    ): SyncResponse = post("bootstrap/resolve", json.encodeToString(request), accessToken)
+    ): SyncResponse {
+        val call = requestBuilder("bootstrap/resolve", accessToken)
+            .post(json.encodeToString(request).toRequestBody(jsonMediaType))
+            .build()
+        return execute(call).use(::decodeSyncResponse)
+    }
 
     override suspend fun sync(accessToken: String, request: SyncRequest): SyncResponse {
         val call = requestBuilder("sync", accessToken)
             .post(json.encodeToString(request).toRequestBody(jsonMediaType))
             .build()
-        return execute(call).use { response ->
-            requireSuccess(response)
-            val body = readBody(response)
-            if (body.isBlank()) throw IOException("Server returned an empty response")
-            val snapshot = json.decodeServerResponse<SyncResponse>(body)
-            if (response.header("X-Pomodorough-Task-Completions") != "1") return@use snapshot
-            val id = json.parseToJsonElement(body).jsonObject["accountIncarnation"] as? JsonPrimitive
-            snapshot.copy(taskCompletionIncarnation = id?.takeIf {
-                it.isString && it.content.matches(Regex("[0-9a-f]{64}"))
-            }?.content)
-        }
+        return execute(call).use(::decodeSyncResponse)
+    }
+
+    override suspend fun syncV2(accessToken: String, request: SyncV2Request): SyncV2Response {
+        val v2Json = Json(from = json) { encodeDefaults = true }
+        val call = v2RequestBuilder("sync", accessToken)
+            .post(v2Json.encodeToString(request).toRequestBody(jsonMediaType))
+            .build()
+        return executeJson(call)
+    }
+
+    override suspend fun historySegment(accessToken: String, segmentId: String): JsonObject {
+        val path = "sync/segments/${URLEncoder.encode(segmentId, "UTF-8")}"
+        return executeJson(v2RequestBuilder(path, accessToken).get().build())
+    }
+
+    override suspend fun reportSyncDivergence(
+        accessToken: String,
+        report: SyncDivergenceReportRequest,
+    ) {
+        val v2Json = Json(from = json) { encodeDefaults = true }
+        val call = v2RequestBuilder("sync/divergence", accessToken)
+            .post(v2Json.encodeToString(report).toRequestBody(jsonMediaType))
+            .build()
+        execute(call).use(::requireSuccess)
+    }
+
+    override suspend fun registerPushToken(
+        accessToken: String,
+        request: PushRegistrationRequest,
+    ) {
+        val v2Json = Json(from = json) { encodeDefaults = true }
+        val call = v2RequestBuilder("push/register", accessToken)
+            .post(v2Json.encodeToString(request).toRequestBody(jsonMediaType))
+            .build()
+        execute(call).use(::requireSuccess)
+    }
+
+    override suspend fun unregisterPushToken(accessToken: String, deviceId: String) {
+        val v2Json = Json(from = json) { encodeDefaults = true }
+        val call = v2RequestBuilder("push/register", accessToken)
+            .delete(v2Json.encodeToString(PushUnregisterRequest(deviceId)).toRequestBody(jsonMediaType))
+            .build()
+        execute(call).use(::requireSuccess)
+    }
+
+    private fun decodeSyncResponse(response: Response): SyncResponse {
+        requireSuccess(response)
+        val body = readBody(response)
+        if (body.isBlank()) throw IOException("Server returned an empty response")
+        val snapshot = json.decodeServerResponse<SyncResponse>(body)
+        val completions = response.header("X-Pomodorough-Task-Completions") == "1"
+        val plans = response.header("X-Pomodorough-Task-Plans") == "1"
+        val openEnded = hasOpenEndedCapability(response)
+        val incarnation = if (completions || plans) parseAccountIncarnation(body) else null
+        return snapshot.copy(
+            taskCompletionIncarnation = incarnation.takeIf { completions },
+            taskPlanIncarnation = incarnation.takeIf { plans },
+            serverSupportsOpenEnded = openEnded,
+        )
+    }
+
+    private fun hasOpenEndedCapability(response: Response): Boolean =
+        response.header("X-Pomodorough-Open-Ended") == "1" ||
+            response.header("X-Pomodorough-Task-Plans") == "1"
+
+    private fun parseAccountIncarnation(body: String): String? {
+        val id = json.parseToJsonElement(body).jsonObject["accountIncarnation"] as? JsonPrimitive
+        return id?.takeIf { it.isString && it.content.matches(Regex("[0-9a-f]{64}")) }?.content
     }
 
     override suspend fun taskCompletions(
@@ -153,6 +265,19 @@ class PomodoroughApi private constructor(
         val call = requestBuilder("task-completions", accessToken)
             .header("X-Pomodorough-Account-Incarnation", incarnation)
             .post(json.encodeToString(request).toRequestBody(jsonMediaType))
+            .build()
+        return executeJson(call)
+    }
+
+    override suspend fun taskPlans(
+        accessToken: String,
+        incarnation: String,
+        request: TaskPlanRequest,
+    ): TaskPlanResponse {
+        val planJson = Json(from = json) { explicitNulls = true }
+        val call = requestBuilder("task-plans", accessToken)
+            .header("X-Pomodorough-Account-Incarnation", incarnation)
+            .post(planJson.encodeToString(request).toRequestBody(jsonMediaType))
             .build()
         return executeJson(call)
     }
@@ -176,6 +301,16 @@ class PomodoroughApi private constructor(
         listener: EventSourceListener,
     ): EventSource {
         val request = requestBuilder("stream", accessToken).build()
+        return eventSourceFactory.newEventSource(request, listener)
+    }
+
+    override fun eventLogStream(
+        accessToken: String,
+        listener: EventSourceListener,
+    ): EventSource {
+        val request = v2RequestBuilder("stream", accessToken)
+            .header("Accept", "text/event-stream")
+            .build()
         return eventSourceFactory.newEventSource(request, listener)
     }
 
@@ -205,6 +340,23 @@ class PomodoroughApi private constructor(
             }
     }
 
+    private fun v2RequestBuilder(path: String, accessToken: String?): Request.Builder {
+        val trimmed = baseUrl.trimEnd('/')
+        val v2Base = when {
+            trimmed.endsWith("/api/v1") -> trimmed.removeSuffix("/v1") + "/v2"
+            trimmed.endsWith("/v1") -> trimmed.removeSuffix("/v1") + "/v2"
+            trimmed.endsWith("/api") -> "$trimmed/v2"
+            else -> "$trimmed/api/v2"
+        }
+        return Request.Builder()
+            .url("$v2Base/${path.trimStart('/')}")
+            .header("Accept", "application/json")
+            .header("Cache-Control", "no-store")
+            .apply {
+                if (accessToken != null) header("Authorization", "Bearer $accessToken")
+            }
+    }
+
     private suspend inline fun <reified T> executeJson(request: Request): T {
         return execute(request).use { response ->
             requireSuccess(response)
@@ -227,7 +379,7 @@ class PomodoroughApi private constructor(
             }
             throw BootstrapConflictException(kind, error ?: "Bootstrap resolution conflict")
         }
-        throw ApiException(response.code, error ?: "Request failed (${response.code})")
+        throw ApiException(response.code, error ?: "Request failed (${response.code})", hasOpenEndedCapability(response))
     }
 
     private fun readBody(response: Response): String {

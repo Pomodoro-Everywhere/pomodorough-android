@@ -74,6 +74,7 @@ class CentralizedDaoPositiveIntegrationTest {
 
         assertEquals(
             listOf(
+                "deleteAllHistorySegments",
                 "deleteAllCommands", "deleteAllTaskOperations", "deleteAllDurationOperations",
                 "deleteAllAutoStartOperations", "deleteAllSelectedTaskOperations",
                 "deleteBootstrapResolution", "deleteProjectionCheckpoint", "updateState",

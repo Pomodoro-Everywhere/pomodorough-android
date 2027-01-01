@@ -172,7 +172,11 @@ internal fun NetworkSectionArrangement(
     var confirmRecovery by remember { mutableStateOf(false) }
     val network = state.network
     val networkActionsEnabled = enabled && network.identityRecovery == null && !network.transitioning
-    ClearNetworkDraftsOnRoomOpened(network.roomId, roomNameDraft, joinInvite.onCodeChange)
+    ClearNetworkDraftsOnRoomOpened(
+        network.roomId.takeUnless { network.transitioning || network.identityRecovery != null },
+        roomNameDraft,
+        joinInvite.onCodeChange,
+    )
     arrangement(
         NetworkSectionParts(
             routes = { NetworkRoutes(state, networkActionsEnabled, actions) { confirmRecovery = true } },
@@ -195,6 +199,7 @@ private fun NetworkRoutes(
 ) {
     val network = state.network
     NetworkSectionHeader()
+    SyncSummary(state)
     network.identityRecovery?.let { kind ->
         IdentityRecoveryCard(kind, network.recoveryAttemptFailed, !network.transitioning, onReviewRecovery)
     }
@@ -291,6 +296,7 @@ private fun IdentityRecoveryCard(
     onReview: () -> Unit,
 ) {
     Surface(
+        modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
         shape = MaterialTheme.shapes.large,
@@ -394,6 +400,9 @@ private fun NetworkSectionHeader() {
     )
 }
 
+internal const val NetworkStatusCardTag = "network_status_card"
+internal const val RoomPassCardTag = "room_pass_card"
+
 @Composable
 private fun NetworkStatusCard(
     network: IrohNetworkState,
@@ -401,7 +410,12 @@ private fun NetworkStatusCard(
     onSyncNow: () -> Unit,
     onLeave: () -> Unit,
 ) {
-    Surface(color = panelSurface(), contentColor = panelInk(), shape = MaterialTheme.shapes.large) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().testTag(NetworkStatusCardTag),
+        color = panelSurface(),
+        contentColor = panelInk(),
+        shape = MaterialTheme.shapes.large,
+    ) {
         Column(
             Modifier.animateResize().fadeOnChange(network.status to network.failure).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -420,26 +434,35 @@ private fun NetworkStatusCard(
             )
             network.roomId?.let { NetworkRoomDetails(network, it) }
             if (network.mode == ReplicationMode.IROH && network.roomId != null) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilledTonalButton(
-                        onClick = onSyncNow,
-                        enabled = enabled,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text(stringResource(R.string.sync_now))
-                    }
-                    TextButton(
-                        onClick = onLeave,
-                        enabled = enabled,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text(stringResource(R.string.leave_room), color = dangerTextColor())
-                    }
-                }
+                NetworkStatusActions(enabled, onSyncNow, onLeave)
             }
+        }
+    }
+}
+
+@Composable
+private fun NetworkStatusActions(
+    enabled: Boolean,
+    onSyncNow: () -> Unit,
+    onLeave: () -> Unit,
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilledTonalButton(
+            onClick = onSyncNow,
+            enabled = enabled,
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+            Text(stringResource(R.string.sync_now))
+        }
+        TextButton(
+            onClick = onLeave,
+            enabled = enabled,
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+            Text(stringResource(R.string.leave_room), color = dangerTextColor())
         }
     }
 }
@@ -457,11 +480,7 @@ private fun NetworkRoomDetails(network: IrohNetworkState, roomId: String) {
         style = MaterialTheme.typography.labelMedium,
     )
     Text(
-        stringResource(
-            R.string.network_counts,
-            catalogPluralStringResource(R.plurals.saved_peers, network.peerCount, network.peerCount),
-            catalogPluralStringResource(R.plurals.durable_records, network.operationCount, network.operationCount),
-        ),
+        catalogPluralStringResource(R.plurals.saved_peers, network.peerCount, network.peerCount),
         style = MaterialTheme.typography.bodyMedium,
     )
 }
@@ -538,7 +557,7 @@ private fun JoinRoomCard(
                 enabled = enabled,
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = inviteLabel },
                 label = { Text(inviteLabel, Modifier.clearAndSetSemantics {}) },
-                placeholder = { Text(stringResource(R.string.pomodorough1)) },
+                placeholder = { Text(stringResource(R.string.invite_placeholder)) },
                 // AND-16: a failed join names itself under the field, where the user typed.
                 isError = joinFailed,
                 supportingText = if (joinFailed) {
@@ -569,6 +588,7 @@ private fun JoinInviteFailure() {
 private fun RoomInviteCard(invite: String, enabled: Boolean, actions: NetworkActions) {
     val description = stringResource(R.string.iroh_room_invite_treat_as_full_read_and)
     Surface(
+        modifier = Modifier.fillMaxWidth().testTag(RoomPassCardTag),
         color = MaterialTheme.colorScheme.tertiaryContainer,
         contentColor = darkModeTextColor(Ink),
         shape = MaterialTheme.shapes.large,
@@ -609,6 +629,7 @@ private fun RoomInviteCard(invite: String, enabled: Boolean, actions: NetworkAct
 @Composable
 private fun NetworkPrivacyCard() {
     Surface(
+        modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
         shape = MaterialTheme.shapes.large,
@@ -658,7 +679,6 @@ internal fun networkStatusTitle(status: IrohConnectionStatus): String = when (st
     IrohConnectionStatus.LISTENING -> stringResource(R.string.ready_for_peers)
     IrohConnectionStatus.SYNCING -> stringResource(R.string.exchanging_changes)
     IrohConnectionStatus.WAITING_FOR_PEERS -> stringResource(R.string.waiting_for_peers)
-    IrohConnectionStatus.CONFLICT -> stringResource(R.string.repair_required)
     IrohConnectionStatus.UNAVAILABLE -> stringResource(R.string.route_unavailable)
 }
 
@@ -669,7 +689,6 @@ internal fun networkStatusDescription(status: IrohConnectionStatus): String = wh
     IrohConnectionStatus.LISTENING -> stringResource(R.string.foreground_endpoint_is_listening_on_pomodorough_sync_v1)
     IrohConnectionStatus.SYNCING -> stringResource(R.string.pulling_bounded_inventory_and_immutable_operations)
     IrohConnectionStatus.WAITING_FOR_PEERS -> stringResource(R.string.no_peer_is_online_local_changes_remain_durable)
-    IrohConnectionStatus.CONFLICT -> stringResource(R.string.two_payloads_claim_one_immutable_operation_id_replication)
     IrohConnectionStatus.UNAVAILABLE -> stringResource(R.string.use_on_device_or_cloud_mode_while_this)
 }
 
@@ -680,6 +699,7 @@ internal fun routeFailureDescription(failure: IrohRouteFailure): Int = when (fai
     IrohRouteFailure.ROUTE_CHANGE -> R.string.route_failure_route_change
     IrohRouteFailure.ROOM_CREATE -> R.string.route_failure_room_create
     IrohRouteFailure.ROOM_JOIN -> R.string.route_failure_room_join
+    IrohRouteFailure.OUTDATED_INVITE -> R.string.route_failure_outdated_invite
     IrohRouteFailure.ROOM_LEAVE -> R.string.route_failure_room_leave
     IrohRouteFailure.INVITE_REFRESH -> R.string.route_failure_invite_refresh
     IrohRouteFailure.SAVED_OPERATIONS_RECOVERY -> R.string.route_failure_saved_operations_recovery

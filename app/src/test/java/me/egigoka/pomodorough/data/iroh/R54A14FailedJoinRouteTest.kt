@@ -16,7 +16,6 @@ import me.egigoka.pomodorough.data.local.IrohRoomEntity
 import me.egigoka.pomodorough.data.local.ReplicationSettingsEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -74,16 +73,14 @@ class R54A14FailedJoinRouteTest {
             harness.orchestration.onForeground()
             harness.await { harness.startCount == 1 }
             val beforeJoin = harness.state.value
-            assertNotEquals(harness.capturedProjection.operationCount, beforeJoin.operationCount)
+            val roomLogOpens = harness.roomLogOpenCount
             val join = holdJoin(harness, HeldBind.BeforeActivation)
             harness.settingsFailure = readFailure
             join.caller.cancelAndJoin()
             assertTrue(join.outcome.await() is CancellationException)
-            // The join flushed the previous room's local operations before it replaced that room.
-            assertEquals(
-                beforeJoin.copy(operationCount = harness.capturedProjection.operationCount),
-                harness.state.value,
-            )
+            // The join saved the previous room's log before it replaced that room.
+            assertEquals(roomLogOpens + 1, harness.roomLogOpenCount)
+            assertEquals(beforeJoin, harness.state.value)
             assertEquals(listOf<Throwable>(readFailure), reports.toList())
             assertSyncNowBinds(harness, RoomId)
         }

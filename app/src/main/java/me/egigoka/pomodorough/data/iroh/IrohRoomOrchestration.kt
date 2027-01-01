@@ -8,7 +8,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -17,8 +19,10 @@ import kotlinx.coroutines.withContext
 import me.egigoka.pomodorough.crash.CrashReporter
 import me.egigoka.pomodorough.data.CorruptStateCategory
 import me.egigoka.pomodorough.data.CorruptStateReporter
+import me.egigoka.pomodorough.data.iroh.protocol.OutdatedIrohInviteException
 import me.egigoka.pomodorough.data.local.IrohRoomEntity
 import me.egigoka.pomodorough.data.local.LocalStateEntity
+import me.egigoka.pomodorough.data.local.LocalWorkspaceSnapshot
 import me.egigoka.pomodorough.data.local.ReplicationSettingsEntity
 
 internal data class IrohRoomServicePort(
@@ -29,13 +33,14 @@ internal data class IrohRoomServicePort(
     val stop: suspend () -> Unit,
     val close: suspend () -> Unit,
     val stopIf: suspend (() -> Boolean) -> Unit,
-    val join: suspend (IrohRoomInvite) -> IrohRoomProjection,
+    val join: suspend (IrohRoomInvite) -> LocalWorkspaceSnapshot,
     val endpointIdForTicket: (String) -> String,
     val syncNow: suspend () -> Unit,
     val pendingIdentityRecovery: () -> IrohIdentityRecoveryKind? = { null },
     val replaceEndpointIdentity: suspend () -> Unit = ::unsupportedRecoveryAction,
     val beginIdentityReset: suspend () -> Unit = ::unsupportedRecoveryAction,
     val completeIdentityReset: suspend () -> Unit = ::unsupportedRecoveryAction,
+    val endpointTicket: StateFlow<Pair<String, String>?> = MutableStateFlow(null),
 )
 
 internal data class IrohRoomPersistencePort(
@@ -45,8 +50,8 @@ internal data class IrohRoomPersistencePort(
     val discardIncompleteRooms: suspend () -> Unit,
     val setMode: suspend (ReplicationMode) -> Unit,
     val snapshot: suspend (String) -> IrohNetworkState,
-    val captureLocalOperations: suspend () -> IrohRoomProjection,
-    val createRoom: suspend (String?) -> Pair<IrohRoomEntity, IrohRoomProjection>,
+    val openRoomLog: suspend () -> Unit,
+    val createRoom: suspend (String?) -> IrohRoomEntity,
     val activeRoom: suspend () -> IrohRoomEntity?,
     val activeRoomSecret: suspend () -> ByteArray?,
     val prepareJoinedRoom: suspend (IrohRoomInvite, String) -> Pair<IrohRoomEntity, Boolean>,
@@ -91,6 +96,43 @@ internal class IrohRoomOrchestration(
         scope.launch {
             service.state.collect { attachCachedInvite() }
         }
+        scope.launch {
+            service.endpointTicket.collect { update ->
+                if (update != null) refreshPublishedInviteForTicket(update.first, update.second)
+            }
+        }
+    }
+
+    private suspend fun refreshPublishedInviteForTicket(roomId: String, ticket: String) {
+        if (closed.get()) return
+        try {
+            runIrohAction { refreshPublishedInviteLocked(roomId, ticket) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            CrashReporter.report(error)
+        }
+    }
+
+    private suspend fun refreshPublishedInviteLocked(roomId: String, ticket: String) {
+        if (invite == null) return
+        val room = persistence.activeRoom() ?: return
+        if (room.roomId != roomId) return
+        val secret = try {
+            persistence.activeRoomSecret() ?: return
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: IrohSecretVaultException) {
+            // expected-silent: vault recovery is reported through the recovery UI, not a crash.
+            quarantineRecovery(error.recoveryKind)
+            return
+        }
+        try {
+            invite = IrohRoomInvite(room.roomId, room.roomName, ticket, secret).encode()
+            publish(service.state.value.copy(invite = invite, failure = null))
+        } finally {
+            secret.fill(0)
+        }
     }
 
     suspend fun initialize() {
@@ -131,7 +173,7 @@ internal class IrohRoomOrchestration(
                 service.stop()
             }
             val normalized = name.trim().ifEmpty { null }
-            val (room, _) = persistence.createRoom(normalized)
+            val room = persistence.createRoom(normalized)
             roomId = room.roomId
             publish(persistence.snapshot(room.roomId).copy(
                 mode = ReplicationMode.IROH,
@@ -163,6 +205,10 @@ internal class IrohRoomOrchestration(
         } catch (error: CancellationException) {
             if (preparation != null) stopCancelledJoin(preparation)
             throw error
+        } catch (error: OutdatedIrohInviteException) {
+            rollbackJoinedRoom(preparation)
+            preparation?.let(::publishKnownJoinRoute)
+            recoverPersistedRoute(error, IrohRouteFailure.OUTDATED_INVITE)
         } catch (error: Exception) {
             rollbackJoinedRoom(preparation)
             if (error !is IrohSecretVaultException) CrashReporter.report(error)
@@ -236,12 +282,28 @@ internal class IrohRoomOrchestration(
         }
     }
 
+    suspend fun refreshLocalProjection() = runIrohAction {
+        if (service.state.value.mode != ReplicationMode.IROH) return@runIrohAction
+        persistence.openRoomLog()
+    }
+
     suspend fun afterLocalMutation() = runIrohAction {
         if (service.state.value.mode != ReplicationMode.IROH) return@runIrohAction
-        val projection = persistence.captureLocalOperations()
-        publish(service.state.value.copy(operationCount = projection.operationCount))
-        if (isForeground()) {
-            if (startUnlessIdentityRecoveryRequired()) service.syncNow()
+        persistence.openRoomLog()
+        syncAfterCapture()
+    }
+
+    private suspend fun syncAfterCapture() {
+        if (!isForeground() || !startUnlessIdentityRecoveryRequired()) return
+        try {
+            service.syncNow()
+        } catch (error: CancellationException) {
+            if (error !is TimeoutCancellationException) throw error
+            // expected-silent: syncNow deadline after local capture leaves changes durable; periodic loop retries.
+            publishSyncUnavailable()
+        } catch (_: Exception) {
+            // expected-silent: peer sync failure after local capture publishes unavailable status; periodic loop retries.
+            publishSyncUnavailable()
         }
     }
 
@@ -264,7 +326,10 @@ internal class IrohRoomOrchestration(
         // device-local rows (see metadata persistence); only the
         // published presentation is cleared here.
         invite = null
-        publish(IrohNetworkState(mode = ReplicationMode.OFFLINE))
+        // The workspace of a room with an event log stays open after sign-out. Its route has to
+        // stay too, or the next edit would miss the log.
+        val roomLogIsOpen = RoomEventLog.isStoredRoomLog(persistence.localState()?.eventLogStateJson)
+        publish(if (roomLogIsOpen) persistedRoute() else IrohNetworkState(mode = ReplicationMode.OFFLINE))
         initialized = true
     }
 
@@ -350,10 +415,9 @@ internal class IrohRoomOrchestration(
             return true
         }
         publish((snapshot ?: IrohNetworkState()).copy(mode = mode))
-        if (!recoverLocalOperations(mode, snapshot)) return true
+        if (!recoverLocalOperations(mode)) return true
         initialized = true
-        val startsEndpoint =
-            mode == ReplicationMode.IROH && snapshot?.conflict == null && isForeground()
+        val startsEndpoint = mode == ReplicationMode.IROH && isForeground()
         return !startsEndpoint || startInitialEndpoint()
     }
 
@@ -390,12 +454,9 @@ internal class IrohRoomOrchestration(
         false
     }
 
-    private suspend fun recoverLocalOperations(
-        mode: ReplicationMode,
-        snapshot: IrohNetworkState?,
-    ): Boolean {
-        if (mode != ReplicationMode.IROH || snapshot?.conflict != null) return true
-        return runCatching { persistence.captureLocalOperations() }.fold(
+    private suspend fun recoverLocalOperations(mode: ReplicationMode): Boolean {
+        if (mode != ReplicationMode.IROH) return true
+        return runCatching { persistence.openRoomLog() }.fold(
             onSuccess = { true },
             onFailure = { error ->
                 if (error is CancellationException) throw error
@@ -522,7 +583,6 @@ internal class IrohRoomOrchestration(
 
     private suspend fun startIfNeeded(): String {
         val room = checkNotNull(persistence.activeRoom()) { "No Iroh room is active" }
-        check(persistence.snapshot(room.roomId).conflict == null) { "Iroh room requires repair" }
         val secret = checkNotNull(persistence.activeRoomSecret()) {
             "Iroh room secret is unavailable"
         }
@@ -559,11 +619,8 @@ internal class IrohRoomOrchestration(
     }
 
     private suspend fun flushActiveIrohLocked() {
-        if (service.state.value.mode != ReplicationMode.IROH ||
-            service.state.value.conflict != null
-        ) return
-        val projection = persistence.captureLocalOperations()
-        publish(service.state.value.copy(operationCount = projection.operationCount))
+        if (service.state.value.mode != ReplicationMode.IROH) return
+        persistence.openRoomLog()
     }
 
     // R54-A13: the state carries the action's typed failure, never exception text.
@@ -583,9 +640,7 @@ internal class IrohRoomOrchestration(
             failure = shown,
             transitioning = false,
         ))
-        if (route != null && route.mode == ReplicationMode.IROH && route.conflict == null &&
-            isForeground()
-        ) {
+        if (route != null && route.mode == ReplicationMode.IROH && isForeground()) {
             if (!startUnlessIdentityRecoveryRequired()) return
             publish(service.state.value.copy(
                 failure = shown,

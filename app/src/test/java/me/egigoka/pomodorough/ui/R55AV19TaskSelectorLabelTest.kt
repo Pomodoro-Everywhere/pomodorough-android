@@ -142,7 +142,7 @@ class R55AV19TaskSelectorLabelTest {
                     AtFontScale(current.fontScale) {
                         when (screen) {
                             Screen.BookFold -> BookFoldTimerScreen(appState(current.task))
-                            Screen.PhoneLandscape -> StaticPomodoroughScreen(appState(current.task))
+                            Screen.PhoneLandscape -> LandscapeTimerScreen(appState(current.task), mutationsEnabled = true, actions = NoActions)
                         }
                     }
                 }
@@ -157,7 +157,7 @@ class R55AV19TaskSelectorLabelTest {
             val width = constraints.maxWidth
             val bounds = HingeBoundsPx(width / 2, 0, width / 2, constraints.maxHeight)
             val fold = FoldWindowState(FoldPosture.HalfOpen, FoldHingeOrientation.Vertical, bounds)
-            HalfOpenTimerScreen(state, true, NoActions, fold, MainTab.Timer, {})
+            HalfOpenTimerScreen(state, true, NoActions, fold)
         }
     }
 

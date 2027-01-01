@@ -87,8 +87,7 @@ internal class PendingTimerActionCoordinator private constructor(
         if (!canAdvance(PendingTimerActionStep.NotificationIntro, actionId)) {
             return PendingTimerActionEffect.None
         }
-        state = PendingTimerActionState(PendingTimerActionStep.NotificationRecovery, actionId)
-        return PendingTimerActionEffect.None
+        return beginExactAlarmCheck(actionId)
     }
 
     fun notificationPermissionResult(

@@ -21,7 +21,6 @@ import me.egigoka.pomodorough.data.auth.AuthSession
 import me.egigoka.pomodorough.data.auth.GoogleCredentialProvider
 import me.egigoka.pomodorough.data.local.IrohRoomEntity
 import me.egigoka.pomodorough.data.local.LocalStateEntity
-import me.egigoka.pomodorough.data.local.LocalWorkspaceSnapshot
 import me.egigoka.pomodorough.data.local.PomodoroughDatabase
 import me.egigoka.pomodorough.data.local.ReplicationSettingsEntity
 import org.junit.Assert.*
@@ -225,9 +224,7 @@ class R53A01RepositoryBoundaryTest {
             replicationSettings = { checkNotNull(dao.replicationSettings()) },
             discardIncompleteRooms = {}, setMode = { error("unexpected route change") },
             snapshot = { IrohNetworkState(mode = ReplicationMode.IROH, roomId = it) },
-            captureLocalOperations = {
-                IrohRoomProjection(LocalWorkspaceSnapshot(checkNotNull(dao.localState())), 0)
-            },
+            openRoomLog = {},
             createRoom = { error("unexpected create") }, activeRoom = { dao.irohRoom(RoomId) },
             activeRoomSecret = { secret.copyOf() }, prepareJoinedRoom = { _, _ -> error("unexpected join") },
             discardIncompleteInactiveRoom = { error("unexpected discard") },

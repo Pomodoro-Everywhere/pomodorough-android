@@ -41,6 +41,16 @@ internal data class TimerCommandMutationInput(
     val startingPhase: String?,
     val reservation: TimerMutationReservation,
     val physicalNowMs: Long,
+    val plannedDurationMsOverride: Long? = null,
+    val openEnded: Boolean = false,
+)
+
+internal data class TimerSkipMutationInput(
+    val state: TimerMutationState,
+    val endedTimer: CanonicalTimer,
+    val phase: String,
+    val reservation: TimerMutationReservation,
+    val physicalNowMs: Long,
 )
 
 internal data class TimerRetargetMutationInput(
@@ -155,6 +165,7 @@ private data class TimerCommandTarget(
     val durationMs: Long,
     val starting: Boolean,
     val taskId: String? = null,
+    val openEnded: Boolean = false,
 )
 
 private data class ReservedTaskMutation(
@@ -171,6 +182,7 @@ internal class TimerMutationCoordinator(
     private val completionDispatcher: CoreCompletionDispatcher,
     private val zoneId: ZoneId = ZoneId.systemDefault(),
     private val timerId: () -> String = { UUID.randomUUID().toString() },
+    private val breakLengthDispatcher: CoreBreakLengthDispatcher? = null,
 ) {
     fun acceptsCommand(state: TimerMutationState, type: String): Boolean =
         validTransition(type, state.projection.timer)
@@ -213,6 +225,24 @@ internal class TimerMutationCoordinator(
                 projected,
             ),
         )
+    }
+
+    // One plan carries the clear and the new phase, so no device stores one without the other.
+    fun skip(input: TimerSkipMutationInput): TimerMutationTransition<TimerCommandMutationPlan> {
+        val state = input.state
+        val clear = command(
+            TimerCommandMutationInput(
+                state = state.copy(projection = state.projection.copy(timer = input.endedTimer)),
+                type = CommandType.Clear,
+                startingPhase = null,
+                reservation = input.reservation,
+                physicalNowMs = input.physicalNowMs,
+            ),
+        )
+        if (clear !is TimerMutationTransition.Planned) return clear
+        val nextSettings = state.settings.choosingPhase(input.phase)
+        val nextLocal = clear.plan.local.copy(settingsJson = json.encodeToString(nextSettings))
+        return TimerMutationTransition.Planned(clear.plan.copy(local = nextLocal, settings = nextSettings))
     }
 
     fun retarget(
@@ -290,9 +320,8 @@ internal class TimerMutationCoordinator(
             queues,
             Instant.ofEpochMilli(input.physicalNowMs),
         ).also { result -> commands.forEach(result::requireApplied) }
-        val nextSettings = input.state.settings.copy(
-            selectedPhase = phaseAfterCancellation(input.state, input.current, projected),
-        )
+        val phase = phaseAfterCancellation(input.state, input.current, projected)
+        val nextSettings = input.state.settings.followingPhase(phase)
         val finalStamp = input.reservation.stamps.last()
         val nextLocal = input.state.local.copy(
             deviceSequence = requireNotNull(finalStamp.deviceSequence),
@@ -323,10 +352,10 @@ internal class TimerMutationCoordinator(
         if (completion.queueAutoBreak != input.completionRequest.reserveGeneratedBreak) {
             throw CoreProjectionException.InvalidOutput("Shared Core completion plans contradict")
         }
-        val commands = completionCommands(input, finish, completion, physicalOccurredAt)
+        val commands = completionCommands(input, finish, completion, finishProjection.history, physicalOccurredAt)
         val dependencies = completionDependencies(input.state, finish, commands)
         val projected = completionProjection(input, commands, finishProjection)
-        val nextSettings = input.state.settings.copy(selectedPhase = completion.selectedPhase)
+        val nextSettings = input.state.settings.advancingPhase(completion.selectedPhase)
         val nextLocal = completedLocal(input, commands, nextSettings)
         return TimerMutationTransition.Planned(
             TimerCommandMutationPlan(commands, dependencies, nextLocal, nextSettings, projected),
@@ -337,11 +366,12 @@ internal class TimerMutationCoordinator(
         input: TimerFinishMutationInput,
         finish: TimerCommand,
         completion: CoreFinishAppliedDecision,
+        finishHistory: List<HistoryItem>,
         physicalOccurredAt: String,
     ): List<TimerCommand> = buildList {
         add(finish)
         if (completion.queueAutoBreak) {
-            add(generatedBreakCommand(input, completion.selectedPhase, physicalOccurredAt))
+            add(generatedBreakCommand(input, completion.selectedPhase, finishHistory, physicalOccurredAt))
         }
     }
 
@@ -597,13 +627,28 @@ internal class TimerMutationCoordinator(
         val phase = input.startingPhase ?: state.settings.selectedPhase
         val occurredAt = Instant.parse(input.reservation.stamps.single().occurredAt)
         val intent = retainedPreferenceIntent(state, occurredAt)
+        val durationMs = input.plannedDurationMsOverride
+            ?: resolveStartDurationMs(phase, intent.durationsMs, state.projection.history, state.settings)
         return TimerCommandTarget(
             timerId = timerId,
             phase = phase,
-            durationMs = state.settings.withDurations(intent.durationsMs).durationMsFor(phase),
+            durationMs = durationMs,
             starting = true,
             taskId = selectedTaskForStart(state, intent, phase),
+            openEnded = input.openEnded && phase == TimerPhase.Focus,
         )
+    }
+
+    private fun resolveStartDurationMs(
+        phase: String,
+        durationsMs: DurationsMs,
+        history: List<HistoryItem>,
+        settings: TimerSettings,
+    ): Long {
+        if (phase != TimerPhase.Focus && breakLengthDispatcher != null) {
+            return breakLengthDispatcher.durationMs(phase, durationsMs, history)
+        }
+        return settings.withDurations(durationsMs).durationMsFor(phase)
     }
 
     // Projects every retained preference queue over the canonical base.
@@ -639,6 +684,7 @@ internal class TimerMutationCoordinator(
         },
         taskId = target.taskId,
         physicalOccurredAt = Instant.ofEpochMilli(input.physicalNowMs).toString(),
+        openEnded = if (target.starting && target.openEnded && target.phase == TimerPhase.Focus) true else null,
     )
 
     private fun reservedTaskMutation(input: TaskMutationInput): ReservedTaskMutation? {
@@ -764,16 +810,22 @@ internal class TimerMutationCoordinator(
     private fun generatedBreakCommand(
         input: TimerFinishMutationInput,
         phase: String,
+        finishHistory: List<HistoryItem>,
         physicalOccurredAt: String,
     ): TimerCommand {
         val stamp = input.reservation.stamps.last()
+        val durationMs = breakLengthDispatcher?.durationMs(
+            phase,
+            input.state.settings.effectiveDurationsMs(),
+            finishHistory,
+        ) ?: input.state.settings.durationMsFor(phase)
         return TimerCommand(
             id = input.reservation.uuids.last().toString(),
             deviceSequence = requireNotNull(stamp.deviceSequence),
             timerId = timerId(),
             type = CommandType.Start,
             phase = phase,
-            plannedDurationMs = input.state.settings.durationMsFor(phase),
+            plannedDurationMs = durationMs,
             occurredAt = stamp.occurredAt,
             hlcWallMs = stamp.wallMs,
             hlcCounter = stamp.counter,

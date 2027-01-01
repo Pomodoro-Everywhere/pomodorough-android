@@ -21,6 +21,7 @@ interface IrohReplicationController {
         throw UnsupportedOperationException("Iroh identity recovery is unavailable")
     }
     suspend fun afterLocalMutation()
+    suspend fun refreshLocalProjection() = afterLocalMutation()
     suspend fun quarantineAccount() {
         onBackground()
     }
@@ -67,6 +68,7 @@ class IrohReplicationRepository(
             replaceEndpointIdentity = service::replaceEndpointIdentity,
             beginIdentityReset = service::beginIdentityReset,
             completeIdentityReset = service::completeIdentityReset,
+            endpointTicket = service.endpointTicket,
         ),
         persistence = IrohRoomPersistencePort(
             localState = workspace::localState,
@@ -75,11 +77,11 @@ class IrohReplicationRepository(
             discardIncompleteRooms = store::discardIncompleteRooms,
             setMode = { mode ->
                 store.setMode(mode)
-                Unit
+                if (mode == ReplicationMode.IROH) service.reloadWorkspace()
             },
             snapshot = store::snapshot,
-            captureLocalOperations = store::captureLocalOperations,
-            createRoom = store::createRoom,
+            openRoomLog = { store.openRoomLog(service.reloadWorkspace) },
+            createRoom = { name -> store.createRoom(name).also { service.reloadWorkspace() } },
             activeRoom = store::activeRoom,
             activeRoomSecret = store::activeRoomSecret,
             prepareJoinedRoom = store::prepareJoinedRoom,
@@ -112,6 +114,8 @@ class IrohReplicationRepository(
     override suspend fun confirmIdentityRecovery() = orchestration.confirmIdentityRecovery()
 
     override suspend fun afterLocalMutation() = orchestration.afterLocalMutation()
+
+    override suspend fun refreshLocalProjection() = orchestration.refreshLocalProjection()
 
     override suspend fun quarantineAccount() = orchestration.quarantineAccount()
 

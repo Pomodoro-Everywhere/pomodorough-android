@@ -520,7 +520,7 @@ class TimerReducerTest {
     }
 
     @Test
-    fun lateFinishClaimsDeadlineCompletionWithoutMovingCompletionTime() {
+    fun lateFinishClaimsTheCompletionAtItsDeadline() {
         val running = timer(
             status = TimerStatus.Running,
             durationMs = 60_000,
@@ -534,15 +534,17 @@ class TimerReducerTest {
             observedElapsedMs = 60_000,
         )
 
+        val deadline = "2026-01-01T00:00:30Z"
+
         val projection = LegacyTimerReducer.replay(running, emptyList(), listOf(finish))
         val completion = projection.history.single()
 
         assertEquals(TimerStatus.Completed, projection.timer?.status)
-        assertEquals(finish.occurredAt, projection.timer?.anchorAt)
+        assertEquals(deadline, projection.timer?.anchorAt)
         assertEquals(finish.id, projection.timer?.lastIntent?.commandId)
         assertEquals(finish.id, completion.commandId)
         assertEquals(running.phase, completion.phase)
-        assertEquals(finish.occurredAt, completion.completedAt)
+        assertEquals(deadline, completion.completedAt)
         assertEquals(completion.completedAt, completion.endedAt)
         assertTrue(completion.pending)
     }

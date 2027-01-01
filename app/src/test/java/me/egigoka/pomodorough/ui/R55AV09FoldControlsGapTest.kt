@@ -80,7 +80,11 @@ class R55AV09FoldControlsGapTest {
     @Test
     @Config(qualifiers = PhoneLandscape)
     fun phoneLandscapeSpacingIsUnchanged() {
-        compose.setContent { PomodoroughTheme(darkTheme = false) { StaticPomodoroughScreen(appState(TimerCase.Idle)) } }
+        compose.setContent {
+            PomodoroughTheme(darkTheme = false) {
+                LandscapeTimerScreen(appState(TimerCase.Idle), mutationsEnabled = true, actions = NoActions)
+            }
+        }
         compose.waitForIdle()
         val dots = node(hasContentDescription("Pomodoro progress", substring = true)).box()
         val selector = selectorBox()
@@ -186,7 +190,7 @@ class R55AV09FoldControlsGapTest {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val bounds = hinge.bounds(constraints.maxWidth, constraints.maxHeight)
             val fold = FoldWindowState(FoldPosture.HalfOpen, hinge.orientation, bounds)
-            HalfOpenTimerScreen(appState(case), true, NoActions, fold, MainTab.Timer, {})
+            HalfOpenTimerScreen(appState(case), true, NoActions, fold)
         }
     }
 

@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import me.egigoka.pomodorough.data.AppState
@@ -35,17 +36,16 @@ class ConflictCardTextTest {
     }
 
     @Test
-    fun tasksTabHeaderShowsTheAuthoredSentenceInsteadOfTheRawReason() {
+    fun settingsScreenShowsTheAuthoredSentenceInsteadOfTheRawReason() {
         render(RawReason)
-        val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
-        compose.onNode(hasText("Tasks") and tab).performClick()
+        compose.onNodeWithTag(SettingsButtonTag).performClick()
         assertAuthoredSentenceOnly(RawReason)
     }
 
     @Test
     fun aRepositorySentenceThatReachesTheCardIsReplacedToo() {
-        render(ImmutableConflict)
-        assertAuthoredSentenceOnly(ImmutableConflict)
+        render(RepositorySentence)
+        assertAuthoredSentenceOnly(RepositorySentence)
     }
 
     private fun assertAuthoredSentenceOnly(reason: String) {
@@ -75,7 +75,7 @@ class ConflictCardTextTest {
 
     private companion object {
         const val RawReason = "Sync revision regressed from 5 to 4"
-        const val ImmutableConflict = "Room has an immutable operation conflict."
+        const val RepositorySentence = "Room projection could not be refreshed"
         const val Title = "Changes resolved on another device"
         const val Sentence = "Some changes made here were not applied as they were, so Pomodorough kept " +
             "the saved version; check your timer and tasks before you go on."

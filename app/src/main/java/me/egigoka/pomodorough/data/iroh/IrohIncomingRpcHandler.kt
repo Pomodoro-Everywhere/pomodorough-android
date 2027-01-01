@@ -1,9 +1,8 @@
 package me.egigoka.pomodorough.data.iroh
 
-import computer.iroh.BiStream
 import computer.iroh.Connection
 import computer.iroh.Endpoint
-import computer.iroh.RecvStream
+import computer.iroh.IrohException
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -14,21 +13,15 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeout
 import me.egigoka.pomodorough.crash.CrashReporter
 
-internal data class IrohIncomingRpcDependencies(
-    val inventory: suspend (String, String?, Int) -> Pair<List<IrohInventoryEntry>, String?>,
-    val operations: suspend (String, List<IrohInventoryReference>) -> List<IrohOperationRecord>,
-)
-
 internal sealed interface IrohIncomingRpcEvent {
     data class Unavailable(val failure: IrohRouteFailure?) : IrohIncomingRpcEvent
 }
 
 internal class IrohIncomingRpcHandler(
     private val sessions: IrohEndpointSessionSource,
-    private val authentication: IrohPeerAuthentication,
     private val transport: IrohEndpointTransport,
-    private val dependencies: IrohIncomingRpcDependencies,
     private val onEvent: suspend (IrohIncomingRpcEvent) -> Unit,
+    private val answerPeer: suspend (Connection, IrohServiceContext) -> Unit,
 ) {
     private val inboundSessions = Semaphore(8)
 
@@ -55,7 +48,7 @@ internal class IrohIncomingRpcHandler(
                     val connection = withTimeout(10_000L) {
                         val accepting = incoming.accept()
                         try {
-                            require(accepting.alpn().contentEquals(IrohProtocolV1.Alpn)) { "Wrong ALPN" }
+                            require(accepting.alpn().contentEquals(IrohV3Alpn)) { "Wrong ALPN" }
                             accepting.connect()
                         } finally {
                             accepting.close()
@@ -83,35 +76,32 @@ internal class IrohIncomingRpcHandler(
         }
     }
 
-    suspend fun serveAuthenticatedRequests(
-        connection: Connection,
-        context: IrohServiceContext,
-        owner: Long,
-    ) {
-        while (currentCoroutineContext().isActive && owner == sessions.generation()) {
-            val stream = withTimeout(60_000L) { connection.acceptBi() }
-            handleAuthenticatedRequest(stream, context)
-        }
-    }
-
     internal suspend fun handleIncoming(connection: Connection, owner: Long) {
         try {
             val session = sessions.session()
             val context = session?.context
             if (owner != sessions.generation() || context == null ||
-                !connection.alpn().contentEquals(IrohProtocolV1.Alpn)
+                !connection.alpn().contentEquals(IrohV3Alpn)
             ) return transport.closeConnection(connection, "wrong protocol")
-            if (!authentication.authenticateIncoming(connection, context)) return
-            serveAuthenticatedRequests(connection, context, owner)
+            answerPeer(connection, context)
         } catch (error: CancellationException) {
             throw error
         } catch (error: IOException) {
-            // expected-silent: authenticated peer disconnected mid-stream;
+            // expected-silent: the peer disconnected mid-stream;
             // the connection is closed without a crash report.
             transport.closeConnection(connection, "connection ended")
         } catch (error: IllegalArgumentException) {
-            // expected-silent: authenticated peer sent a malformed request or
+            // expected-silent: the peer sent a malformed message or
             // violated the room/protocol invariant; the connection is closed.
+            transport.closeConnection(connection, "connection ended")
+        } catch (error: SecurityException) {
+            // expected-silent: the peer is not a member of this room, or signed with another key.
+            transport.closeConnection(connection, "connection ended")
+        } catch (error: RoomLogUnavailableException) {
+            // expected-silent: the room was left or switched while the peer called.
+            transport.closeConnection(connection, "connection ended")
+        } catch (error: IrohException) {
+            // expected-silent: the peer or the network dropped the connection mid-exchange.
             transport.closeConnection(connection, "connection ended")
         } catch (error: Exception) {
             CrashReporter.report(error)
@@ -120,107 +110,4 @@ internal class IrohIncomingRpcHandler(
             connection.close()
         }
     }
-
-    private suspend fun handleAuthenticatedRequest(
-        stream: BiStream,
-        context: IrohServiceContext,
-    ) {
-        val recv = stream.recv()
-        val send = stream.send()
-        try {
-            val message = readAuthenticatedRequest(recv, context) ?: return
-            transport.writeMessage(response(message, context), send, context.roomSecret)
-        } finally {
-            send.close()
-            recv.close()
-            stream.close()
-        }
-    }
-
-    internal suspend fun readAuthenticatedRequest(
-        recv: RecvStream,
-        context: IrohServiceContext,
-    ): IrohRpcMessage? = try {
-        transport.readMessage(recv, context.roomSecret)
-    } catch (error: CancellationException) {
-        throw error
-    } catch (error: IOException) {
-        // expected-silent: untrusted peer sent a truncated frame or dropped the
-        // stream; the request is skipped without responding.
-        null
-    } catch (error: IllegalArgumentException) {
-        // expected-silent: untrusted peer sent an undecryptable or malformed
-        // frame; the request is skipped without responding.
-        null
-    } catch (error: Exception) {
-        CrashReporter.report(error)
-        null
-    }
-
-    internal suspend fun response(
-        message: IrohRpcMessage,
-        context: IrohServiceContext,
-    ): IrohRpcMessage = try {
-        when (message) {
-            is IrohRpcMessage.Inventory -> inventoryResponse(message, context)
-            is IrohRpcMessage.Operations -> operationsResponse(message, context)
-            else -> throw IllegalArgumentException("Request kind is unavailable after hello")
-        }
-    } catch (error: CancellationException) {
-        throw error
-    } catch (error: Exception) {
-        // expected-silent: peer request mapping failure replies as protocol error, not a crash.
-        errorResponse(message, context, error)
-    }
-
-    private suspend fun inventoryResponse(
-        message: IrohRpcMessage.Inventory,
-        context: IrohServiceContext,
-    ): IrohRpcMessage.InventoryResult {
-        require(message.value.roomId == context.roomId) { "Wrong room" }
-        val inventory = dependencies.inventory(
-            context.roomId,
-            message.value.after,
-            message.value.limit,
-        )
-        return IrohRpcMessage.InventoryResult(IrohInventoryResult(
-            IrohProtocolV1.Version,
-            context.roomId,
-            message.requestId,
-            "inventoryResult",
-            inventory.first,
-            inventory.second,
-        ))
-    }
-
-    private suspend fun operationsResponse(
-        message: IrohRpcMessage.Operations,
-        context: IrohServiceContext,
-    ): IrohRpcMessage.OperationsResult {
-        require(message.value.roomId == context.roomId) { "Wrong room" }
-        return IrohRpcMessage.OperationsResult(IrohOperationsResult(
-            IrohProtocolV1.Version,
-            context.roomId,
-            message.requestId,
-            dependencies.operations(context.roomId, message.value.refs),
-        ))
-    }
-
-    private fun errorResponse(
-        message: IrohRpcMessage,
-        context: IrohServiceContext,
-        error: Exception,
-    ) = IrohRpcMessage.Error(IrohErrorResponse(
-        protocolVersion = IrohProtocolV1.Version,
-        roomId = context.roomId,
-        requestId = message.requestId,
-        kind = "error",
-        code = when {
-            error is NoSuchElementException -> "not_found"
-            error.message == "Wrong room" -> "wrong_room"
-            else -> "invalid_request"
-        },
-        message = error.message?.take(1_024) ?: "Invalid request",
-        retryable = false,
-    ))
 }
