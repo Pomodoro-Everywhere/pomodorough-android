@@ -136,6 +136,7 @@ internal class CentralizedSyncRuntime(
     private var syncInFlight = false
     private var pendingHintedRevision: Long? = null
     private var pendingUnboundedHint = false
+    private var requeuedRevision = 0L
     private val revisionLifecycle = RevisionStreamLifecycle(
         scope = scope,
         initialized = initialized,
@@ -246,8 +247,9 @@ internal class CentralizedSyncRuntime(
                 SyncIterationResult.Success -> {
                     retryDelay = initialRetryDelayMs
                     retries = 0
+                    requeuedRevision = 0L
                     val state = host.snapshot()
-                    forced = consumePendingHint(state.localRevision)
+                    forced = takePendingHint() > state.localRevision
                     // A held legacy queue prepares no attempt, so only an outside trigger retries it.
                     if (!forced && (state.pendingQueuesEmpty || state.legacyAdoptionPending)) return@withLock true
                 }
@@ -281,17 +283,23 @@ internal class CentralizedSyncRuntime(
         }
     }
 
-    private fun consumePendingHint(localRevision: Long): Boolean = synchronized(hintLock) {
-        val unbounded = pendingUnboundedHint
-        val hinted = pendingHintedRevision
+    /** A hint without a revision counts as newer than every revision. */
+    private fun takePendingHint(): Long = synchronized(hintLock) {
+        val hinted = if (pendingUnboundedHint) Long.MAX_VALUE else pendingHintedRevision ?: 0L
         pendingUnboundedHint = false
         pendingHintedRevision = null
-        unbounded || (hinted != null && hinted > localRevision)
+        hinted
     }
 
-    /** A hint recorded during a pass that ends early would otherwise wait for the periodic poll. */
+    /**
+     * A hint recorded during a pass that ends early would otherwise wait for the periodic poll.
+     * One revision is requeued once per success, so a lasting failure cannot repeat without backoff.
+     */
     private fun requeuePendingHint() {
-        if (consumePendingHint(host.snapshot().localRevision)) requestSync(force = true)
+        val hinted = takePendingHint()
+        if (hinted <= maxOf(host.snapshot().localRevision, requeuedRevision)) return
+        requeuedRevision = hinted
+        requestSync(force = true)
     }
 
     private fun syncContextActive(): Boolean {

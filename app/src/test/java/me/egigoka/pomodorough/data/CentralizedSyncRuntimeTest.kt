@@ -4,6 +4,7 @@ import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
@@ -269,6 +270,37 @@ class CentralizedSyncRuntimeTest {
     @Test
     fun revisionObservedDuringLastBackgroundRetryStillSyncs() = runTest {
         assertEquals(2, syncCallsAfterFailureWithHint(IOException("offline")) { it.runBackgroundSyncPass() })
+    }
+
+    @Test
+    fun revisionRepeatedDuringLastingLocalFailureIsRequeuedOnce() = runTest {
+        var syncCalls = 0
+        lateinit var listener: EventSourceListener
+        val stream = FakeEventSourceForRuntime()
+        val host = FakeCentralizedSyncRuntimeHost(
+            prepare = { syncAttempt(accountGeneration = 1) },
+            accept = {},
+        )
+        val runtime = runtime(
+            dispatcher = StandardTestDispatcher(testScheduler),
+            host = host,
+            openRevisionStream = { eventListener -> stream.also { listener = eventListener } },
+        ) {
+            syncCalls += 1
+            if (syncCalls <= 10) listener.onEvent(stream, null, "revision", "{\"revision\":17}")
+            delay(1)
+            error("boom")
+        }
+
+        runtime.markForeground(true)
+        runtime.requestRevisionOpen()
+        runCurrent()
+        runtime.requestSync(force = true)
+        advanceTimeBy(5_000)
+        runCurrent()
+        runtime.shutdown()
+
+        assertEquals(2, syncCalls)
     }
 
     /** Counts syncs when revision 17 is announced while the first attempt is in flight and then fails. */
