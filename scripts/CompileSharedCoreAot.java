@@ -11,7 +11,7 @@ import java.util.TreeMap;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
-/** Compiles the pinned Shared Core WASM module into a deterministic AOT class JAR for androidTest. */
+/** Compiles the pinned Shared Core WASM module into a deterministic AOT class JAR for the app. */
 public final class CompileSharedCoreAot {
     private static final int MAX_FUNCTIONS_PER_CLASS = 32;
 

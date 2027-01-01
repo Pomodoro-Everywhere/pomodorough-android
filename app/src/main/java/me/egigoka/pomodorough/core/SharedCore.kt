@@ -23,6 +23,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import me.egigoka.pomodorough.core.aot.PomodoroughCoreMachine
 
 /** Thread-safe transport adapter for pinned shared-core WebAssembly ABI. */
 class SharedCore internal constructor(
@@ -348,7 +349,7 @@ class SharedCore internal constructor(
                         ServiceLoader.load(SharedCoreMachineFactoryProvider::class.java, loader)
                             .firstOrNull()
                     }
-                    machineFactory = provider?.create(module)
+                    machineFactory = provider?.create(module) ?: Function(::PomodoroughCoreMachine)
                     machineFactoryResolved = true
                 }
                 machineFactory

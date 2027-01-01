@@ -13,7 +13,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import me.egigoka.pomodorough.crash.CrashReporter
 import me.egigoka.pomodorough.data.auth.AuthenticationRequired
+import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import org.junit.Assert.assertEquals
@@ -84,8 +86,8 @@ class RevisionStreamLifecycleTest {
 
         assertEquals(
             listOf(
-                RevisionStreamEvent.RevisionObserved(17),
-                RevisionStreamEvent.RevisionObserved(19),
+                RevisionStreamEvent.RevisionObserved("account", 17),
+                RevisionStreamEvent.RevisionObserved("account", 19),
             ),
             events,
         )
@@ -192,11 +194,250 @@ class RevisionStreamLifecycleTest {
         lifecycle.shutdown()
     }
 
+    @Test
+    fun rateLimitHonorsRetryAfterAndBackoffResetsOnEvent() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val streams = mutableListOf<FakeEventSource>()
+        val lifecycle = lifecycle(dispatcher) { listener ->
+            FakeEventSource("stream-${streams.size + 1}", listener, mutableListOf()).also(streams::add)
+        }
+
+        lifecycle.onForeground()
+        runCurrent()
+        assertEquals(1, streams.size)
+
+        streams.last().failWithRateLimit()
+        runCurrent()
+
+        advanceTimeBy(29_999)
+        runCurrent()
+        assertEquals(1, streams.size)
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(2, streams.size)
+
+        // Receiving an event resets exponential backoff back to initial delay.
+        streams.last().listener.onEvent(streams.last(), null, "revision", "5")
+        streams.last().listener.onClosed(streams.last())
+        runCurrent()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(3, streams.size)
+        lifecycle.shutdown()
+    }
+
+    @Test
+    fun networkRestoreAndForegroundNeverReopenBeforeRetryAfter() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val openedAt = mutableListOf<Long>()
+        val streams = mutableListOf<FakeEventSource>()
+        val lifecycle = lifecycle(dispatcher) { listener ->
+            openedAt += testScheduler.currentTime
+            FakeEventSource("stream-${streams.size + 1}", listener, mutableListOf()).also(streams::add)
+        }
+        lifecycle.onForeground()
+        runCurrent()
+        streams.last().failWithRateLimit()
+        runCurrent()
+
+        advanceTimeBy(5_000)
+        lifecycle.setOnline(false)
+        lifecycle.setOnline(true)
+        lifecycle.requestOpen()
+        runCurrent()
+        // A new foreground generation must neither skip the wait nor lose the reopen.
+        lifecycle.onBackground()
+        lifecycle.onForeground()
+        advanceTimeBy(24_999)
+        runCurrent()
+        assertEquals(listOf(0L), openedAt)
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf(0L, 30_000L), openedAt)
+        lifecycle.shutdown()
+    }
+
+    @Test
+    fun rateLimitOfOneAccountDoesNotDelayAnother() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var accountId = "first"
+        val streams = mutableListOf<FakeEventSource>()
+        val lifecycle = lifecycle(dispatcher, accountId = { accountId }) { listener ->
+            FakeEventSource("stream-${streams.size + 1}", listener, mutableListOf()).also(streams::add)
+        }
+        lifecycle.onForeground()
+        runCurrent()
+        streams.last().failWithRateLimit()
+        runCurrent()
+
+        accountId = "second"
+        lifecycle.requestOpen()
+        runCurrent()
+
+        assertEquals(2, streams.size)
+        lifecycle.shutdown()
+    }
+
+    @Test
+    fun rateLimitSurvivesARouteChangeOfTheSameAccount() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var accountGeneration = 1L
+        val streams = mutableListOf<FakeEventSource>()
+        val lifecycle = lifecycle(dispatcher, accountGeneration = { accountGeneration }) { listener ->
+            FakeEventSource("stream-${streams.size + 1}", listener, mutableListOf()).also(streams::add)
+        }
+        lifecycle.onForeground()
+        runCurrent()
+        streams.last().failWithRateLimit()
+        runCurrent()
+
+        // To "On device" and back to "Cloud": both steps advance the generation.
+        accountGeneration = 3L
+        lifecycle.requestOpen()
+        advanceTimeBy(29_999)
+        runCurrent()
+        assertEquals(1, streams.size)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(2, streams.size)
+        lifecycle.shutdown()
+    }
+
+    @Test
+    fun rateLimitOfAStreamClosedMeanwhileStillDelaysTheAccount() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val streams = mutableListOf<FakeEventSource>()
+        val lifecycle = lifecycle(dispatcher) { listener ->
+            FakeEventSource("stream-${streams.size + 1}", listener, mutableListOf()).also(streams::add)
+        }
+        lifecycle.onForeground()
+        runCurrent()
+
+        // The close runs first, then the failure the server had already sent.
+        lifecycle.onBackground()
+        streams.last().failWithRateLimit()
+        runCurrent()
+        lifecycle.onForeground()
+        advanceTimeBy(29_999)
+        runCurrent()
+        assertEquals(1, streams.size)
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(2, streams.size)
+        lifecycle.shutdown()
+    }
+
+    @Test
+    fun rateLimitReportedAfterAnAccountSwitchStaysWithTheOldAccount() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var accountId = "first"
+        val streams = mutableListOf<FakeEventSource>()
+        val lifecycle = lifecycle(dispatcher, accountId = { accountId }) { listener ->
+            FakeEventSource("stream-${streams.size + 1}", listener, mutableListOf()).also(streams::add)
+        }
+        lifecycle.onForeground()
+        runCurrent()
+        streams.last().failWithRateLimit()
+        accountId = "second" // Switched before the failure coroutine runs.
+        runCurrent()
+        assertEquals("the new account opens its own stream at once", 2, streams.size)
+
+        // The old account's failure is not counted in the new account's backoff.
+        streams.last().let { it.listener.onClosed(it) }
+        runCurrent()
+        advanceTimeBy(4_999)
+        runCurrent()
+        assertEquals(2, streams.size)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(3, streams.size)
+        lifecycle.shutdown()
+    }
+
+    @Test
+    fun rateLimitsOfTwoAccountsRunIndependently() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var accountId = "first"
+        val opened = mutableListOf<Pair<String, Long>>()
+        val streams = mutableListOf<FakeEventSource>()
+        val lifecycle = lifecycle(dispatcher, accountId = { accountId }) { listener ->
+            opened += accountId to testScheduler.currentTime
+            FakeEventSource("stream-${streams.size + 1}", listener, mutableListOf()).also(streams::add)
+        }
+        lifecycle.onForeground()
+        runCurrent()
+        streams.last().failWithRateLimit()
+        runCurrent()
+        advanceTimeBy(10_000)
+        accountId = "second"
+        lifecycle.requestOpen()
+        runCurrent()
+        streams.last().failWithRateLimit()
+        runCurrent()
+
+        accountId = "first"
+        lifecycle.requestOpen()
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertEquals(listOf("first" to 0L, "second" to 10_000L, "first" to 30_000L), opened)
+        lifecycle.shutdown()
+    }
+
+    @Test
+    fun lateShorterRetryAfterDoesNotShortenTheActiveOne() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val openedAt = mutableListOf<Long>()
+        val streams = mutableListOf<FakeEventSource>()
+        val lifecycle = lifecycle(dispatcher) { listener ->
+            openedAt += testScheduler.currentTime
+            FakeEventSource("stream-${streams.size + 1}", listener, mutableListOf()).also(streams::add)
+        }
+        lifecycle.onForeground()
+        runCurrent()
+        lifecycle.onBackground()
+        lifecycle.onForeground()
+        runCurrent()
+        streams.last().failWithRateLimit(retryAfterSeconds = 60)
+        runCurrent()
+        streams.first().failWithRateLimit(retryAfterSeconds = 30)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(listOf(0L, 0L, 60_000L), openedAt)
+        lifecycle.shutdown()
+    }
+
+    @Test
+    fun rateLimitOfOneAccountDoesNotRaiseTheBackoffOfAnother() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var accountId = "first"
+        val streams = mutableListOf<FakeEventSource>()
+        val lifecycle = lifecycle(dispatcher, accountId = { accountId }) { listener ->
+            FakeEventSource("stream-${streams.size + 1}", listener, mutableListOf()).also(streams::add)
+        }
+        lifecycle.onForeground()
+        runCurrent()
+        streams.last().failWithRateLimit()
+        runCurrent()
+        accountId = "second"
+        lifecycle.requestOpen()
+        runCurrent()
+        streams.last().let { it.listener.onClosed(it) }
+        runCurrent()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(3, streams.size)
+        lifecycle.shutdown()
+    }
+
     private fun lifecycle(
         dispatcher: TestDispatcher,
         emit: (RevisionStreamEvent) -> Unit = {},
         eligible: () -> Boolean = { true },
         accountGeneration: () -> Long = { 0L },
+        accountId: () -> String = { "account" },
         expireAuthentication: suspend (Long) -> Unit = {},
         open: suspend (EventSourceListener) -> EventSource,
     ): RevisionStreamLifecycle {
@@ -209,7 +450,7 @@ class RevisionStreamLifecycleTest {
             initialOnline = true,
             admission = {
                 val generation = accountGeneration()
-                RevisionStreamAdmission(generation, eligible())
+                RevisionStreamAdmission(generation, accountId(), eligible())
             },
             open = open,
             emit = emit,
@@ -232,5 +473,16 @@ private class FakeEventSource(
     override fun cancel() {
         cancelled = true
         log += "cancel:$name"
+    }
+
+    fun failWithRateLimit(retryAfterSeconds: Int = 30) {
+        val response = Response.Builder()
+            .request(request())
+            .protocol(Protocol.HTTP_1_1)
+            .code(429)
+            .message("Too Many Requests")
+            .header("Retry-After", retryAfterSeconds.toString())
+            .build()
+        listener.onFailure(this, null, response)
     }
 }

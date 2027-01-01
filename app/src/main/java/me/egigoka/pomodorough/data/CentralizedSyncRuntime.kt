@@ -132,6 +132,10 @@ internal class CentralizedSyncRuntime(
     private val syncSignals = Channel<Unit>(Channel.CONFLATED)
     private val syncPassMutex = Mutex()
     private val forceSync = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val hintLock = Any()
+    private var syncInFlight = false
+    private var pendingHint: RevisionHint? = null
+    private var requeuedHint: RevisionHint? = null
     private val revisionLifecycle = RevisionStreamLifecycle(
         scope = scope,
         initialized = initialized,
@@ -231,31 +235,78 @@ internal class CentralizedSyncRuntime(
         var forced = forceSync.getAndSet(false)
         var retryDelay = initialRetryDelayMs
         var retries = 0
+        var followedHint: RevisionHint? = null
         while (syncContextActive()) {
             if (!syncMayRun(forced)) {
                 val state = host.snapshot()
                 return@withLock !(state.signedIn && state.centralized && !state.terminalSyncError && !online)
             }
             val identity = SyncAttemptIdentity(host.accountGeneration(), newAttemptId())
-            when (val result = runSyncIteration(identity, retryDelay)) {
+            when (val result = runAttemptWithInFlightTracking(identity, retryDelay, followedHint)) {
                 SyncIterationResult.Success -> {
                     retryDelay = initialRetryDelayMs
                     retries = 0
-                    forced = false
-                    // A held legacy queue prepares no attempt, so only an outside trigger retries it.
+                    requeuedHint = null
                     val state = host.snapshot()
-                    if (state.pendingQueuesEmpty || state.legacyAdoptionPending) return@withLock true
+                    followedHint = takePendingHint()
+                    forced = followedHint != null && followedHint.revision > state.localRevision
+                    // A held legacy queue prepares no attempt, so only an outside trigger retries it.
+                    if (!forced && (state.pendingQueuesEmpty || state.legacyAdoptionPending)) return@withLock true
                 }
-                SyncIterationResult.Stop -> return@withLock true
+                SyncIterationResult.Stop -> {
+                    requeueHint(followedHint)
+                    return@withLock true
+                }
                 is SyncIterationResult.Retry -> {
                     retries += 1
-                    if (retries >= maxRetries) return@withLock false
+                    if (retries >= maxRetries) {
+                        requeueHint(followedHint)
+                        return@withLock false
+                    }
                     retryDelay = result.delayMs
                     forced = true
                 }
             }
         }
         true
+    }
+
+    private suspend fun runAttemptWithInFlightTracking(
+        identity: SyncAttemptIdentity,
+        retryDelay: Long,
+        followedHint: RevisionHint?,
+    ): SyncIterationResult {
+        synchronized(hintLock) { syncInFlight = true }
+        var completed = false
+        return try {
+            runSyncIteration(identity, retryDelay).also { completed = true }
+        } finally {
+            synchronized(hintLock) { syncInFlight = false }
+            // A cancelled caller leaves no pass to follow the hint, so the runtime takes it over.
+            if (!completed) requeueHint(followedHint)
+        }
+    }
+
+    /** The pending hint, unless it belongs to an account that is no longer signed in. */
+    private fun takePendingHint(): RevisionHint? = synchronized(hintLock) {
+        pendingHint.also { pendingHint = null }
+    }?.takeIf(::isOfCurrentAccount)
+
+    private fun isOfCurrentAccount(hint: RevisionHint) =
+        hint.accountId == host.revisionStreamAdmission().accountId
+
+    /**
+     * A hint recorded during a pass that ends early would otherwise wait for the periodic poll.
+     * One revision is requeued once per success, so a lasting failure cannot repeat without backoff.
+     * [followedHint] is the hint that started the failed attempt.
+     */
+    private fun requeueHint(followedHint: RevisionHint?) {
+        if (!scope.isActive) return
+        val hint = listOfNotNull(takePendingHint(), followedHint?.takeIf(::isOfCurrentAccount))
+            .maxByOrNull { it.revision } ?: return
+        if (hint.revision <= host.snapshot().localRevision || requeuedHint?.covers(hint) == true) return
+        requeuedHint = hint
+        requestSync(force = true)
     }
 
     private fun syncContextActive(): Boolean {
@@ -384,11 +435,7 @@ internal class CentralizedSyncRuntime(
 
     private fun acceptRevisionEvent(event: RevisionStreamEvent) {
         when (event) {
-            is RevisionStreamEvent.RevisionObserved -> {
-                if (event.revision == null || event.revision > host.snapshot().localRevision) {
-                    requestSync(force = true)
-                }
-            }
+            is RevisionStreamEvent.RevisionObserved -> handleRevisionObserved(event.accountId, event.revision)
             is RevisionStreamEvent.EventLogHeadObserved -> {
                 val state = host.snapshot()
                 if (event.logEpoch != state.eventLogEpoch || event.headSeq > state.eventLogLastSeq) {
@@ -403,6 +450,30 @@ internal class CentralizedSyncRuntime(
             }
         }
     }
+
+    private fun handleRevisionObserved(accountId: String?, revision: Long?) {
+        if (revision != null && revision <= host.snapshot().localRevision) return
+        val shouldRequestNow = synchronized(hintLock) {
+            // A closed stream can still deliver an event after the account changed. The check shares
+            // the lock with the write, so a late event cannot replace a hint of the new account.
+            if (accountId != host.revisionStreamAdmission().accountId) {
+                false
+            } else if (!syncInFlight) {
+                true
+            } else {
+                val hint = RevisionHint(accountId, revision ?: Long.MAX_VALUE)
+                if (pendingHint?.covers(hint) != true) pendingHint = hint
+                false
+            }
+        }
+        if (shouldRequestNow) requestSync(force = true)
+    }
+}
+
+/** A revision announced on the stream of one account. An announcement without a number is the newest. */
+private data class RevisionHint(val accountId: String?, val revision: Long) {
+    /** Revisions of different accounts do not compare. */
+    fun covers(other: RevisionHint) = accountId == other.accountId && revision >= other.revision
 }
 
 private sealed interface SyncIterationResult {

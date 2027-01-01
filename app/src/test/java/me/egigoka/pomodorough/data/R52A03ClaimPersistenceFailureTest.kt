@@ -158,6 +158,7 @@ private class R52A03Host(
 
     override fun revisionStreamAdmission() = RevisionStreamAdmission(
         accountGeneration = accountGeneration(),
+        accountId = "account",
         eligible = true,
     )
 

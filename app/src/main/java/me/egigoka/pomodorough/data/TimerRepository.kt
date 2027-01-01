@@ -210,6 +210,8 @@ class TimerRepository(
     private var lastSyncAtMs: Long? = null
     private var completionSyncError = false
     private var completionSupported = false
+    private var lastSyncedCompletionIncarnation: String? = null
+    private var lastSyncedCompletionRevision: Long? = null
     private var planSyncError = false
     /** Saved plans that did not open can hold edits, so plans do not sync until they open. */
     private var unreadPlansOpen: TaskPlansOpen? = null
@@ -2477,6 +2479,8 @@ class TimerRepository(
             lastSyncAtMs = null
             completionSyncError = false
             completionSupported = false
+            lastSyncedCompletionIncarnation = null
+            lastSyncedCompletionRevision = null
             planSyncError = false
             planSupported = false
             supportsOpenEnded = null
@@ -4551,6 +4555,7 @@ class TimerRepository(
             val state = snapshot()
             return RevisionStreamAdmission(
                 accountGeneration = admission.generation,
+                accountId = user?.id,
                 eligible = !admission.deletionQuarantined && state.signedIn && state.centralized &&
                     !state.resolutionPending && !state.accountSwitchPending,
             )
@@ -5416,7 +5421,11 @@ class TimerRepository(
             applySyncResponse(event.attempt, event.response, event.receivedPhysicalMs, event.receivedElapsedRealtimeMs)
             lastSyncAtMs = currentTimeMillis()
             completionSupported = incarnation != null
-            if (!completionSupported) completionSyncError = false
+            if (!completionSupported) {
+                completionSyncError = false
+                lastSyncedCompletionIncarnation = null
+                lastSyncedCompletionRevision = null
+            }
             planSupported = planIncarnation != null
             if (!planSupported) planSyncError = false
             publish()
@@ -5424,7 +5433,12 @@ class TimerRepository(
         }
         val serverTaskIds = event.response.tasks.map { it.id }.toSet()
         if (accepted && incarnation != null) {
-            syncTaskCompletions(event.attempt.accountGeneration, incarnation, serverTaskIds)
+            syncTaskCompletions(
+                event.attempt.accountGeneration,
+                incarnation,
+                event.response.revision,
+                serverTaskIds,
+            )
         }
         if (accepted && planIncarnation != null) {
             syncTaskPlans(event.attempt.accountGeneration, planIncarnation, serverTaskIds)
@@ -5482,12 +5496,15 @@ class TimerRepository(
             !accountNetworkBlocked() && user?.id != null && user?.id == local.ownerUserId &&
             taskScope == "account:${local.ownerUserId}"
 
-    private suspend fun syncTaskCompletions(generation: Long, incarnation: String, ids: Set<String>) {
+    private suspend fun syncTaskCompletions(generation: Long, incarnation: String, revision: Long, ids: Set<String>) {
         try {
             val sent = actionMutex.withLock {
                 if (!acceptsCompletions(generation)) return@withLock null
                 taskCompletions.save(taskCompletions.journal.bind(incarnation))
-                taskCompletions.journal.request(ids)
+                val request = taskCompletions.journal.request(ids)
+                val upToDate = request.changes.isEmpty() && !completionSyncError &&
+                    lastSyncedCompletionIncarnation == incarnation && lastSyncedCompletionRevision == revision
+                if (upToDate) null else request
             } ?: return
             val response = auth.authorized { token ->
                 if (!actionMutex.withLock { acceptsCompletions(generation) }) return@authorized null
@@ -5498,6 +5515,8 @@ class TimerRepository(
                 val journal = taskCompletions.journal.receive(sent, response)
                 taskCompletions.save(journal)
                 completionSyncError = false
+                lastSyncedCompletionIncarnation = incarnation
+                lastSyncedCompletionRevision = revision
                 publish()
                 if (sent.changes.size == 256 && sent.changes.none { it.taskId in journal.waiting } &&
                     journal.waiting.any { it in ids }
@@ -5512,6 +5531,7 @@ class TimerRepository(
                 completionSupported = error !is ApiException || error.statusCode != 404
                 completionSyncError = completionSupported &&
                     tasks.any { it.id in taskCompletions.journal.waiting }
+                lastSyncedCompletionRevision = null
                 publish()
             }
         }

@@ -341,7 +341,7 @@ class EventLogRuntimeTest {
 
             override fun accountGeneration(): Long = 1L
 
-            override fun revisionStreamAdmission() = RevisionStreamAdmission(1L, eligible = true)
+            override fun revisionStreamAdmission() = RevisionStreamAdmission(1L, "account", eligible = true)
 
             override suspend fun prepareSyncAttempt(identity: SyncAttemptIdentity): SyncAttempt =
                 SyncAttempt(
