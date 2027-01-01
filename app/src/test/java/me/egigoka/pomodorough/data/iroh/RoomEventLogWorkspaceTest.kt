@@ -232,6 +232,51 @@ class RoomEventLogWorkspaceTest {
     }
 
     @Test
+    fun anOwnFocusFinishedLateStartsItsBreakWhenItEnded() = runBlocking {
+        val repository = openRoom()
+        val focusEndMs = repository.startFocusWithAutoBreaks()
+        nowMs = focusEndMs + 60_000L
+
+        assertTrue(repository.finishExpiredTimer())
+
+        val state = repository.state.value
+        assertEquals(TimerPhase.ShortBreak, state.timer?.phase)
+        assertEquals(TimerStatus.Running, state.timer?.status)
+        assertEquals(focusEndMs + 1, state.timer?.startedAtMs())
+        assertEquals(focusEndMs, Instant.parse(state.history.single().endedAt).toEpochMilli())
+    }
+
+    @Test
+    fun aBreakThatRanOutBeforeTheRoomWasReopenedIsOnlyRecorded() = runBlocking {
+        val focusEndMs = openRoom().startFocusWithAutoBreaks()
+        nowMs = focusEndMs + 30 * 60_000L
+        val reopened = startProcess()
+
+        assertTrue(reopened.finishExpiredTimer())
+
+        for (process in listOf(reopened, startProcess())) {
+            val state = process.state.value
+            assertNotEquals(TimerStatus.Running, state.timer?.status)
+            assertEquals(TimerPhase.Focus, state.settings.selectedPhase)
+            assertEquals(
+                listOf(focusEndMs + 1 + 5 * 60_000L, focusEndMs),
+                state.history.map { Instant.parse(it.endedAt).toEpochMilli() },
+            )
+            assertFalse("the break ended again", process.finishExpiredTimer())
+        }
+        assertEquals(listOf("timer.start", "timer.finish", "timer.start"), eventTypes().filter { "timer." in it })
+    }
+
+    private fun CanonicalTimer.startedAtMs() = Instant.parse(anchorAt).toEpochMilli()
+
+    private suspend fun TimerRepository.startFocusWithAutoBreaks(): Long {
+        setAutoStart(true)
+        nowMs += 1_000L
+        toggleTimer()
+        return requireNotNull(state.value.timer).let { it.startedAtMs() + it.plannedDurationMs }
+    }
+
+    @Test
     fun aSessionOfAPeerThatRunsOutMovesToTheBreakAndRecordsNothing() = runBlocking {
         val repository = openRoom(EventLogReduceProjection(canonicalTimer = focus(), autoStartBreaks = true))
         assertEquals(TimerStatus.Running, repository.state.value.timer?.status)
