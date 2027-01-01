@@ -4,6 +4,7 @@ import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -260,6 +261,52 @@ class CentralizedSyncRuntimeTest {
         runtime.shutdown()
     }
 
+    @Test
+    fun revisionObservedDuringLocalFailureStillSyncs() = runTest {
+        assertEquals(2, syncCallsAfterFailureWithHint(RuntimeException("boom")) { it.requestSync(force = true) })
+    }
+
+    @Test
+    fun revisionObservedDuringLastBackgroundRetryStillSyncs() = runTest {
+        assertEquals(2, syncCallsAfterFailureWithHint(IOException("offline")) { it.runBackgroundSyncPass() })
+    }
+
+    /** Counts syncs when revision 17 is announced while the first attempt is in flight and then fails. */
+    private suspend fun TestScope.syncCallsAfterFailureWithHint(
+        failure: Exception,
+        start: suspend (CentralizedSyncRuntime) -> Unit,
+    ): Int {
+        val firstResponse = CompletableDeferred<SyncResponse>()
+        var syncCalls = 0
+        lateinit var listener: EventSourceListener
+        val stream = FakeEventSourceForRuntime()
+        val host = FakeCentralizedSyncRuntimeHost(
+            prepare = { syncAttempt(accountGeneration = 1) },
+            accept = {},
+        )
+        val runtime = runtime(
+            dispatcher = StandardTestDispatcher(testScheduler),
+            host = host,
+            openRevisionStream = { eventListener -> stream.also { listener = eventListener } },
+        ) {
+            syncCalls += 1
+            if (syncCalls == 1) firstResponse.await() else syncResponse(revision = 17)
+        }
+
+        runtime.markForeground(true)
+        runtime.requestRevisionOpen()
+        runCurrent()
+        backgroundScope.launch { start(runtime) }
+        runCurrent()
+        listener.onEvent(stream, null, "revision", "{\"revision\":17}")
+        runCurrent()
+        firstResponse.completeExceptionally(failure)
+        advanceTimeBy(5_000)
+        runCurrent()
+        runtime.shutdown()
+        return syncCalls
+    }
+
     // A held legacy queue prepares no attempt but keeps its rows, so the loop must stop after
     // one empty preparation instead of spinning until something outside clears the queue.
     @Test
@@ -297,6 +344,7 @@ class CentralizedSyncRuntimeTest {
     private fun runtime(
         dispatcher: TestDispatcher,
         host: CentralizedSyncRuntimeHost,
+        openRevisionStream: suspend (EventSourceListener) -> EventSource = { error("Unused") },
         executeSync: suspend (SyncRequest) -> SyncResponse,
     ) = CentralizedSyncRuntime(
         initialized = CompletableDeferred(Unit),
@@ -309,7 +357,7 @@ class CentralizedSyncRuntimeTest {
         json = Json,
         host = host,
         executeSync = executeSync,
-        openRevisionStream = { _: EventSourceListener -> error("Unused") },
+        openRevisionStream = openRevisionStream,
         newAttemptId = { "attempt-id" },
     )
 }

@@ -251,10 +251,16 @@ internal class CentralizedSyncRuntime(
                     // A held legacy queue prepares no attempt, so only an outside trigger retries it.
                     if (!forced && (state.pendingQueuesEmpty || state.legacyAdoptionPending)) return@withLock true
                 }
-                SyncIterationResult.Stop -> return@withLock true
+                SyncIterationResult.Stop -> {
+                    requeuePendingHint()
+                    return@withLock true
+                }
                 is SyncIterationResult.Retry -> {
                     retries += 1
-                    if (retries >= maxRetries) return@withLock false
+                    if (retries >= maxRetries) {
+                        requeuePendingHint()
+                        return@withLock false
+                    }
                     retryDelay = result.delayMs
                     forced = true
                 }
@@ -281,6 +287,11 @@ internal class CentralizedSyncRuntime(
         pendingUnboundedHint = false
         pendingHintedRevision = null
         unbounded || (hinted != null && hinted > localRevision)
+    }
+
+    /** A hint recorded during a pass that ends early would otherwise wait for the periodic poll. */
+    private fun requeuePendingHint() {
+        if (consumePendingHint(host.snapshot().localRevision)) requestSync(force = true)
     }
 
     private fun syncContextActive(): Boolean {
