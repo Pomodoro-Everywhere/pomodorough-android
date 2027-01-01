@@ -134,9 +134,8 @@ internal class CentralizedSyncRuntime(
     private val forceSync = java.util.concurrent.atomic.AtomicBoolean(false)
     private val hintLock = Any()
     private var syncInFlight = false
-    private var pendingHintedRevision: Long? = null
-    private var pendingUnboundedHint = false
-    private var requeuedRevision = 0L
+    private var pendingHint: RevisionHint? = null
+    private var requeuedHint: RevisionHint? = null
     private val revisionLifecycle = RevisionStreamLifecycle(
         scope = scope,
         initialized = initialized,
@@ -236,31 +235,32 @@ internal class CentralizedSyncRuntime(
         var forced = forceSync.getAndSet(false)
         var retryDelay = initialRetryDelayMs
         var retries = 0
+        var followedHint: RevisionHint? = null
         while (syncContextActive()) {
             if (!syncMayRun(forced)) {
                 val state = host.snapshot()
                 return@withLock !(state.signedIn && state.centralized && !state.terminalSyncError && !online)
             }
             val identity = SyncAttemptIdentity(host.accountGeneration(), newAttemptId())
-            val result = runAttemptWithInFlightTracking(identity, retryDelay)
-            when (result) {
+            when (val result = runAttemptWithInFlightTracking(identity, retryDelay, followedHint)) {
                 SyncIterationResult.Success -> {
                     retryDelay = initialRetryDelayMs
                     retries = 0
-                    requeuedRevision = 0L
+                    requeuedHint = null
                     val state = host.snapshot()
-                    forced = takePendingHint() > state.localRevision
+                    followedHint = takePendingHint()
+                    forced = followedHint != null && followedHint.revision > state.localRevision
                     // A held legacy queue prepares no attempt, so only an outside trigger retries it.
                     if (!forced && (state.pendingQueuesEmpty || state.legacyAdoptionPending)) return@withLock true
                 }
                 SyncIterationResult.Stop -> {
-                    requeuePendingHint()
+                    requeueHint(followedHint)
                     return@withLock true
                 }
                 is SyncIterationResult.Retry -> {
                     retries += 1
                     if (retries >= maxRetries) {
-                        requeuePendingHint()
+                        requeueHint(followedHint)
                         return@withLock false
                     }
                     retryDelay = result.delayMs
@@ -274,31 +274,34 @@ internal class CentralizedSyncRuntime(
     private suspend fun runAttemptWithInFlightTracking(
         identity: SyncAttemptIdentity,
         retryDelay: Long,
+        followedHint: RevisionHint?,
     ): SyncIterationResult {
         synchronized(hintLock) { syncInFlight = true }
+        var completed = false
         return try {
-            runSyncIteration(identity, retryDelay)
+            runSyncIteration(identity, retryDelay).also { completed = true }
         } finally {
             synchronized(hintLock) { syncInFlight = false }
+            // A cancelled caller leaves no pass to follow the hint, so the runtime takes it over.
+            if (!completed) requeueHint(followedHint)
         }
     }
 
-    /** A hint without a revision counts as newer than every revision. */
-    private fun takePendingHint(): Long = synchronized(hintLock) {
-        val hinted = if (pendingUnboundedHint) Long.MAX_VALUE else pendingHintedRevision ?: 0L
-        pendingUnboundedHint = false
-        pendingHintedRevision = null
-        hinted
+    private fun takePendingHint(): RevisionHint? = synchronized(hintLock) {
+        pendingHint.also { pendingHint = null }
     }
 
     /**
      * A hint recorded during a pass that ends early would otherwise wait for the periodic poll.
      * One revision is requeued once per success, so a lasting failure cannot repeat without backoff.
+     * [followedHint] is the hint that started the failed attempt.
      */
-    private fun requeuePendingHint() {
-        val hinted = takePendingHint()
-        if (hinted <= maxOf(host.snapshot().localRevision, requeuedRevision)) return
-        requeuedRevision = hinted
+    private fun requeueHint(followedHint: RevisionHint?) {
+        if (!scope.isActive) return
+        val hint = listOfNotNull(takePendingHint(), followedHint).maxOrNull() ?: return
+        val requeued = requeuedHint
+        if (hint.revision <= host.snapshot().localRevision || (requeued != null && hint <= requeued)) return
+        requeuedHint = hint
         requestSync(force = true)
     }
 
@@ -450,16 +453,22 @@ internal class CentralizedSyncRuntime(
             if (!syncInFlight) {
                 true
             } else {
-                if (revision == null) {
-                    pendingUnboundedHint = true
-                } else {
-                    pendingHintedRevision = maxOf(pendingHintedRevision ?: revision, revision)
-                }
+                val hint = RevisionHint(host.accountGeneration(), revision ?: Long.MAX_VALUE)
+                pendingHint = maxOf(pendingHint ?: hint, hint)
                 false
             }
         }
         if (shouldRequestNow) requestSync(force = true)
     }
+}
+
+/**
+ * A revision the server announced to one account generation. A later generation is always newer,
+ * because revisions of different accounts do not compare. No announced revision means the newest.
+ */
+private data class RevisionHint(val accountGeneration: Long, val revision: Long) : Comparable<RevisionHint> {
+    override fun compareTo(other: RevisionHint): Int =
+        compareValuesBy(this, other, RevisionHint::accountGeneration, RevisionHint::revision)
 }
 
 private sealed interface SyncIterationResult {

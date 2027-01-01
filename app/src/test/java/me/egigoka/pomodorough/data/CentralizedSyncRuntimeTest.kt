@@ -303,6 +303,79 @@ class CentralizedSyncRuntimeTest {
         assertEquals(2, syncCalls)
     }
 
+    @Test
+    fun revisionObservedBeforeBackgroundCallerIsCancelledStillSyncs() = runTest {
+        val calls = syncCallsWithAnnouncements(
+            announce = { call -> 17L.takeIf { call == 1 } },
+            respond = { call -> if (call == 1) awaitCancellation() else syncResponse(revision = 17) },
+        ) { runtime, _ ->
+            val caller = backgroundScope.launch { runtime.runBackgroundSyncPass() }
+            runCurrent()
+            caller.cancel()
+        }
+
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun followedRevisionSurvivesFailureOfItsSync() = runTest {
+        val calls = syncCallsWithAnnouncements(
+            announce = { call -> 21L.takeIf { call == 1 } },
+            respond = { call -> if (call == 2) error("boom") else syncResponse(revision = 20) },
+        ) { runtime, _ -> runtime.requestSync(force = true) }
+
+        assertEquals(3, calls)
+    }
+
+    @Test
+    fun requeuedRevisionOfOneAccountDoesNotSuppressTheNextAccount() = runTest {
+        val calls = syncCallsWithAnnouncements(
+            announce = { call -> if (call <= 2) 100L else 17L },
+            respond = { error("boom") },
+        ) { runtime, host ->
+            runtime.requestSync(force = true)
+            runCurrent()
+            host.generation = 2
+            runtime.requestSync(force = true)
+        }
+
+        // Each account syncs once for the request and once for its own announced revision.
+        assertEquals(4, calls)
+    }
+
+    /** Counts syncs while the server announces [announce] during each call, before [respond] ends it. */
+    private suspend fun TestScope.syncCallsWithAnnouncements(
+        announce: (Int) -> Long?,
+        respond: suspend (Int) -> SyncResponse,
+        start: suspend (CentralizedSyncRuntime, FakeCentralizedSyncRuntimeHost) -> Unit,
+    ): Int {
+        var syncCalls = 0
+        lateinit var listener: EventSourceListener
+        val stream = FakeEventSourceForRuntime()
+        val host = FakeCentralizedSyncRuntimeHost(
+            prepare = { syncAttempt(accountGeneration = it.accountGeneration) },
+            accept = {},
+        )
+        val runtime = runtime(
+            dispatcher = StandardTestDispatcher(testScheduler),
+            host = host,
+            openRevisionStream = { eventListener -> stream.also { listener = eventListener } },
+        ) {
+            val call = ++syncCalls
+            announce(call)?.let { listener.onEvent(stream, null, "revision", "{\"revision\":$it}") }
+            respond(call)
+        }
+
+        runtime.markForeground(true)
+        runtime.requestRevisionOpen()
+        runCurrent()
+        start(runtime, host)
+        advanceTimeBy(5_000)
+        runCurrent()
+        runtime.shutdown()
+        return syncCalls
+    }
+
     /** Counts syncs when revision 17 is announced while the first attempt is in flight and then fails. */
     private suspend fun TestScope.syncCallsAfterFailureWithHint(
         failure: Exception,
@@ -410,7 +483,9 @@ private class FakeCentralizedSyncRuntimeHost(
 
     override fun snapshot(): CentralizedSyncRuntimeSnapshot = snapshot
 
-    override fun accountGeneration(): Long = 1
+    var generation = 1L
+
+    override fun accountGeneration(): Long = generation
 
     override fun revisionStreamAdmission() = RevisionStreamAdmission(
         accountGeneration = accountGeneration(),
