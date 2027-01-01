@@ -18,7 +18,7 @@ interface BootstrapDao {
 }
 
 @Dao
-interface CentralizedSyncDao : TimerWorkspaceDao, BootstrapDao {
+interface CentralizedSyncDao : TimerWorkspaceDao, BootstrapDao, HistorySegmentDao {
     @Transaction
     suspend fun persistBootstrapPreparation(
         state: LocalStateEntity,
@@ -110,6 +110,7 @@ interface CentralizedSyncDao : TimerWorkspaceDao, BootstrapDao {
 
     @Transaction
     suspend fun clearAccount(state: LocalStateEntity) {
+        deleteAllHistorySegments()
         deleteAllCommands()
         deleteAllTaskOperations()
         deleteAllDurationOperations()

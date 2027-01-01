@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import me.egigoka.pomodorough.data.api.ApiException
 import me.egigoka.pomodorough.data.auth.AuthenticationRequired
 import me.egigoka.pomodorough.core.SharedCoreException
@@ -60,6 +61,7 @@ internal sealed interface CentralizedSyncRuntimeEvent {
         val response: SyncV2Response,
         val receivedPhysicalMs: Long,
         val receivedElapsedRealtimeMs: Long,
+        val historySegments: Map<String, JsonObject> = emptyMap(),
     ) : CentralizedSyncRuntimeEvent
 
     data class AuthenticationExpired(val identity: SyncAttemptIdentity) : CentralizedSyncRuntimeEvent
@@ -123,6 +125,7 @@ internal class CentralizedSyncRuntime(
     private val newAttemptId: () -> String = { UUID.randomUUID().toString() },
     private val executeSyncV2: (suspend (SyncV2Request) -> SyncV2Response)? = null,
     private val openEventLogStream: (suspend (EventSourceListener) -> EventSource)? = null,
+    private val fetchHistorySegment: (suspend (String) -> JsonObject)? = null,
 ) {
     private val runtimeJob: Job = SupervisorJob()
     private val scope = CoroutineScope(runtimeJob + dispatcher)
@@ -352,15 +355,30 @@ internal class CentralizedSyncRuntime(
         while (syncContextActive()) {
             val attempt = host.prepareEventLogSyncAttempt(identity) ?: return
             val response = exec(attempt.request)
-            host.accept(
-                CentralizedSyncRuntimeEvent.EventLogSyncResponseReady(
-                    attempt = attempt,
-                    response = response,
-                    receivedPhysicalMs = currentTimeMillis(),
-                    receivedElapsedRealtimeMs = elapsedRealtimeMillis(),
-                ),
+            // The downloads below must not count as travel time of the server clock.
+            val received = CentralizedSyncRuntimeEvent.EventLogSyncResponseReady(
+                attempt = attempt,
+                response = response,
+                receivedPhysicalMs = currentTimeMillis(),
+                receivedElapsedRealtimeMs = elapsedRealtimeMillis(),
             )
+            host.accept(received.copy(historySegments = missingHistorySegments(attempt, response)))
             if (!response.hasMore) return
+        }
+    }
+
+    private suspend fun missingHistorySegments(
+        attempt: EventLogSyncAttempt,
+        response: SyncV2Response,
+    ): Map<String, JsonObject> = attempt.heldSegments.missingFor(response).associateWith { segmentId ->
+        val fetch = fetchHistorySegment
+            ?: throw SyncProtocolException("Sealed history download is unavailable")
+        try {
+            fetch(segmentId)
+        } catch (error: ApiException) {
+            // An account reset removed the month after this page. The next page no longer names it.
+            if (error.statusCode == 404) throw IOException("Sealed history was removed", error)
+            throw error
         }
     }
 

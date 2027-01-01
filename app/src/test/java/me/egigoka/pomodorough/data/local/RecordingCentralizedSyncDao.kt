@@ -52,6 +52,14 @@ internal class RecordingCentralizedSyncDao : CentralizedSyncDao {
         selectedTaskOperations.take(limit)
     override suspend fun pendingBootstrapResolution(): PendingBootstrapResolutionEntity? = null
 
+    override fun historySegmentIds(): List<String> = emptyList()
+    override fun historySegments(): List<HistorySegmentEntity> = emptyList()
+    override suspend fun insertHistorySegment(segment: HistorySegmentEntity) =
+        record("insertHistorySegment", segment)
+    override suspend fun deleteHistorySegments(segmentIds: List<String>) =
+        record("deleteHistorySegments", segmentIds)
+    override suspend fun deleteAllHistorySegments() = record("deleteAllHistorySegments")
+
     override suspend fun insertState(state: LocalStateEntity) = record("insertState", state)
     override suspend fun updateState(state: LocalStateEntity) = record("updateState", state)
     override suspend fun insertCommand(command: PendingCommandEntity) = record("insertCommand", command)

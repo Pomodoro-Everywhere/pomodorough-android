@@ -1103,6 +1103,19 @@ class PomodoroughDatabaseTest {
     }
 
     @Test
+    fun migrationTwentyTwoToTwentyThreeAddsTheSealedMonths() {
+        context.deleteDatabase(MigrationDatabaseName)
+        migrationHelper.createDatabase(MigrationDatabaseName, 22).close()
+
+        migrationHelper.runMigrationsAndValidate(
+            MigrationDatabaseName,
+            23,
+            true,
+            PomodoroughDatabase.Migration22To23,
+        ).close()
+    }
+
+    @Test
     fun modeSwitchWorkspaceSwapKeepsTheRowsOfTheRoom() = runBlocking {
         val central = state().copy(revision = 8, historyJson = "[{\"id\":\"central\"}]")
         dao.insertState(central)
