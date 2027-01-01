@@ -8,7 +8,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withTimeout
 import me.egigoka.pomodorough.data.local.IrohRoomEntity
 import me.egigoka.pomodorough.data.local.ReplicationSettingsEntity
 import org.junit.Assert.assertEquals
@@ -163,11 +162,7 @@ class IrohInviteRelayRefreshTest {
             assertEquals("ticket-initial-no-relay", IrohRoomInvite.decode(initialInvite!!).endpointTicket)
 
             ticketUpdates.value = roomId to "ticket-discovered-relay"
-            withTimeout(5_000L) {
-                while (state.value.invite == initialInvite) {
-                    kotlinx.coroutines.delay(10)
-                }
-            }
+            harness.await { state.value.invite != initialInvite }
             val updatedInvite = state.value.invite
             assertNotNull(updatedInvite)
             assertTrue(updatedInvite != initialInvite)
@@ -245,11 +240,7 @@ class IrohInviteRelayRefreshTest {
             orchestration.createRoom("Vault Test Room")
             failVault = true
             ticketUpdates.value = roomId to "ticket-with-relay"
-            withTimeout(5_000L) {
-                while (state.value.identityRecovery == null) {
-                    kotlinx.coroutines.delay(10)
-                }
-            }
+            harness.await { state.value.identityRecovery != null }
             assertEquals(IrohIdentityRecoveryKind.KEY_INVALIDATED_OR_MISSING, state.value.identityRecovery)
         } finally {
             orchestration.close()
