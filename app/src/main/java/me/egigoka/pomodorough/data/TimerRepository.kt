@@ -5111,6 +5111,17 @@ class TimerRepository(
         }
     }
 
+    /**
+     * Folding completes a session whose deadline is before a folded event. The device that runs the
+     * session could then not finish it and start the break, so the fold waits for a later page.
+     */
+    private fun foldableResponse(response: SyncV2Response): SyncV2Response =
+        if (ownedSessionRuns()) response.copy(compactedSeq = null) else response
+
+    private fun ownedSessionRuns(): Boolean = canonicalTimer?.let {
+        it.status == TimerStatus.Running && it.id == local.ownedTimerId
+    } == true
+
     private suspend fun acceptEventLogSyncSnapshotLocked(
         event: CentralizedSyncRuntimeEvent.EventLogSyncResponseReady,
     ): EventLogSyncOutcome? {
@@ -5122,7 +5133,7 @@ class TimerRepository(
             event.historySegments,
         )
         val (nextPersisted, synced) = EventLogRuntime.applySyncResponse(
-            persisted, event.response, event.attempt.request, coreJsonCaller,
+            persisted, foldableResponse(event.response), event.attempt.request, coreJsonCaller,
         )
         val result = synced.copy(
             projection = EventLogRuntime.withOwnedSessionOpen(
@@ -5284,11 +5295,8 @@ class TimerRepository(
         canonicalAutoStartBreaks = eventProjection.autoStartBreaks
         knownTasks = eventProjection.tasks.associateBy(FocusTask::id)
         // The tick and the alarm that finish the owned session follow only a running timer.
-        val ownedSessionRuns = canonicalTimer?.let {
-            it.status == TimerStatus.Running && it.id == local.ownedTimerId
-        } == true
         val projected = projectSynchronizedState(
-            now = if (ownedSessionRuns) null else Instant.ofEpochMilli(projectionNowMs),
+            now = if (ownedSessionRuns()) null else Instant.ofEpochMilli(projectionNowMs),
         )
         installCoreProjection(projected, commands = emptyList())
         val liveIds = eventProjection.tasks.mapTo(mutableSetOf()) { it.id }

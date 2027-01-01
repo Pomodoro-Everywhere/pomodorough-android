@@ -2,11 +2,15 @@ package me.egigoka.pomodorough.data
 
 import android.app.AlarmManager
 import android.app.Application
+import java.io.IOException
 import java.time.Instant
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import me.egigoka.pomodorough.ui.MainDispatcherRule
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -28,8 +32,10 @@ class EventLogOwnSessionEndTest {
 
     // The repository reads part of its time from the system clock, so the test runs in the past.
     @Volatile private var nowMs = System.currentTimeMillis() - 2 * 60 * 60_000L
+    private val user = User("user-1", "person@example.com", "Person", "")
     private val workspace = PendingDeletionWorkspace(
-        account = User("user-1", "person@example.com", "Person", ""),
+        account = user,
+        online = true,
         clockMs = { nowMs },
     )
 
@@ -111,6 +117,48 @@ class EventLogOwnSessionEndTest {
             assertEquals(0, scheduledAlarms().size)
         }
         assertEquals(listOf("timer.start", "timer.finish", "timer.start"), timerEvents())
+    }
+
+    @Test
+    fun aServerThatCompactedPastTheEndKeepsTheFinishAndTheBreak() = runBlocking {
+        val repository = expiredFocusWithAutoBreaks()
+        workspace.service.account = user
+        workspace.service.eventLog = CompactingServer()
+
+        repository.performBackgroundSync()
+
+        assertEquals("the server did not take the session", emptyList<String>(), timerEvents())
+        repository.assertTheEndIsStillDue()
+        // An automatic upload would take the finish and the break out of the pending events.
+        workspace.service.eventLog = null
+        assertTrue("the ended focus was not finished", repository.finishExpiredTimer())
+        assertEquals(TimerPhase.ShortBreak, repository.state.value.timer?.phase)
+        assertEquals(TimerStatus.Running, repository.state.value.timer?.status)
+        assertEquals(listOf("timer.finish", "timer.start"), timerEvents())
+    }
+
+    /** Accepts every push, adds an edit of another device and reports the whole log as compacted. */
+    private inner class CompactingServer : PendingDeletionWorkspace.EventLogServer {
+        private var edits = 0L
+
+        override suspend fun sync(request: SyncV2Request): SyncV2Response {
+            val accepted = request.push.mapIndexed { index, event -> event.copy(seq = request.afterSeq + index + 1) }
+            val headSeq = request.afterSeq + accepted.size + 1
+            val edit = SyncV2Event(headSeq, "peer-$headSeq", "peer", ++edits, nowMs, buildJsonObject {
+                put("type", "pref.autoStart"); put("enabled", true)
+            })
+            return SyncV2Response(
+                serverTimeMs = nowMs,
+                logEpoch = request.expectedLogEpoch,
+                headSeq = headSeq,
+                baseSeq = request.afterSeq,
+                compactedSeq = headSeq,
+                acks = accepted.map { SyncV2Ack(it.id, "accepted", it.seq) },
+                events = accepted + edit,
+            )
+        }
+
+        override suspend fun segment(segmentId: String): JsonObject = throw IOException("offline")
     }
 
     private fun CanonicalTimer.startedAtMs() = Instant.parse(anchorAt).toEpochMilli()

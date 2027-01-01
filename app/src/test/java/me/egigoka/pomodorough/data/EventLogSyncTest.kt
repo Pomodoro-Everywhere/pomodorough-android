@@ -2,6 +2,7 @@ package me.egigoka.pomodorough.data
 
 import java.io.File
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -31,6 +32,23 @@ class EventLogSyncTest {
             put("vectorClock", buildJsonObject { put("android", 2L) })
         }, baseSeq = 2, hasMore = false))
         assertEquals(0, peer.pendingEventCount())
+    }
+
+    @Test
+    fun theConfirmedLogFoldsAsFarAsTheServerCompacted() {
+        val engine = EventLogSyncEngine("android", ::coreCall, json)
+        val events = (1L..3L).map { seq ->
+            val action = buildJsonObject { put("type", "pref.autoStart"); put("enabled", seq == 3L) }
+            SyncV2Event(seq, "peer-$seq", "peer", seq, 1_766_728_800_000L + seq, action)
+        }
+        val page = SyncV2Response(1_766_728_801_000L, 1, headSeq = 3)
+        engine.applySyncResponse(page.copy(events = events))
+        assertEquals(3, engine.syncedEventCount())
+
+        engine.applySyncResponse(page.copy(baseSeq = 3, compactedSeq = 3))
+
+        assertEquals(0, engine.syncedEventCount())
+        assertEquals(true, engine.reduce(page.serverTimeMs).getValue("autoStartBreaks").jsonPrimitive.boolean)
     }
 
     @Test

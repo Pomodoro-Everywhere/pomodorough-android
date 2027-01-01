@@ -59,6 +59,8 @@ data class SyncV2Response(
     val reset: Boolean = false,
     val headSeq: Long,
     val baseSeq: Long = 0,
+    /** The server folded its log up to here. Core folds the confirmed events of this device too. */
+    val compactedSeq: Long? = null,
     val hasMore: Boolean = false,
     val snapshot: JsonObject? = null,
     val acks: List<SyncV2Ack> = emptyList(),
