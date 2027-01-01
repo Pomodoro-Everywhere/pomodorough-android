@@ -2,6 +2,7 @@ package me.egigoka.pomodorough.data
 
 import android.app.AlarmManager
 import android.app.Application
+import java.time.Instant
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -9,6 +10,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import me.egigoka.pomodorough.ui.MainDispatcherRule
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -73,11 +75,53 @@ class EventLogOwnSessionEndTest {
         assertEquals(listOf("timer.start"), timerEvents())
     }
 
+    @Test
+    fun aFocusFinishedLateStartsItsBreakWhenItEnded() = runBlocking {
+        val repository = expiredFocusWithAutoBreaks()
+        val focusEndMs = requireNotNull(repository.state.value.timer).let { it.startedAtMs() + it.plannedDurationMs }
+        nowMs += 60_000L
+
+        assertTrue("the ended focus was not finished", repository.finishExpiredTimer())
+
+        val state = repository.state.value
+        assertEquals(TimerPhase.ShortBreak, state.timer?.phase)
+        assertEquals(TimerStatus.Running, state.timer?.status)
+        assertEquals(focusEndMs + 1, state.timer?.startedAtMs())
+        assertEquals(focusEndMs, Instant.parse(state.history.single().endedAt).toEpochMilli())
+        assertEquals(1, scheduledAlarms().size)
+    }
+
+    @Test
+    fun aBreakThatRanOutBeforeTheAppWasOpenedIsOnlyRecorded() = runBlocking {
+        val repository = expiredFocusWithAutoBreaks()
+        val focusEndMs = requireNotNull(repository.state.value.timer).let { it.startedAtMs() + it.plannedDurationMs }
+        nowMs += 30 * 60_000L
+
+        assertTrue("the ended focus was not finished", repository.finishExpiredTimer())
+
+        for (process in listOf(repository, workspace.startProcess())) {
+            val state = process.state.value
+            assertFalse("the break still runs", state.timer?.status == TimerStatus.Running)
+            assertEquals(TimerPhase.Focus, state.settings.selectedPhase)
+            assertEquals(
+                listOf(focusEndMs + 1 + 5 * 60_000L, focusEndMs),
+                state.history.map { Instant.parse(it.endedAt).toEpochMilli() },
+            )
+            assertFalse("the break ended again", process.finishExpiredTimer())
+            assertEquals(0, scheduledAlarms().size)
+        }
+        assertEquals(listOf("timer.start", "timer.finish", "timer.start"), timerEvents())
+    }
+
+    private fun CanonicalTimer.startedAtMs() = Instant.parse(anchorAt).toEpochMilli()
+
+    private fun scheduledAlarms() =
+        shadowOf(workspace.context.getSystemService(AlarmManager::class.java)).scheduledAlarms
+
     /** The in-app tick follows a running timer. The alarm fires when the app is closed. */
     private fun TimerRepository.assertTheEndIsStillDue() {
         assertEquals(TimerStatus.Running, state.value.timer?.status)
-        val alarms = shadowOf(workspace.context.getSystemService(AlarmManager::class.java)).scheduledAlarms
-        assertEquals(1, alarms.size)
+        assertEquals(1, scheduledAlarms().size)
     }
 
     private suspend fun expiredFocusWithAutoBreaks(): TimerRepository {

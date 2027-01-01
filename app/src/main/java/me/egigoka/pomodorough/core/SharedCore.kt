@@ -65,7 +65,7 @@ class SharedCore internal constructor(
         require(operationBytes.isNotEmpty()) { "shared-core operation must not be empty" }
         require(inputBytes.isNotEmpty()) { "shared-core input JSON must not be empty" }
         require(operationBytes.size <= MAX_OPERATION_BYTES) { "shared-core operation is too large" }
-        require(inputBytes.size <= MAX_TRANSFER_BYTES) { "shared-core input is too large" }
+        if (inputBytes.size > MAX_TRANSFER_BYTES) throw SharedCoreInputTooLargeException()
         try {
             transfer(operation, operationBytes, inputBytes)
         } catch (cause: SharedCoreException) {
@@ -290,8 +290,8 @@ class SharedCore internal constructor(
 
     companion object {
         const val ASSET_NAME = "pomodorough_core.wasm"
-        const val CORE_COMMIT = "12c236abf8fc8bbbb4d7e9098da38b2b25b04d23"
-        const val CORE_SHA256 = "05f354cbab18787b472182a4842002590a599df1ff7c354f09e867da4433d67a"
+        const val CORE_COMMIT = "6a7531555005fe49645ac6c2908491a460491a13"
+        const val CORE_SHA256 = "c3aee611965e9c50f8827b01eee8283d632555ad0d81a48bfbf6692493b0caed"
 
         private const val MAX_OPERATION_BYTES = 256
         private const val MAX_TRANSFER_BYTES = 16 * 1024 * 1024
@@ -366,6 +366,9 @@ class SharedCore internal constructor(
         private fun unsigned(value: Int): Long = value.toLong() and UINT32_MASK
     }
 }
+
+/** Core would refuse the input, so it was not sent. The core stays usable. */
+class SharedCoreInputTooLargeException : IllegalArgumentException("shared-core input is too large")
 
 sealed class SharedCoreException(
     message: String,

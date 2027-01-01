@@ -24,6 +24,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.egigoka.pomodorough.core.SharedCore
+import me.egigoka.pomodorough.core.SharedCoreInputTooLargeException
 import me.egigoka.pomodorough.data.api.ApiException
 import me.egigoka.pomodorough.data.api.PomodoroughApi
 import me.egigoka.pomodorough.data.local.HistorySegmentEntity
@@ -34,6 +35,7 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -121,14 +123,105 @@ class SealedHistoryTest {
     fun aLateActionOnASealedSessionUsesTheStoredMonths() = runBlocking {
         val repository = syncedRepository()
         val seq = account.headSeq + 1
-        val late = account.event(seq, START_MS + 2_000L) {
-            put("type", "timer.cancel"); put("timerId", TIMERS[0]); put("observedElapsedMs", 1_000L)
-        }.copy(deviceId = "late-peer", originSeq = 1)
+        val late = account.lateCancel(TIMERS[0], START_MS + 2_000L)
 
         repository.sync(server, account.emptyPage().copy(headSeq = seq, events = listOf(late)))
 
         assertEquals(TIMERS, repository.timerIds())
         assertEquals(1_000L, repository.state.value.history.single { it.timerId == TIMERS[0] }.elapsedMs)
+    }
+
+    @Test
+    fun aLateActionOpensOnlyTheMonthsFromItsSessionOn() = runBlocking {
+        val late = account.lateCancel(TIMERS[2], START_MS + 31 * DAY_MS + 2_000L)
+        val reduction = Reduction(account.snapshot, listOf(late))
+
+        assertEquals(Reduction(account.unsealed, listOf(late)).history, reduction.history)
+        assertEquals(1, reduction.history.count { it.jsonObject["elapsedMs"] == JsonPrimitive(1_000L) })
+        assertEquals(listOf(emptyList(), listOf("2025-02")), reduction.months("eventLog.reduce.v1"))
+        assertEquals(listOf(listOf("2025-01")), reduction.months("eventLog.projectSegments.v1"))
+    }
+
+    @Test
+    fun aLateActionWaitsWhileItsMonthsDoNotFitInOneRequest() = runBlocking {
+        val late = account.lateCancel(TIMERS[0], START_MS + 2_000L)
+        val reduction = Reduction(account.snapshot, listOf(late), refusesSegments = true)
+
+        assertEquals(Reduction(account.unsealed, emptyList()).history, reduction.history)
+        val outcome = reduction.result.getValue("outcomes").jsonObject.getValue(late.id).jsonObject
+        assertEquals(JsonPrimitive("requires archived history"), outcome["reason"])
+    }
+
+    @Test
+    fun monthsThatDoNotFitInOneProjectionAreProjectedInParts() = runBlocking {
+        val reduction = Reduction(account.snapshot, emptyList(), maxProjectedChars = 1)
+
+        assertEquals(Reduction(account.unsealed, emptyList()).history, reduction.history)
+        assertEquals(listOf(listOf("2025-01"), listOf("2025-02")), reduction.months("eventLog.projectSegments.v1"))
+    }
+
+    @Test
+    fun sealedRowsFollowEveryRenameOfTheirTask() = runBlocking {
+        val newId = workspace.canonicalTask("New name").id
+        val newestId = workspace.canonicalTask("Newest name").id
+        val rows = sealedTaskIds(
+            account,
+            account.nextEvent(1) {
+                put("type", "task.rename"); put("taskId", account.taskId); put("newTaskId", newId); put("title", "New name")
+            },
+            account.nextEvent(2) {
+                put("type", "task.rename"); put("taskId", newId); put("newTaskId", newestId); put("title", "Newest name")
+            },
+        )
+
+        assertEquals(listOf(newId, newestId), rows)
+    }
+
+    @Test
+    fun sealedRowsOfAnEditMadeAfterTheRenameFollowTheOldTask() = runBlocking {
+        val newId = workspace.canonicalTask("New name").id
+        val renamed = SealedAccount(account.core, renamedTaskId = newId)
+        val rows = sealedTaskIds(
+            renamed,
+            renamed.nextEvent(1) { put("type", "task.upsert"); put("taskId", renamed.taskId); put("title", "Archived work") },
+            renamed.nextEvent(2) { put("type", "task.delete"); put("taskId", renamed.taskId) },
+        )
+
+        assertEquals(listOf(renamed.taskId, newId), rows)
+    }
+
+    /**
+     * The task of the oldest sealed row after each of [events], first while they are pending and
+     * then once they are in the snapshot. Every step has the rows that an unsealed account has.
+     */
+    private fun sealedTaskIds(account: SealedAccount, vararg events: SyncV2Event): List<String> {
+        val shared = Reduction(account.snapshot, emptyList(), account = account)
+        val steps = (1..events.size).map { events.take(it) }
+        val pending = steps.map { step ->
+            shared.reduce(account.snapshot, step).historyRows().also {
+                assertEquals("pending ${step.size}", Reduction(account.unsealed, step, account = account).history, it)
+            }
+        }
+        val compacted = steps.map { step ->
+            val (sealed, unsealed) = listOf(account.snapshot, account.unsealed)
+                .map { account.compact(step, account.headSeq + step.size, it).getValue("snapshot").jsonObject }
+            shared.reduce(sealed, emptyList()).historyRows().also {
+                assertEquals("compacted ${step.size}", Reduction(unsealed, emptyList(), account = account).history, it)
+            }
+        }
+        val (pendingIds, compactedIds) = listOf(pending, compacted)
+            .map { rows -> rows.map { it.first().jsonObject.getValue("taskId").jsonPrimitive.content } }
+        assertEquals(pendingIds, compactedIds)
+        return pendingIds
+    }
+
+    @Test
+    fun anInputThatCoreWouldRefuseIsNotSent() {
+        val core = SharedCore.fromAssets(ApplicationProvider.getApplicationContext<Application>().assets)
+        assertThrows(SharedCoreInputTooLargeException::class.java) {
+            core.dispatch("eventLog.reduce.v1", " ".repeat(16 * 1024 * 1024 + 1))
+        }
+        core.dispatch("task.identity.v1", """{"title":"Still usable"}""")
     }
 
     @Test
@@ -313,6 +406,51 @@ class SealedHistoryTest {
         }
     }
 
+    /** One reduction of an account whose months are stored, with the months that Core got in each call. */
+    private inner class Reduction(
+        snapshot: JsonObject,
+        events: List<SyncV2Event>,
+        private val refusesSegments: Boolean = false,
+        maxProjectedChars: Int = 4 * 1024 * 1024,
+        private val account: SealedAccount = this@SealedHistoryTest.account,
+    ) {
+        private val calls = mutableListOf<Pair<String, List<String>>>()
+        private val sealed = SealedHistory(workspace.historySegments, maxProjectedChars, ::call)
+        val result: JsonObject
+        val history: JsonArray get() = result.historyRows()
+
+        init {
+            runBlocking {
+                for ((id, body) in account.segments) {
+                    workspace.historySegments.insertHistorySegment(HistorySegmentEntity.of(id, body.toString()))
+                }
+            }
+            result = reduce(snapshot, events)
+        }
+
+        fun reduce(snapshot: JsonObject, events: List<SyncV2Event>): JsonObject {
+            val input = buildJsonObject {
+                put("snapshot", snapshot)
+                put("events", Json.encodeToJsonElement(events))
+                put("nowMs", account.nowMs + 60_000L)
+            }
+            return Json.parseToJsonElement(sealed.completingCoreCall("eventLog.reduce.v1", input.toString())).jsonObject
+        }
+
+        fun months(operation: String) = calls.filter { it.first == operation }.map { it.second }
+
+        private fun call(operation: String, input: String): String {
+            val segments = Json.parseToJsonElement(input).jsonObject["segments"]?.jsonArray.orEmpty()
+            calls += operation to segments.map { it.jsonObject.getValue("month").jsonPrimitive.content }
+            if (refusesSegments && operation == "eventLog.reduce.v1" && segments.isNotEmpty()) {
+                throw SharedCoreInputTooLargeException()
+            }
+            return account.core.dispatch(operation, input).toString()
+        }
+    }
+
+    private fun JsonObject.historyRows() = getValue("history").jsonArray
+
     private suspend fun refusesMonths(bodies: Map<String, JsonObject>, refused: String) {
         val repository = workspace.start()
         server.segments = bodies
@@ -401,12 +539,12 @@ class SealedHistoryTest {
 }
 
 /** Sessions in two sealed months and two recent sessions, before and after sealing. */
-private class SealedAccount(private val core: SharedCore) {
+private class SealedAccount(val core: SharedCore, renamedTaskId: String? = null) {
     val taskId = call("task.identity.v1", buildJsonObject { put("title", "Archived work") })
         .getValue("id").jsonPrimitive.content
-    private val events = events()
+    private val events = events() + listOfNotNull(renamedTaskId?.let(::renameBeforeTheSessions))
     val headSeq = events.size.toLong()
-    val nowMs = events.last().atMs + 1_000L
+    val nowMs = events.maxOf { it.atMs } + 1_000L
     private val sealed = compact(events, headSeq, sealBeforeMs = START_MS + 200 * DAY_MS)
     val snapshot = sealed.getValue("snapshot").jsonObject
     val unsealed = compact(events, headSeq).getValue("snapshot").jsonObject
@@ -417,6 +555,19 @@ private class SealedAccount(private val core: SharedCore) {
     fun event(seq: Long, atMs: Long, action: JsonObjectBuilder.() -> Unit) =
         SyncV2Event(seq, "sealed-event-$seq", "peer", seq, atMs, buildJsonObject(action))
 
+    /** An event that follows everything in the account. */
+    fun nextEvent(offset: Int, action: JsonObjectBuilder.() -> Unit) = event(headSeq + offset, nowMs + offset, action)
+        .copy(originSeq = events.count { it.deviceId == "peer" } + offset.toLong())
+
+    /** Another device renamed the task before this one recorded its sessions. */
+    private fun renameBeforeTheSessions(newId: String) = event(12, START_MS + 500L) {
+        put("type", "task.rename"); put("taskId", taskId); put("newTaskId", newId); put("title", "New name")
+    }.copy(deviceId = "late-peer", originSeq = 1)
+
+    fun lateCancel(timerId: String, atMs: Long) = event(headSeq + 1, atMs) {
+        put("type", "timer.cancel"); put("timerId", timerId); put("observedElapsedMs", 1_000L)
+    }.copy(deviceId = "late-peer", originSeq = 1)
+
     fun compact(
         events: List<SyncV2Event>,
         upToSeq: Long,
@@ -425,7 +576,7 @@ private class SealedAccount(private val core: SharedCore) {
     ): JsonObject = call("eventLog.compact.v1", buildJsonObject {
         snapshot?.let { put("snapshot", it) }
         put("events", Json.encodeToJsonElement(events))
-        put("nowMs", events.last().atMs + 1_000L)
+        put("nowMs", events.maxOf { it.atMs } + 1_000L)
         put("compactedUpToSeq", upToSeq)
         sealBeforeMs?.let { put("sealHistoryBeforeMs", it) }
     })

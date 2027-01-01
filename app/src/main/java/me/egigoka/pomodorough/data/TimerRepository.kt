@@ -5236,11 +5236,18 @@ class TimerRepository(
         val (nextPersisted, recorded) = EventLogRuntime.recordActions(
             persisted, actions, wallNowMs, coreJsonCaller,
         )
+        // A break that is already over needs no finish and no alert. Focus comes next.
+        val breakIsOver = EventLogRuntime.startedAnEndedBreak(actions, recorded)
+        val ownedTimerId = baseLocal.ownedTimerId.takeUnless { breakIsOver }
         val projection = EventLogRuntime.withOwnedSessionOpen(
-            nextPersisted, recorded, baseLocal.ownedTimerId, coreJsonCaller,
+            nextPersisted, recorded, ownedTimerId, coreJsonCaller,
         )
         val (nextLocal, nextSettings) = EventLogRuntime.applyProjectionToLocal(
-            baseLocal, nextPersisted, projection, baseSettings, json,
+            baseLocal.copy(ownedTimerId = ownedTimerId),
+            nextPersisted,
+            projection,
+            if (breakIsOver) baseSettings.advancingPhase(TimerPhase.Focus) else baseSettings,
+            json,
         )
         timerStore.saveMutationState(nextLocal, emptyLegacyQueues(), emptyMap())
         clearMutationStorageNotice()

@@ -26,7 +26,7 @@ class TimerConvergenceFixtureTest {
             "%02x".format(it.toInt() and 0xff)
         }
         assertEquals(
-            "60ee91bed591a89fb728e6d252cfc47a202ca87cac3adc7f4c4bfab3de7038f3",
+            "aa14907ac47e12ae77d448874dfcddbd5ae3fdc6997fcc7514a7efdb76ad0018",
             digest,
         )
 

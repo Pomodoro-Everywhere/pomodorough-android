@@ -160,6 +160,7 @@ internal object LegacyTimerReducer {
             val historyId = history.firstOrNull { it.timerId == timer.id }?.id
                 ?: historyIds[timer.id] ?: timer.id
             activate(timer)
+            val endedAt = if (status == TimerStatus.Completed) finishedAt(timer) else occurredAt
             val terminal = timer.copy(
                 status = status,
                 // Core 0.55.0 ignores a Finish command's observedElapsedMs: a
@@ -170,11 +171,20 @@ internal object LegacyTimerReducer {
                 } else {
                     command.observedElapsedMs.coerceIn(0, timer.plannedDurationMs)
                 },
-                anchorAt = occurredAt,
+                anchorAt = endedAt,
                 lastIntent = intent,
             )
-            addTerminalHistory(history, terminal, command, status, occurredAt, historyId)
+            addTerminalHistory(history, terminal, command, status, endedAt, historyId)
             return terminal
+        }
+
+        /** Since Core 0.68.0 a session that ran out before the Finish ended at its deadline. */
+        private fun finishedAt(timer: CanonicalTimer): String {
+            val ended = autoComplete(timer, mutableListOf(), occurredAt, historyIds) ?: return occurredAt
+            val ranOut = ended.status == TimerStatus.Completed &&
+                ended.elapsedAtAnchorMs == ended.plannedDurationMs &&
+                Instant.parse(ended.anchorAt) <= Instant.parse(occurredAt)
+            return if (ranOut) ended.anchorAt else occurredAt
         }
 
         private fun clear(): CanonicalTimer? {

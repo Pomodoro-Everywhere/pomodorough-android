@@ -183,7 +183,7 @@
             "generatedBreak": true,
             "operationId": "break-proof"
           },
-          "sourceCompletedAt": "2026-08-31T11:59:59Z",
+          "sourceCompletedAt": "2026-08-30T12:25:00Z",
           "sourcePhaseAfter": "short_break",
           "wireAction": "preserve"
         },

@@ -289,7 +289,8 @@ internal object EventLogRuntime {
         val recorded = actions.map { (eventId, action) ->
             engine.recordLocalAction(action, wallNowMs, eventId ?: UUID.randomUUID().toString())
         }
-        val nowMs = recorded.lastOrNull()?.atMs ?: maxOf(wallNowMs, 1L)
+        // Core can date a late break back to the end of its focus.
+        val nowMs = maxOf(wallNowMs, recorded.lastOrNull()?.atMs ?: 1L, 1L)
         val rawProjection = engine.reduce(nowMs)
         val outcomes = rawProjection["outcomes"]?.jsonObject ?: JsonObject(emptyMap())
         for (ev in recorded) {
@@ -491,6 +492,17 @@ internal object EventLogRuntime {
         val engine = EventLogSyncEngine.fromPersisted(persisted, coreCall)
         val raw = engine.reduce(maxOf(nowMs, persisted.maxAtMs, 1L))
         return decodeProjection(raw)
+    }
+
+    /** Whether the last of [actions] started an automatic break that ran out before the app was opened. */
+    fun startedAnEndedBreak(
+        actions: List<Pair<String?, JsonObject>>,
+        projection: EventLogReduceProjection,
+    ): Boolean {
+        val action = actions.last().second
+        val timer = projection.canonicalTimer
+        return "afterTimerId" in action && timer?.status == TimerStatus.Completed &&
+            action["timerId"]?.jsonPrimitive?.content == timer.id
     }
 
     /**
