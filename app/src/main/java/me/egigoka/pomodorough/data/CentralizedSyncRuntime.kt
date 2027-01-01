@@ -452,11 +452,13 @@ internal class CentralizedSyncRuntime(
     }
 
     private fun handleRevisionObserved(accountId: String?, revision: Long?) {
-        // A closed stream can still deliver an event after the account changed.
-        if (accountId != host.revisionStreamAdmission().accountId) return
         if (revision != null && revision <= host.snapshot().localRevision) return
         val shouldRequestNow = synchronized(hintLock) {
-            if (!syncInFlight) {
+            // A closed stream can still deliver an event after the account changed. The check shares
+            // the lock with the write, so a late event cannot replace a hint of the new account.
+            if (accountId != host.revisionStreamAdmission().accountId) {
+                false
+            } else if (!syncInFlight) {
                 true
             } else {
                 val hint = RevisionHint(accountId, revision ?: Long.MAX_VALUE)

@@ -657,7 +657,7 @@ class CIWorkflowTests(unittest.TestCase):
         self.assertIn("    implementation(files(compileSharedCoreAot.flatMap { it.outputJar }))", build)
         self.assertNotIn("androidTestImplementation(files(compileSharedCoreAot", build)
         shared_core = ROOT / "app" / "src" / "main" / "java" / "me" / "egigoka" / "pomodorough" / "core" / "SharedCore.kt"
-        self.assertIn("PomodoroughCoreMachine", shared_core.read_text(encoding="utf-8"))
+        self.assertIn("Function(::PomodoroughCoreMachine)", shared_core.read_text(encoding="utf-8"))
         self.assertIn("if (!isReleaseSmokeTestBuild)", build)
 
     def test_release_android_test_excludes_debug_kotlin_suite_and_ui_dependencies(self) -> None:

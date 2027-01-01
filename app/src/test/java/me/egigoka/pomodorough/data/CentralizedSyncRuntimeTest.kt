@@ -1,6 +1,7 @@
 package me.egigoka.pomodorough.data
 
 import java.io.IOException
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -380,6 +381,50 @@ class CentralizedSyncRuntimeTest {
         assertEquals(0, syncCalls)
     }
 
+    @Test
+    fun accountChangeDuringALateEventKeepsTheRevisionOfTheNewAccount() = runTest {
+        var syncCalls = 0
+        lateinit var deliverDuringSync: () -> Unit
+        val streams = mutableListOf<EventSourceListener>()
+        val stream = FakeEventSourceForRuntime()
+        val host = FakeCentralizedSyncRuntimeHost(prepare = { syncAttempt(accountGeneration = 1) }, accept = {})
+        val runtime = runtime(
+            dispatcher = StandardTestDispatcher(testScheduler),
+            host = host,
+            openRevisionStream = { eventListener -> stream.also { streams += eventListener } },
+        ) {
+            if (++syncCalls == 1) deliverDuringSync()
+            syncResponse(revision = 10)
+        }
+        runtime.markForeground(true)
+        listOf("new account", "account").forEach { account ->
+            host.accountId = account
+            runtime.requestRevisionClose()
+            runtime.requestRevisionOpen()
+            runCurrent()
+        }
+        val (newAccountStream, previousAccountStream) = streams
+        deliverDuringSync = {
+            val newAccountEvent = thread(start = false) {
+                newAccountStream.onEvent(stream, null, "revision", "{\"revision\":17}")
+            }
+            host.afterNextAdmission = {
+                host.accountId = "new account"
+                newAccountEvent.start()
+                // The event finishes here only when nothing guards the check of the previous account.
+                newAccountEvent.join(500)
+            }
+            previousAccountStream.onEvent(stream, null, "revision", "{\"revision\":100}")
+            newAccountEvent.join()
+        }
+
+        runtime.requestSync(force = true)
+        runCurrent()
+        runtime.shutdown()
+
+        assertEquals(2, syncCalls)
+    }
+
     /** Counts syncs while the server announces [announce] during each call, before [respond] ends it. */
     private suspend fun TestScope.syncCallsWithAnnouncements(
         announce: (Int) -> Long?,
@@ -522,7 +567,12 @@ private class FakeCentralizedSyncRuntimeHost(
 
     override fun snapshot(): CentralizedSyncRuntimeSnapshot = snapshot
 
+    @Volatile
     var accountId = "account"
+
+    /** Runs once, after an admission is read and before its caller gets it. */
+    @Volatile
+    var afterNextAdmission: (() -> Unit)? = null
 
     override fun accountGeneration(): Long = 1
 
@@ -531,7 +581,11 @@ private class FakeCentralizedSyncRuntimeHost(
         accountId = accountId,
         eligible = snapshot.signedIn && snapshot.centralized &&
             !snapshot.resolutionPending && !snapshot.accountSwitchPending,
-    )
+    ).also {
+        val hook = afterNextAdmission
+        afterNextAdmission = null
+        hook?.invoke()
+    }
 
     override suspend fun prepareSyncAttempt(identity: SyncAttemptIdentity): SyncAttempt? = prepare(identity)
 
