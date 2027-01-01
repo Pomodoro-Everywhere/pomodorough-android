@@ -4,17 +4,22 @@ import java.io.IOException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import me.egigoka.pomodorough.core.SharedCoreInputTooLargeException
 import me.egigoka.pomodorough.data.local.HistorySegmentDao
 import me.egigoka.pomodorough.data.local.HistorySegmentEntity
 
 private const val REDUCE = "eventLog.reduce.v1"
 private const val PROJECT_SEGMENTS = "eventLog.projectSegments.v1"
 private const val SEGMENTS_FIELD = "historySegments"
+
+/** Leaves room for the snapshot and the events in each projection call. */
+private const val MAX_PROJECTED_SEGMENT_CHARS = 4 * 1024 * 1024
 
 /** The months that the server sealed outside [snapshot], by segment ID. */
 internal fun segmentRefs(snapshot: JsonObject?): Map<String, JsonElement> =
@@ -38,6 +43,7 @@ internal data class HeldSegments(
 /** Stores verified segments and puts their rows in front of the recent history. */
 internal class SealedHistory(
     private val dao: HistorySegmentDao,
+    private val maxProjectedChars: Int = MAX_PROJECTED_SEGMENT_CHARS,
     private val coreCall: CoreJsonCaller,
 ) {
     private class SealedRows(val key: List<JsonElement?>, val rows: JsonArray)
@@ -87,44 +93,99 @@ internal class SealedHistory(
     /** Returns null, so the recent history stays alone, when a segment is missing. */
     private fun complete(input: JsonObject, projection: JsonObject): JsonObject? {
         val snapshot = input["snapshot"] as? JsonObject ?: return null
-        val refs = segmentRefs(snapshot)
-        if (!dao.historySegmentIds().containsAll(refs.keys)) return null
-        if (projection["historyRequiredEventIds"] != null) {
-            return parse(coreCall(REDUCE, JsonObject(input + ("segments" to bodies(refs))).toString()))
-        }
+        if (!dao.historySegmentIds().containsAll(segmentRefs(snapshot).keys)) return null
+        val completed = restoreRequired(input, projection)
         // Sealing archives only sessions that ended before every retained session started.
-        val history = project(snapshot, input.getValue("events").jsonArray, refs) +
-            projection["history"]?.jsonArray.orEmpty()
-        return JsonObject(projection + ("history" to JsonArray(history)))
+        val history = project(
+            snapshot,
+            input.getValue("events").jsonArray,
+            completed[SEGMENTS_FIELD]?.jsonArray ?: JsonArray(emptyList()),
+        ) + completed["history"]?.jsonArray.orEmpty()
+        return JsonObject(completed + ("history" to JsonArray(history)))
     }
 
-    private fun project(
-        snapshot: JsonObject,
-        events: JsonArray,
-        refs: Map<String, JsonElement>,
-    ): JsonArray {
-        // Only a rename changes sealed rows. A pending one depends on the events around it.
-        val renaming = events.any {
-            it.jsonObject["action"]?.jsonObject?.get("type") == JsonPrimitive("task.rename")
+    /**
+     * Gives Core the sealed months that a late event reaches, until it asks for no more.
+     * When they do not fit in one request, the last projection stays valid and the event waits.
+     */
+    private fun restoreRequired(input: JsonObject, projection: JsonObject): JsonObject {
+        var current = projection
+        var required = requiredSegmentIds(current)
+        while (required.isNotEmpty()) {
+            val request = JsonObject(input + ("segments" to bodies(required)))
+            current = try {
+                parse(coreCall(REDUCE, request.toString()))
+            } catch (_: SharedCoreInputTooLargeException) {
+                // expected-silent: Core reports the event as waiting for archived history.
+                return current
+            }
+            val next = requiredSegmentIds(current)
+            check(next.isEmpty() || next.size > required.size) { "Core asks for the same sealed months again" }
+            required = next
         }
-        val key = listOf(JsonObject(refs), snapshot["renames"]) +
-            if (renaming) listOf(snapshot["vectorClock"], events) else emptyList()
+        return current
+    }
+
+    private fun requiredSegmentIds(projection: JsonObject): List<String> =
+        projection["historyRequiredSegmentIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
+
+    /** The rows of the months that are still sealed, oldest first. */
+    private fun project(snapshot: JsonObject, events: JsonArray, refs: JsonArray): JsonArray {
+        if (refs.isEmpty()) return refs
+        val key = listOf(refs, renamingInputs(snapshot, events))
         cached?.takeIf { it.key == key }?.let { return it.rows }
-        val request = buildJsonObject {
-            put("segments", bodies(refs))
-            put("expectedRefs", JsonArray(refs.values.toList()))
-            put("snapshot", snapshot)
-            put("events", events)
-        }
-        val rows = parse(coreCall(PROJECT_SEGMENTS, request.toString())).getValue("history").jsonArray
-        cached = SealedRows(key, rows)
-        return rows
+        var batchCount = 0
+        val rows = batches(refs).flatMap { batch ->
+            batchCount += 1
+            val request = buildJsonObject {
+                put("segments", JsonArray(batch.values.toList()))
+                put("expectedRefs", JsonArray(batch.keys.toList()))
+                put(SEGMENTS_FIELD, refs)
+                put("snapshot", snapshot)
+                put("events", events)
+            }
+            parse(coreCall(PROJECT_SEGMENTS, request.toString())).getValue("history").jsonArray
+        }.toList()
+        val ordered = if (batchCount > 1) rows.sortedWith(compareBy({ it.text("endedAt") }, { it.text("timerId") })) else rows
+        return JsonArray(ordered).also { cached = SealedRows(key, it) }
     }
 
-    private fun bodies(refs: Map<String, JsonElement>): JsonArray {
-        val stored = dao.historySegments().associateBy { it.segmentId }
-        return JsonArray(refs.keys.map { parse(stored.getValue(it).bodyJson()) })
+    /** Only renames change sealed rows. They depend on the tasks and on the task events around them. */
+    private fun renamingInputs(snapshot: JsonObject, events: JsonArray): JsonArray? {
+        val taskEvents = events.filter { it.actionType().startsWith("task.") }
+        val renames = snapshot["renames"]
+        if ((renames as? JsonObject).isNullOrEmpty() && taskEvents.none { it.actionType() == "task.rename" }) return null
+        return JsonArray(
+            listOf(renames, snapshot["tasks"], snapshot["vectorClock"]).map { it ?: JsonNull } + JsonArray(taskEvents),
+        )
     }
+
+    /** Splits the months so that each projection call fits in the input limit of Core. */
+    private fun batches(refs: JsonArray): Sequence<Map<JsonElement, JsonObject>> = sequence {
+        val stored = dao.historySegments().associateBy { it.segmentId }
+        var batch = LinkedHashMap<JsonElement, JsonObject>()
+        var batchChars = 0
+        for (ref in refs) {
+            val body = stored.getValue(ref.text("segmentId")).bodyJson()
+            if (batch.isNotEmpty() && batchChars + body.length > maxProjectedChars) {
+                yield(batch)
+                batch = LinkedHashMap()
+                batchChars = 0
+            }
+            batch[ref] = parse(body)
+            batchChars += body.length
+        }
+        if (batch.isNotEmpty()) yield(batch)
+    }
+
+    private fun bodies(segmentIds: List<String>): JsonArray {
+        val stored = dao.historySegments().associateBy { it.segmentId }
+        return JsonArray(segmentIds.map { parse(stored.getValue(it).bodyJson()) })
+    }
+
+    private fun JsonElement.text(field: String): String = jsonObject.getValue(field).jsonPrimitive.content
+
+    private fun JsonElement.actionType(): String = jsonObject.getValue("action").text("type")
 
     private fun parse(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
 }

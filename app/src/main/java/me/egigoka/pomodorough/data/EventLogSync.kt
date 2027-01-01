@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -197,6 +198,8 @@ class EventLogSyncEngine(
             put("lastSeq", lastSeq)
             put("nextOriginSeq", nextOriginSeq)
             put("maxAtMs", maxAtMs)
+            // An automatic break starts when its focus ended, which the log tells.
+            if ("afterTimerId" in action) putLogContents()
         }
         val req = buildJsonObject {
             put("state", slice)
@@ -411,12 +414,7 @@ class EventLogSyncEngine(
     private fun callCoreObject(operation: String, request: JsonObject): JsonObject =
         json.parseToJsonElement(coreCall(operation, request.toString())).jsonObject
 
-    private fun exportCoreState(): JsonObject = buildJsonObject {
-        put("deviceId", deviceId)
-        put("logEpoch", logEpoch)
-        put("lastSeq", lastSeq)
-        put("nextOriginSeq", nextOriginSeq)
-        put("maxAtMs", maxAtMs)
+    private fun JsonObjectBuilder.putLogContents() {
         normalizeSnapshot(snapshot)?.let { put("snapshot", it) }
         put("syncedEvents", buildJsonObject {
             for ((k, v) in syncedEvents) put(k, json.encodeToJsonElement(SyncV2Event.serializer(), v))
@@ -424,6 +422,15 @@ class EventLogSyncEngine(
         put("pendingEvents", buildJsonObject {
             for ((k, v) in pendingEvents) put(k, json.encodeToJsonElement(SyncV2Event.serializer(), v))
         })
+    }
+
+    private fun exportCoreState(): JsonObject = buildJsonObject {
+        put("deviceId", deviceId)
+        put("logEpoch", logEpoch)
+        put("lastSeq", lastSeq)
+        put("nextOriginSeq", nextOriginSeq)
+        put("maxAtMs", maxAtMs)
+        putLogContents()
         put("rejectedEvents", json.parseToJsonElement(json.encodeToString(rejectedEvents)))
         put("peerCursors", buildJsonObject {
             for ((k, v) in peerCursors) put(k, json.encodeToJsonElement(PeerCursorRecord.serializer(), v))

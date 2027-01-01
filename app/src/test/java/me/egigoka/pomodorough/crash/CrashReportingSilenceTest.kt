@@ -25,6 +25,7 @@ class CrashReportingSilenceTest {
         "me/egigoka/pomodorough/data/ProjectionCheckpoint.kt",
         "me/egigoka/pomodorough/data/ProjectionCheckpointFolder.kt",
         "me/egigoka/pomodorough/data/CheckpointedProjection.kt",
+        "me/egigoka/pomodorough/data/SealedHistory.kt",
         "me/egigoka/pomodorough/data/CoreBatchPlanDispatcher.kt",
         "me/egigoka/pomodorough/data/CoreSynchronizationDispatchers.kt",
         "me/egigoka/pomodorough/data/CoreTimerPolicyDispatchers.kt",
