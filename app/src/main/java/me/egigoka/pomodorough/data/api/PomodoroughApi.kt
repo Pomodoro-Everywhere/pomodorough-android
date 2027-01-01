@@ -1,12 +1,14 @@
 package me.egigoka.pomodorough.data.api
 
 import java.io.IOException
+import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import me.egigoka.pomodorough.data.TaskCompletionRequest
@@ -93,6 +95,9 @@ interface PomodoroughService {
     suspend fun sync(accessToken: String, request: SyncRequest): SyncResponse
     suspend fun syncV2(accessToken: String, request: SyncV2Request): SyncV2Response {
         throw UnsupportedOperationException("Sync v2 is not implemented")
+    }
+    suspend fun historySegment(accessToken: String, segmentId: String): JsonObject {
+        throw UnsupportedOperationException("Sealed history is not implemented")
     }
     suspend fun reportSyncDivergence(accessToken: String, report: SyncDivergenceReportRequest) = Unit
     suspend fun registerPushToken(accessToken: String, request: PushRegistrationRequest) = Unit
@@ -190,6 +195,11 @@ class PomodoroughApi private constructor(
             .post(v2Json.encodeToString(request).toRequestBody(jsonMediaType))
             .build()
         return executeJson(call)
+    }
+
+    override suspend fun historySegment(accessToken: String, segmentId: String): JsonObject {
+        val path = "sync/segments/${URLEncoder.encode(segmentId, "UTF-8")}"
+        return executeJson(v2RequestBuilder(path, accessToken).get().build())
     }
 
     override suspend fun reportSyncDivergence(

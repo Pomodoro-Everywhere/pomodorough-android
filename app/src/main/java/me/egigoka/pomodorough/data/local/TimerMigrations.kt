@@ -380,4 +380,16 @@ internal object TimerMigrations {
             db.execSQL("ALTER TABLE local_state ADD COLUMN eventLogStateJson TEXT")
         }
     }
+
+    val Migration22To23 = object : Migration(22, 23) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """CREATE TABLE IF NOT EXISTS `event_log_segments` (
+                    `segmentId` TEXT NOT NULL,
+                    `body` BLOB NOT NULL,
+                    PRIMARY KEY(`segmentId`)
+                )""",
+            )
+        }
+    }
 }

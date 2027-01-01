@@ -14,6 +14,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -26,6 +27,7 @@ import me.egigoka.pomodorough.data.auth.AuthenticationRequired
 import me.egigoka.pomodorough.data.auth.GoogleCredentialProvider
 import me.egigoka.pomodorough.data.iroh.IrohReplicationController
 import me.egigoka.pomodorough.data.iroh.ReplicationMode
+import me.egigoka.pomodorough.data.local.HistorySegmentDao
 import me.egigoka.pomodorough.data.local.LocalStateEntity
 import me.egigoka.pomodorough.data.local.LocalWorkspaceCoordinator
 import me.egigoka.pomodorough.data.local.PendingBootstrapResolutionEntity
@@ -61,6 +63,12 @@ internal class PendingDeletionWorkspace(
     /** Rewrites every Core projection output, so a test can return a task list in an order no local rule produces. */
     @Volatile var projectionOutputRewrite: (JsonElement) -> JsonElement = { it }
 
+    /** Every operation that a repository asked Core to run, in order. */
+    val coreOperations = CopyOnWriteArrayList<String>()
+
+    /** The stored months of sealed history. */
+    val historySegments: HistorySegmentDao get() = database.timerDao()
+
     /** The base selection of every projection that a history-resolution preparation ran, in order. */
     val bootstrapBaseSelections = CopyOnWriteArrayList<String?>()
 
@@ -93,6 +101,7 @@ internal class PendingDeletionWorkspace(
     }
 
     private fun dispatch(operation: String, input: String): JsonElement {
+        coreOperations += operation
         val isProjection = CoreProjectionDispatcher.isProjectionOperation(operation)
         val refused = isProjection && deletesARefusedTask(input)
         if (refused) throw IllegalArgumentException("test refuses the task delete")
@@ -242,6 +251,11 @@ internal class PendingDeletionWorkspace(
         override suspend fun identityToken(serverClientId: String, nonce: String) = "id-token"
     }
 
+    interface EventLogServer {
+        suspend fun sync(request: SyncV2Request): SyncV2Response
+        suspend fun segment(segmentId: String): JsonObject
+    }
+
     /** Sync stays offline, so every queued operation stays in Room where the test can read it. */
     class AccountService : PomodoroughService {
         @Volatile var account: User? = null
@@ -251,6 +265,9 @@ internal class PendingDeletionWorkspace(
 
         /** The sync request answers 401. */
         @Volatile var syncExpired = false
+
+        /** Answers the event log requests. */
+        @Volatile var eventLog: EventLogServer? = null
 
         /** The history-resolution request fails offline after it is recorded. */
         @Volatile var resolutionOffline = false
@@ -292,6 +309,10 @@ internal class PendingDeletionWorkspace(
             if (syncExpired) throw AuthenticationRequired()
             throw IOException("offline")
         }
+        override suspend fun syncV2(accessToken: String, request: SyncV2Request): SyncV2Response =
+            eventLog?.sync(request) ?: throw IOException("offline")
+        override suspend fun historySegment(accessToken: String, segmentId: String): JsonObject =
+            eventLog?.segment(segmentId) ?: throw IOException("offline")
         override suspend fun createChallenge() = error("unused")
         override suspend fun exchange(request: NativeExchangeRequest) = error("unused")
         override suspend fun refresh(refreshToken: String) = error("unused")

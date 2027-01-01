@@ -404,6 +404,7 @@ class TimerRepository(
         openEventLogStream = { listener: EventSourceListener ->
             auth.authorized { api.eventLogStream(it, listener) }
         },
+        fetchHistorySegment = { segmentId -> auth.authorized { api.historySegment(it, segmentId) } },
     )
 
     private val online: Boolean get() = centralizedSyncRuntime.online
@@ -4938,9 +4939,10 @@ class TimerRepository(
             pendingSelectedTaskOperations.isEmpty()
     }
 
-    private val coreJsonCaller: CoreJsonCaller = { operation, input ->
-        coreDispatch(operation, input).toString()
+    private val sealedHistory by lazy {
+        SealedHistory(dao) { operation, input -> coreDispatch(operation, input).toString() }
     }
+    private val coreJsonCaller: CoreJsonCaller get() = sealedHistory.completingCoreCall
 
     @Volatile private var cachedEventLog: Pair<String, PersistedEventLogState>? = null
 
@@ -5091,6 +5093,7 @@ class TimerRepository(
             sentPhysicalMs,
             sentElapsedRealtimeMs,
             selectedPhaseGeneration,
+            sealedHistory.heldFor(EventLogRuntime.persistedForSyncRequest(persisted).snapshot),
         )
     }
 
@@ -5113,6 +5116,11 @@ class TimerRepository(
     ): EventLogSyncOutcome? {
         if (!currentSyncAttempt(event.attempt.identity)) return null
         val persisted = currentEventLogState() ?: return null
+        sealedHistory.storeForPage(
+            event.response,
+            EventLogRuntime.persistedForSyncRequest(persisted).snapshot,
+            event.historySegments,
+        )
         val (nextPersisted, synced) = EventLogRuntime.applySyncResponse(
             persisted, event.response, event.attempt.request, coreJsonCaller,
         )
@@ -5146,6 +5154,9 @@ class TimerRepository(
             conflict = "Server rejected ${result.rejected.size} queued changes."
         }
         installEventLogProjectionLocked(nextLocal, nextSettings, result.projection, trustedClock.now(nextLocal, clockSample))
+        sealedHistory.keepOnly(
+            segmentRefs(nextPersisted.snapshot).keys + segmentRefs(nextPersisted.healingStaging?.snapshot).keys,
+        )
         return result
     }
 

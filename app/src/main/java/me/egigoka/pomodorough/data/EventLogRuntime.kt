@@ -34,6 +34,7 @@ internal data class EventLogSyncAttempt(
     val sentPhysicalMs: Long = 0L,
     val sentElapsedRealtimeMs: Long = 0L,
     val selectedPhaseGeneration: Long = 0L,
+    val heldSegments: HeldSegments = HeldSegments(),
 )
 
 internal data class EventLogSyncOutcome(
@@ -99,7 +100,7 @@ internal object EventLogRuntime {
         )
     }
 
-    private fun persistedForSyncRequest(persisted: PersistedEventLogState): PersistedEventLogState {
+    fun persistedForSyncRequest(persisted: PersistedEventLogState): PersistedEventLogState {
         val staging = persisted.healingStaging ?: return persisted
         return persisted.copy(
             lastSeq = staging.lastSeq,
