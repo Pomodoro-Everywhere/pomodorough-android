@@ -636,7 +636,7 @@ class CIWorkflowTests(unittest.TestCase):
         for pattern in ('"win32-*/**"', '"darwin-*/**"', '"linux-*/**"'):
             self.assertIn(pattern, build)
 
-    def test_chicory_aot_is_wired_only_to_debug_android_test(self) -> None:
+    def test_chicory_aot_core_ships_in_the_app(self) -> None:
         build = BUILD_FILE.read_text(encoding="utf-8")
         aot_script = ROOT / "scripts" / "CompileSharedCoreAot.java"
         provider = (
@@ -654,7 +654,10 @@ class CIWorkflowTests(unittest.TestCase):
             "me.egigoka.pomodorough.core.AotSharedCoreMachineFactoryProvider",
         )
         self.assertIn("compileSharedCoreAot", build)
-        self.assertIn("androidTestImplementation(files(compileSharedCoreAot.flatMap { it.outputJar }))", build)
+        self.assertIn("    implementation(files(compileSharedCoreAot.flatMap { it.outputJar }))", build)
+        self.assertNotIn("androidTestImplementation(files(compileSharedCoreAot", build)
+        shared_core = ROOT / "app" / "src" / "main" / "java" / "me" / "egigoka" / "pomodorough" / "core" / "SharedCore.kt"
+        self.assertIn("PomodoroughCoreMachine", shared_core.read_text(encoding="utf-8"))
         self.assertIn("if (!isReleaseSmokeTestBuild)", build)
 
     def test_release_android_test_excludes_debug_kotlin_suite_and_ui_dependencies(self) -> None:
