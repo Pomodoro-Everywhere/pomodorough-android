@@ -329,8 +329,9 @@ class SealedHistoryTest {
 
     private suspend fun TimerRepository.syncFromTheStart() {
         server.segments = account.segments
+        val requestsBefore = server.requests.size
         sync(server, account.page())
-        assertEquals(0L, server.requests.last { it.afterSeq != account.headSeq }.afterSeq)
+        assertEquals(0L, server.requests[requestsBefore].afterSeq)
         assertEquals(TIMERS, timerIds())
     }
 
